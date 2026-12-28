@@ -39,6 +39,7 @@ current catalog.
 | [Hook consent](architecture/hook-consent.md) | Fallback hook approval |
 | [Judge trust](architecture/judge-trust-boundary.md) | Clean-context Ed25519 quorum |
 | [믿고 맡기기](architecture/trusted-workflow.md) | 앱이 바뀌어도 지킬 작업 방식의 약속·확인·앱별 부품 |
+| [프로젝트 지식 공유의 규칙](architecture/shared-project-knowledge.md) | 여러 컴퓨터의 같은 프로젝트: 칸, 번호표, 전송하지 않는 것, 자료 모양 |
 | [업그레이드 계약](architecture/upgrade-contract.md) | 어떤 옛 버전에서도 갱신 한 번(U1–U9) |
 | [Release·update trust](architecture/release-update-trust-boundary.md) | Attestation·local integrity·migration·recovery |
 

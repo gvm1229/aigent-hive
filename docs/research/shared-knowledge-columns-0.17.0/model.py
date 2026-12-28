@@ -1,21 +1,30 @@
 """Rules of the shared project knowledge, and a judge that does not look at them.
 
-One column per computer. Every statement gets a tag, an ending stores the tags it saw, every erasure
-adds a mark of its own, and a statement stores the marks it knows. Throwaway model, no product code.
+One column per computer and folder, and one column that never leaves the computer. Every statement
+gets a tag, an ending stores the tags it saw, every erasure adds a mark, a row stores the marks it
+knows. Throwaway model, no product code.
 
   model.py first last [defect]     random orders; a defect breaks one rule on purpose
-  model.py defects                 every defect must be found by random or fixed orders
+  model.py defects [orders]        every defect must be found by random orders or by fixed.py
 
-The judge (`promise`) reads only the history: which command ran where, and which earlier commands had
-been delivered to that computer. Delivery is logged by the cloud, never read from rows."""
-import random, sys
+The judge (`promise`) reads only the history: which command ran where, and which earlier commands
+had been delivered to that computer. It checks every screen after every command, not only the end."""
+import random, subprocess, sys
 
 D = ''                                                     # the defect of this run
+FAR = 10 ** 6                                              # no date is later than every date
 def text(f): return f.split('/', 1)[1]
+class Refused(Exception): pass
 
 # ------------------------------------------------------------------ rules under test
 
 def alive(r, f, marks): return set(marks.get(text(f), ())) <= set(r['knows'])
+def plain(r):
+    show = lambda y: sorted(y, key=str) if isinstance(y, set) else [(a, show(b)) for a, b in sorted(y.items(), key=str)] if isinstance(y, dict) else y
+    return repr(show({a: b for a, b in r.items() if a != 'log'}))
+def newer(a, b):                                           # rule 2: changed more often, then the content decides
+    k = lambda r: (r['n'], '' if D == 'ties-stay' else plain(r))
+    return k(a) > k(b)
 
 def view(rows, marks):
     by = {}
@@ -24,81 +33,118 @@ def view(rows, marks):
     said = {f for f in by if any(r['tag'] for r in by[f])}
     ends = {}
     for f in said:
-        es = [r for r in by[f] if r['off'] and (r['off'] == 'forgot' or r['off'] != f and (r['off'] in said or D == 'no-replacement-check'))]
-        if D == 'replacing-ends-nothing': es = [r for r in es if r['off'] == 'forgot']
-        covered = {t for e in es for t in e['ends']}
-        if es and all(r['tag'] in covered for r in by[f] if r['tag']): ends[f] = max(es, key=lambda r: (r['off'] == 'forgot', r['off'], sorted(r['ends'])))['off']
-    if D != 'ring':
-        for f in sorted(ends):
-            path, g = [], f
-            while g in ends and ends[g] != 'forgot' and g not in path: path.append(g); g = ends[g]
-            if g in path: del ends[min(path[path.index(g):])]
+        es = [(g, tags) for r in by[f] for g, tags in r['ended'].items() if g == 'forgot' or g != f and (g in said or D == 'no-replacement-check')]
+        if D == 'replacing-ends-nothing': es = [e for e in es if e[0] == 'forgot']
+        covered = set().union(*(tags for _, tags in es), *(r['former'] for r in by[f] if D != 'my-older-tag-stays'))
+        if es and all(r['tag'] in covered or '*' in covered or r['before'] and D != 'old-files-beat-endings' for r in by[f] if r['tag']): ends[f] = {g for g, _ in es}
+    # follow every reason: an ended fact must lead to a current or a forgotten one, else its ring keeps its smallest fact
+    why = {}
+    while True:
+        found = {f: min(g for g in ends[f] if g == 'forgot' or g in why or g not in ends) for f in ends if f not in why and any(g == 'forgot' or g in why or g not in ends for g in ends[f])}
+        why.update(found)
+        if found: continue
+        lost = {f for f in ends if f not in why}
+        if not lost or D == 'ring': why.update({f: min(ends[f]) for f in lost}); break
+        def leads(f):
+            seen, todo = set(), list(ends[f])
+            while todo:
+                g = todo.pop()
+                if g not in seen and g in lost: seen.add(g); todo += ends[g]
+            return seen
+        del ends[min(f for f in lost if f in leads(f))]
+    ends = why
     out = {}
     for f in said:
-        ls = [r['label'] for r in by[f] if r['label']]
-        if D == 'labels-without-number': top = [max(ls, key=lambda l: l['value'])] if ls else []
-        else: top = [l for l in ls if not any(l['id'] in o['saw'] for o in ls)]
-        out[f] = (ends.get(f, 'on'), max((l['value'] for l in top), default=None))
+        got = {}
+        for key in ('date', 'pin'):
+            ls = [r['labels'][key] for r in by[f] if key in r['labels']]
+            top = ls if D == 'labels-without-number' else [l for l in ls if not any(l['id'] in o['saw'] for o in ls)]
+            if top: got[key] = max(l['value'] for l in top) if key == 'date' else max(top, key=lambda l: l['id'])['value']
+        out[f] = (ends.get(f, 'on'), got)
     return out
 
 class Cloud:
-    """rows[(column, fact)], about[column] = (times changed, project name), marks[text] = set of marks."""
-    def __init__(s): s.rows, s.marks, s.about, s.raw = {}, {}, {}, set()
+    def __init__(s): s.rows, s.marks, s.about, s.raw, s.log = {}, {}, {}, set(), set()
 
-def copy(r): return {a: (set(b) if isinstance(b, set) else b) for a, b in r.items()}
-NEW = lambda: {'n': 0, 'tag': None, 'off': None, 'ends': set(), 'knows': set(), 'label': None, 'before': False, 'log': set()}   # `log` is for the judge only
+def copy(r): return {a: (copy(b) if isinstance(b, dict) else set(b) if isinstance(b, set) else b) for a, b in r.items()}
+NEW = lambda: {'n': 0, 'tag': None, 'former': set(), 'ended': {}, 'knows': set(), 'labels': {}, 'before': False, 'log': set()}   # `log` is for the judge only
 
 class PC:
-    def __init__(s, w, truth, cloud):
-        s.w, s.truth, s.cloud, s.rows_, s.dirty, s.marks, s.about = w, truth, cloud, {}, set(), {}, {}
-        s.keep, s.kept_ends, s.files, s.linked, s.pending, s.retired = set(), {}, {}, False, [], []
-        w.count += 1; s.id = w.count; w.owner[s.id] = truth; w.past[s.id] = set(); s.about[s.id] = (1, 'app'); w.column[s.id] = 'app'
+    def __init__(s, w, truth, cloud, name='app'):
+        s.w, s.truth, s.cloud = w, truth, cloud
+        s.rows_, s.dirty, s.marks, s.about, s.files, s.linked, s.lost, s.retired, s.pending, s.own, s.unknown = {}, set(), {}, {}, {}, False, False, [], [], set(), None
+        w.people += 1; s.me = w.people; w.past[s.me] = set(); s.new_column(name)
+    def new_column(s, name):
+        s.w.columns += 1; s.id = s.w.columns; s.w.holder[s.id] = s.me; s.about[s.id] = {'n': 1, 'name': name}; s.name_ = name; s.about[s.id]['log'] = s.w.note(s, 'name', name, column=s.id)
     @property
-    def name(s): return s.about[s.id][1]
+    def name(s): return s.about[s.id]['name'] if s.id in s.about else s.name_
+    @property
+    def here(s): return -s.me                               # the column that never leaves this computer
     def number(s): s.w.tags += 1; return (s.w.tags * 7919 % 100003, s.id)
-    def rows(s): return [(f, r) for (c, f), r in s.rows_.items() if s.about.get(c, (0, None))[1] == s.name]
-    def mine(s, f):
-        r = s.rows_.setdefault((s.id, f), NEW()); s.dirty.add(f); r['n'] += 1; r['knows'] = set(s.marks.get(text(f), ())); r['log'] = set(s.w.by.get((s.id, f), ())); return r
+    def rows(s): return [(f, r) for (c, f), r in s.rows_.items() if c == s.here or s.about.get(c, {}).get('name') == s.name]
+    def private(s, f): return (s.here, f) in s.rows_ and bool(s.rows_[s.here, f]['tag'])
+    def public(s, f): return any(k[1] == f and k[0] != s.here for k in s.rows_)
+    def row(s, f, private=False):
+        """The row a command changes. Without a copy of the columns nothing is known, so nothing is written."""
+        r = s.rows_.setdefault((s.here if private else s.id, f), NEW()); private or s.dirty.add((s.id, f)); r['n'] += 1; r['knows'] = set(s.marks.get(text(f), ())); return r
+    def ready(s):
+        if s.linked and s.lost and D != 'writes-without-a-copy' and not s.sync(): raise Refused
     def refresh(s):
-        """The screen: always computed again from all columns of this project, plus what stays here."""
-        v = {f: st for f, (st, _) in view(s.rows(), s.marks).items()} if s.linked else dict(s.files)
-        for f, by in s.kept_ends.items():
-            if v.get(f) == 'on' and by in s.keep: v[f] = by
-        if D != 'kept-vanishes':
-            for f in s.keep: v[f] = 'on'
-        s.files = v
+        """The screen: always computed again from all columns of this project."""
+        if s.linked: s.files = {f: st for f, (st, _) in view(s.rows(), s.marks).items()}
     def current(s): return sorted(f for f, st in s.files.items() if st == 'on')
-    def shared(s): return [f for f in s.current() if f not in s.keep]
     def tags(s, f): return {r['tag'] for g, r in s.rows() if g == f and r['tag'] and alive(r, g, s.marks)}
     # -- commands
-    def say(s, f, value=None, before=False):
-        s.w.note(s, 'say', f, value=value if s.linked else None, before=before)
-        if not s.linked: s.files[f] = 'on'; return
-        r = s.mine(f); r['tag'] = s.number(); r['before'] = before
-        if D != 'restating-keeps-my-ending': r['off'], r['ends'] = None, set()
-        if value is not None: s.relabel(f, value)
+    def say(s, f, labels=None, before=False, private=False, anyway=False):
+        s.ready()
+        if private and s.linked and not anyway and (s.public(f) and D != 'private-after-sending'): raise Refused     # other computers may have it already
+        private = private or s.private(f)
+        i = s.w.note(s, 'say', f, before=before, private=private)
+        if not s.linked:
+            s.files[f] = 'on'
+            if private: s.own.add(f)
+            return
+        r = s.row(f, private); r['former'] |= {r['tag']} - {None}; r['tag'] = s.number(); r['before'] = before and D != 'before-not-noted'; r['log'].add(i)
+        for key, value in (labels or {}).items(): s.label(f, key, value)
         s.refresh()
-    def relabel(s, f, value, note=False):
-        if not s.linked: return
-        if note: s.w.note(s, 'label', f, value=value)
-        saw = {x['label']['id'] for g, x in s.rows() if g == f and x['label']}
-        r = s.mine(f); r['label'] = dict(id=s.number(), value=value, saw=saw | (r['label'] or {'saw': set()})['saw'])
+    def label(s, f, key, value):
+        s.ready()
+        if not s.linked or f not in s.files: return
+        i = s.w.note(s, 'label', f, key=key, value=value, private=s.private(f))
+        saw = {x['labels'][key]['id'] for g, x in s.rows() if g == f and key in x['labels']}
+        r = s.row(f, s.private(f)); r['log'].add(i); r['labels'][key] = dict(id=s.number(), value=value, saw=saw | r['labels'].get(key, {'saw': set()})['saw']); s.refresh()
     def end(s, f, by):
-        if by in s.keep: s.kept_ends[f] = by; s.refresh(); return
-        s.w.note(s, 'end', f, by=by)
+        s.ready()
+        if s.linked and not {f, by} <= {'forgot', *s.files}: return          # it left the screen while the columns were read
+        private = s.private(f) or by != 'forgot' and s.private(by)
+        i = s.w.note(s, 'end', f, by=by, private=private)
         if not s.linked: s.files[f] = by; return
-        seen = s.tags(f); r = s.mine(f); r['off'] = by; r['ends'] = r['ends'] | seen; s.refresh()
-    def keep_new(s, f, old): s.keep.add(f); s.w.kept.add(f); s.files[f] = 'on'; old and s.end(old, f); s.refresh()
-    def keep_shared(s, f):                                    # refused: other computers have it already
-        if D == 'keep-after-sending' and s.linked: s.keep.add(f); s.w.secret.add(f); s.refresh()
+        if D == 'private-ending-is-sent': private = s.private(f)
+        seen = s.tags(f); r = s.row(f, private); r['ended'][by] = r['ended'].get(by, set()) | (seen if D != 'private-ending-covers-all' or not private else seen | {'*'}); r['log'].add(i)
+        if D != 'screen-waits-for-sync': s.refresh()
     def release(s, f):
-        s.keep.discard(f); s.w.kept.discard(f); s.say(f)
-        for g in [g for g, by in s.kept_ends.items() if by == f]:
-            del s.kept_ends[g]; s.refresh()
-            if s.files.get(g) == 'on': s.end(g, f)
-    def erase(s, f):                                          # needs the network, and leaves nothing pending
-        if not s.linked or not s.sync() or f in s.keep or s.files.get(f) is None: return
-        m = s.number(); s.w.note(s, 'erase', f); s.w.mark[m] = s.w.events[-1]['i']
+        """Allow sending: what was private becomes an ordinary row, with its tag, its marks and what it ended."""
+        s.ready()
+        if not s.linked or not s.private(f): return
+        i = s.w.note(s, 'release', f)
+        for g in sorted({k[1] for k in s.rows_ if k[0] == s.here}):
+            r = s.rows_[s.here, g]
+            if g != f and r['tag'] and D != 'release-takes-others-along': continue                   # private itself
+            go = {by: tags for by, tags in r['ended'].items() if by == f or g == f and (by == 'forgot' or s.public(by))}      # a private reason stays here, and so does its number
+            if g != f and not go: continue
+            o = s.rows_.setdefault((s.id, g), NEW()); o['n'] += 1; o['log'] |= r['log'] | {i}; o['knows'] |= r['knows']; s.dirty.add((s.id, g))
+            for by, tags in go.items(): o['ended'][by] = o['ended'].get(by, set()) | tags; del r['ended'][by]
+            if r['tag'] and (g == f or D == 'release-takes-others-along'): o['former'] |= r['former'] | {o['tag']} - {None}; o['tag'], o['before'] = r['tag'], r['before']; o['labels'].update(r['labels']); r['tag'], r['before'], r['labels'] = None, False, {}
+            if not r['ended'] and not r['tag'] and not r['labels']: del s.rows_[s.here, g]
+        s.refresh()
+    def erase(s, f):
+        """Needs the network, and leaves nothing pending. A text no other computer has is only deleted here."""
+        if not s.linked or f not in s.files or not s.sync() or f not in s.files: return
+        if not s.public(f) and D != 'erasing-private-text-sends-its-number':
+            s.w.note(s, 'erase-here', f)
+            for k in [k for k in s.rows_ if k[0] == s.here and text(k[1]) == text(f)]: del s.rows_[k]
+            s.refresh(); return
+        i = s.w.note(s, 'erase', f); m = s.number(); s.w.mark[m] = i; s.w.sent_number.add(text(f))
         if D == 'erasure-sent-later': s.pending.append((text(f), m)); return
         s.post(text(f), m); s.sync()
     def post(s, t, m):
@@ -106,9 +152,9 @@ class PC:
         else: s.cloud.marks.setdefault(t, set()).add(m)
         s.cloud.raw = {f for f in s.cloud.raw if text(f) != t}
     # -- sync
-    def sync(s, die=False):
+    def sync(s, die=False, online=True):
         c = s.cloud
-        if not s.linked: return False
+        if not s.linked or not online or s.w.offline == s.me: return False
         if s.pending and random.random() < .3: [s.post(t, m) for t, m in s.pending]; s.pending = []
         for t, m in c.marks.items():
             if D == 'one-mark-per-text': s.marks[t] = set(m)
@@ -117,193 +163,244 @@ class PC:
             if D != 'marks-stay-behind' and not (D == 'one-mark-per-text' and t in c.marks): c.marks.setdefault(t, set()).update(m); c.raw = {f for f in c.raw if text(f) != t}
         if D != 'dead-rows-stay':
             for k in [k for k, r in c.rows.items() if not alive(r, k[1], c.marks)]: del c.rows[k]
-        for k in [k for k, r in s.rows_.items() if not alive(r, k[1], s.marks)]: del s.rows_[k]; k[0] == s.id and s.dirty.discard(k[1])
-        # one rule for every column, mine or not: of two copies of a row, the one changed more often
+        for k in [k for k, r in s.rows_.items() if not alive(r, k[1], s.marks) and not (D == 'marks-spare-private' and k[0] == s.here)]: del s.rows_[k]; s.dirty.discard(k)
+        old = not s.lost and any(k[0] == s.id and (k not in s.rows_ or r['n'] > s.rows_[k]['n']) for k, r in c.rows.items())
+        if s.lost and D != 'lost-copy-keeps-its-column' or old and D != 'restored-folder-goes-on':
+            # no copy of my column, or an older one than I sent: go on in a new column, as in a first connection
+            s.unknown = dict(s.files) if D != 'lost-copy-forgets-files' else {}; s.retired.append(s.id); s.new_column(s.name)
+            for k in sorted(s.dirty) if D != 'unsent-rows-stay-behind' else ():                       # what was not sent yet goes along, with its tags
+                s.rows_[s.id, k[1]] = dict(s.rows_.pop(k), n=1); s.dirty.discard(k); s.dirty.add((s.id, k[1]))
+        s.lost = False
         for k, a in c.about.items():
-            if a[0] > s.about.get(k, (0,))[0]: s.about[k] = a
+            if k not in s.about or newer(a, s.about[k]): s.about[k] = dict(a)
         for k, r in c.rows.items():
-            if k not in s.rows_ or r['n'] > s.rows_[k]['n'] or (D == 'older-copy-wins' and k[0] != s.id): s.rows_[k] = copy(r)
-        s.w.past[s.id] |= {i for f, r in s.rows() for i in r['log']} | {s.w.mark[m] for t in s.marks for m in s.marks[t]}; s.refresh()                                           # received; sending may still break off
+            if k not in s.rows_ or newer(r, s.rows_[k]) or (D == 'older-copy-wins' and k[0] != s.id): s.rows_[k] = copy(r)
+        s.w.deliver(s, {i for r in s.rows_.values() for i in r['log']} | {s.w.mark[m] for t in s.marks for m in s.marks[t]} | {a['log'] for a in s.about.values() if 'log' in a})
+        s.refresh()                                           # received; sending may still break off
         for k, a in sorted(s.about.items()):
-            if a[0] > c.about.get(k, (0,))[0]: c.about[k] = a
+            if k not in c.about or newer(a, c.about[k]): c.about[k] = dict(a)
         for k in sorted(s.rows_):
             r = s.rows_[k]
-            if D == 'only-my-column-moves' and k[0] != s.id: continue
-            if k in c.rows and not (r['n'] > c.rows[k]['n'] or D == 'older-copy-wins'): continue
-            if D == 'tags-taken-when-sending' and k[0] == s.id and r['off']: r['ends'] = r['ends'] | {x['tag'] for q, x in c.rows.items() if q[1] == k[1] and x['tag']}
-            c.rows[k] = copy(r); c.raw.add(k[1])
+            if k[0] == s.here or D == 'only-my-column-moves' and k[0] != s.id: continue
+            if k in c.rows and not (newer(r, c.rows[k]) or D == 'older-copy-wins'): continue
+            if D == 'tags-taken-when-sending' and k[0] == s.id: r['ended'] = {g: tags | {x['tag'] for q, x in c.rows.items() if q[1] == k[1] and x['tag']} for g, tags in r['ended'].items()}
+            c.rows[k] = copy(r); c.raw.add(k[1]); c.log |= r['log']
             if die and random.random() < .4: return False     # sent, but the answer never came
-        s.dirty = set(); return True
+        s.dirty = set()
+        if s.unknown is not None: f, s.unknown = s.unknown, None; s.join({g: st for g, st in f.items() if not s.public(g)})
+        return True
     def link(s):
-        """First connection: only what is current here goes up, and the word of the cloud wins."""
-        here = dict(s.files); s.linked = True; s.files = {}; s.sync(); s.join(here)
+        """First connection: only what is current here goes up."""
+        here = dict(s.files); s.linked = True; s.sync(); s.w.note(s, 'link', ''); s.join({f: st for f, st in here.items() if f not in s.own}); [s.say(f, private=True, anyway=True) for f in sorted(s.own) if here.get(f) == 'on']
     def join(s, files):                                       # also an import and old files
-        known = view(s.rows(), s.marks)
         for f, st in sorted(files.items()):
-            if f in s.keep: continue
+            if s.private(f): continue
             if st != 'on':
-                if D == 'first-connection-sends-forgotten' and f in known: seen = s.tags(f); r = s.mine(f); r['off'], r['ends'] = 'forgot', seen
+                if D == 'first-connection-sends-forgotten' and s.public(f): seen = s.tags(f); r = s.row(f); r['ended']['forgot'] = seen
                 continue
             if s.marks.get(text(f)) and D != 'old-files-beat-marks': continue
-            if f in known and known[f][0] != 'on' and D != 'old-files-beat-endings': continue
-            if (s.id, f) in s.rows_ and s.rows_[s.id, f]['tag']: continue
+            if s.rows_.get((s.id, f), NEW())['tag']: continue
+            if D == 'first-connection-skips-ended' and f in s.files and s.files[f] != 'on': continue
             s.say(f, before=True)
         s.refresh(); s.sync()
-    def rename(s, new):                                       # one row changes: the heading of the column
-        if not s.sync(): return False
-        for i in [s.id] + s.retired: s.about[i] = (s.about.get(i, (0,))[0] + 1, new); s.w.column[i] = new
-        s.refresh(); return True
-    def lose_copy(s): s.rows_ = {k: r for k, r in s.rows_.items() if k[0] == s.id and k[1] in s.dirty}; s.marks = {} if not s.dirty else s.marks; s.about = {s.id: s.about[s.id]}
+    def rename(s, new, also=()):                              # one row changes: the heading of the column
+        if not s.linked or not (s.sync() or D == 'renames-without-receiving'): return False
+        s.w.previews.append((set(s.w.past[s.me]), {i for r in s.cloud.rows.values() for i in r['log']}))
+        for i in [s.id, *also]:
+            j = s.w.note(s, 'name', new, column=i); s.about[i] = {'n': s.about[i]['n'] + 1, 'name': new, 'log': j}
+        s.name_ = new; s.refresh(); s.sync(); return True
+    def lose_copy(s):
+        if s.linked: s.rows_ = {k: r for k, r in s.rows_.items() if k[0] == s.here or k in s.dirty}; s.marks = {} if D == 'lost-copy-forgets-marks' else s.marks; s.about = {k: a for k, a in s.about.items() if k == s.id or k in s.retired}; s.lost = True; s.w.forget(s)
     def change_cloud(s, new): s.sync() if random.random() < .7 else None; s.cloud = new; s.sync()
 
 # ------------------------------------------------------------------ history and judge
 
 class World:
-    def __init__(s): s.events, s.by, s.past, s.column, s.owner, s.count, s.tags, s.kept, s.secret, s.mark = [], {}, {}, {}, {}, 0, 0, set(), set(), {}
-    # `shown`: a command speaks about the project on the screen, not about other projects
-    def note(s, p, do, f, by=None, value=None, before=False):
-        i = len(s.events); s.events.append(dict(i=i, who=p.id, do=do, f=f, by=by, value=value, before=before, past=set(s.past[p.id]), linked=p.linked,
-            shown={j for j in s.past[p.id] if p.about.get(s.events[j]['who'], (0, None))[1] == p.name}))
-        s.past[p.id].add(i); s.by.setdefault((p.id, f), set()).add(i)
+    def __init__(s): s.events, s.past, s.holder, s.mark, s.people, s.columns, s.tags, s.offline, s.sent_number, s.previews = [], {}, {}, {}, 0, 0, 0, None, set(), []
+    def note(s, p, do, f, by=None, key=None, value=None, before=False, private=False, column=None):
+        i = len(s.events); past = set(s.past[p.me])
+        s.events.append(dict(i=i, who=p.me, column=column or getattr(p, 'id', None), do=do, f=f, by=by, key=key, value=value, before=before, private=private, past=past, linked=p.linked or do == 'name'))
+        s.events[i]['shown'] = {j for j in past if s.project(s.events[j]['column'], past | {i}) == s.project(s.events[i]['column'], past | {i})}      # a command speaks about the project on the screen
+        s.past[p.me].add(i); return i
+    def forget(s, p):
+        """A computer that lost its copy knows only what it has not sent yet, and what never leaves it."""
+        s.past[p.me] = {i for r in p.rows_.values() for i in r['log']} | {a['log'] for a in p.about.values()} | {s.mark[m] for t in p.marks for m in p.marks[t]}
+    def deliver(s, p, i): s.past[p.me] |= i
+    def project(s, column, known):
+        """The name of a column as far as `known` tells. Renamed twice at once: every computer must agree, whichever it is."""
+        e = [s.events[j] for j in known if s.events[j]['do'] == 'name' and s.events[j]['column'] == column]
+        return max(e, key=lambda e: e['i'])['f'] if e else 'app'
 
-def promise(w, name):
-    """What everybody in `name` should see. Returns fact -> (current?, facts that replaced it, allowed values)."""
-    ev = [e for e in w.events if w.column[e['who']] == name and e['linked']]
+class Freed:
+    """Whether a private command was released later. An ending goes along only when its reason may be known too."""
+    def __init__(s, w): s.w, s.by = w, {}
+    def __call__(s, e):
+        if (e['who'], e['by']) in s.by: return True
+        r = s.by.get((e['who'], e['f']))
+        if r is None or r['i'] < e['i']: return False
+        told = {i for i in r['past'] if s.w.events[i]['do'] == 'erase' and e['by'] and '/' in e['by'] and text(s.w.events[i]['f']) == text(e['by'])}
+        return e['do'] != 'end' or e['by'] == 'forgot' or any(told <= x['past'] and x['f'] == e['by'] and (x['do'] == 'say' and x['linked'] and not x['private'] or x['do'] == 'release') for x in map(s.w.events.__getitem__, r['past']))
+
+def promise(w, p, known, name_of):
+    """What the screen of `p` must show, given the commands it knows. Fact -> (current?, replaced by, labels)."""
+    ev = [w.events[i] for i in sorted(known)]; free = Freed(w)
+    for e in ev:
+        if e['do'] == 'release': free.by[e['who'], e['f']] = e
+    mine = lambda e: not e['private'] or e['who'] == p.me or free(e)
+    ev = [e for e in ev if e['linked'] and mine(e) and name_of(e['column']) == name_of(p.id)]
+    freed = lambda e: free(e)
     gone = {}
-    for e in w.events:
-        if e['do'] == 'erase': gone.setdefault(text(e['f']), set()).add(e['i'])
-    fine = lambda e: gone.get(text(e['f']), set()) <= e['past']
-    def stale(e):                                              # a file without a command says nothing against what was known
-        if not e['before']: return False
-        if any(w.events[i]['do'] == 'erase' and text(w.events[i]['f']) == text(e['f']) for i in e['past']): return True
-        here = [w.events[i] for i in e['shown'] if w.events[i]['f'] == e['f']]; s = [x['i'] for x in here if x['do'] == 'say' and x['linked'] and not stale(x)]
-        return any(x['do'] == 'end' and x['linked'] and x['by'] == 'forgot' and set(s) <= x['shown'] for x in here)
+    for i in known:
+        e = w.events[i]
+        if e['do'] == 'erase': gone.setdefault(text(e['f']), set()).add(i)
+    local = [e for e in ev if e['do'] == 'erase-here' and e['who'] == p.me]
+    fine = lambda e: gone.get(text(e['f']), set()) <= e['past'] and not any(text(x['f']) == text(e['f']) and x['i'] > e['i'] and e['private'] and e['who'] == p.me and not freed(e) for x in local)
     says, ends, labels = {}, {}, {}
     for e in ev:
-        if not fine(e) or stale(e): continue
+        if e['do'] not in ('say', 'end', 'label') or not fine(e): continue
         if e['do'] == 'say':
-            says.setdefault(e['f'], []).append(e); ends[e['f']] = [x for x in ends.get(e['f'], []) if x['who'] != e['who']]
+            says.setdefault(e['f'], []).append(e)
         if e['do'] == 'end': ends.setdefault(e['f'], []).append(e)
-        if e['value'] is not None: labels.setdefault(e['f'], []).append(e)
+        if e['do'] == 'label': labels.setdefault((e['f'], e['key']), []).append(e)
     out = {}
     for f, ss in says.items():
-        es = {}
-        for e in ends.get(f, []): es.setdefault(e['who'], []).append(e)
-        good, saw = [], set()
-        for x in es.values():                                  # the last ending of a computer names the reason
-            if x[-1]['by'] == 'forgot' or x[-1]['by'] in says and x[-1]['by'] != f: good.append(x[-1]['by']); saw |= {i for e in x for i in e['shown']}
-        newest = [s for s in ss if not any(o['who'] == s['who'] and o['i'] > s['i'] for o in ss)]
-        on = not good or any(s['i'] not in saw for s in newest)
-        ls = labels.get(f, []); ls = [l for l in ls if not any(l['i'] in o['shown'] for o in ls)]
-        out[f] = (on, set(good), {l['value'] for l in ls})
+        es = [e for e in ends.get(f, []) if e['by'] == 'forgot' or e['by'] in says and e['by'] != f]
+        good, saw = {e['by'] for e in es}, {i for e in es for i in e['shown']}
+        newest = [s for s in ss if not any(o['who'] == s['who'] and o['i'] > s['i'] and s['i'] in o['past'] and (s['before'] or not o['before']) for o in ss)]
+        on = not good or any(s['i'] not in saw and not s['before'] for s in newest)
+        ls = {}
+        for key in ('date', 'pin'):
+            l = labels.get((f, key), []); l = [x for x in l if not any(x['i'] in o['shown'] for o in l)]
+            if l: ls[key] = {max(x['value'] for x in l)} if key == 'date' else {x['value'] for x in l}
+        out[f] = (on, set(good), ls, any(s['before'] and not any(o['who'] == s['who'] and not o['before'] for o in ss) for s in newest))
     return out
 
 def in_ring(f, p):
-    """Whether replacements lead from f back to f through ended facts only."""
-    seen, todo = set(), [g for g in p[f][1] if g != 'forgot']
-    if 'forgot' in p[f][1]: return False
+    """Whether no reason leads on to a current or forgotten fact, and one leads back to f."""
+    seen, todo = set(), [f]
     while todo:
         g = todo.pop()
-        if g == f: return True
-        if g in seen or p[g][0] or 'forgot' in p[g][1]: continue
-        seen.add(g); todo += [h for h in p[g][1] if h != 'forgot']
-    return False
+        if g in seen: continue
+        seen.add(g)
+        if 'forgot' in p[g][1] or g != f and p[g][0]: return False
+        todo += list(p[g][1])
+    return any(f in p[g][1] for g in seen)
 
-def judge(w, pcs, when):
-    bad = set()
-    for name in {p.name for p in pcs}:
-        want = promise(w, name); group = [p for p in pcs if p.name == name]
-        for p in group:
-            seen = {f: st for f, st in p.files.items() if f not in p.keep}
-            for f, st in seen.items():
-                hidden = st in p.keep
-                if f not in want: bad.add('shows what nobody here said'); continue
-                if st == 'on' and not want[f][0] and not in_ring(f, want): bad.add('an ended fact is back')
-                if want[f][0] and st != 'on' and not hidden: bad.add('a current fact is ended')
-            for f in want:
-                if f not in seen and f not in p.keep: bad.add('a fact disappeared')
-            for f in seen:
-                path, g = set(), f
-                while seen.get(g) not in ('on', 'forgot', None) and g not in path: path.add(g); g = seen[g]
-                if g in path or (seen.get(g) is None and g not in p.keep): bad.add('replaced by nothing')
-            if any(p.files.get(f) != 'on' for f in p.keep): bad.add('a kept fact left the screen')
-            vals = {f: v for f, (_, v) in view(p.rows(), p.marks).items()}
-            for f, v in vals.items():
-                if f in want and want[f][2] and v != max(want[f][2]): bad.add('a newer date or pin is ignored')
-        shown = [{f: st for f, st in p.files.items() if f not in p.keep and st not in p.keep} for p in group]
-        for a in shown:
-            for b in shown:
-                if any(a[f] != b[f] for f in a if f in b): bad.add('screens differ')
-    clouds = {id(p.cloud): p.cloud for p in pcs}.values()
-    for c in clouds:
-        if (w.kept | w.secret) & (c.raw | {k[1] for k in c.rows}) or any(r['off'] in w.kept for r in c.rows.values()): bad.add('a kept fact was sent')
-        for k, r in c.rows.items():
-            for e in w.events:
-                if e['do'] == 'erase' and text(e['f']) == text(k[1]) and not any(x['do'] in ('say', 'end', 'label') and x['f'] == k[1] and x['who'] == k[0] and e['i'] in x['past'] for x in w.events): bad.add('erased text is in the cloud')
+def look(w, p, name_of=None):
+    """Judge one screen now."""
+    if not p.linked or p.lost: return set()
+    known = w.past[p.me]; name_of = name_of or (lambda c: w.project(c, known)); want = promise(w, p, known, name_of); seen = p.files; bad = set()
+    for f, st in seen.items():
+        if f not in want: bad.add('shows what nobody here said'); continue
+        if st == 'on' and not want[f][0] and not in_ring(f, want): bad.add('an ended fact is back')
+        if want[f][0] and st != 'on': bad.add('a current fact is ended')
+        path, g = set(), f
+        while seen.get(g) not in ('on', 'forgot', None) and g not in path: path.add(g); g = seen[g]
+        if g in path or seen.get(g) is None: bad.add('replaced by nothing')
+    if any(f not in seen for f in want if want[f][0]): bad.add('a fact disappeared')      # an ended one is not shown anyway
+    for f, (_, got) in view(p.rows(), p.marks).items():
+        for key, allowed in want.get(f, (0, 0, {}))[2].items():
+            if got.get(key) not in allowed: bad.add('a newer date or pin is ignored')
+    for f, r in p.rows():
+        if f in want and r['tag'] and want[f][3] and not any(x['before'] for g, x in p.rows() if g == f): bad.add('an unknown author is not listed')
+    return bad
+
+def judge(w, pcs, when=''):
+    bad = set().union(*(look(w, p) for p in pcs))
+    for a in pcs:
+        for b in pcs:
+            if a.name != b.name or not (a.linked and b.linked): continue
+            va, vb = ({f: x for f, x in view([(k[1], r) for k, r in p.rows_.items() if k[0] > 0 and p.about.get(k[0], {}).get('name') == p.name], p.marks).items()} for p in (a, b))
+            if va != vb: bad.add('screens differ')
+        for k in set(a.about) & set(pcs[0].about):
+            if a.about[k]['name'] != pcs[0].about[k]['name']: bad.add('screens differ')
+    for c in {id(p.cloud): p.cloud for p in pcs}.values():
+        secret = {e['f'] for e in w.events if e['private'] and e['do'] == 'say'} - {e['f'] for e in w.events if e['do'] == 'release' or e['do'] == 'say' and not e['private']}
+        if secret & (c.raw | {k[1] for k in c.rows}) or any(set(r['ended']) & secret for r in c.rows.values()) or {text(f) for f in secret} & (w.sent_number - {text(e['f']) for e in w.events if e['do'] == 'say' and not e['private'] or e['do'] == 'release'}): bad.add('private knowledge was sent')
+        for (col, f), r in c.rows.items():
+            marks = {w.events[i]['i'] for i in range(len(w.events)) if w.events[i]['do'] == 'erase' and text(w.events[i]['f']) == text(f)}
+            if marks and not any(e['who'] == w.holder[col] and e['f'] == f and marks <= e['past'] for e in w.events): bad.add('erased text is in the cloud')
+    if any(not cloud <= past for past, cloud in w.previews): bad.add('renamed without a true preview')
     return {when + b for b in bad}
 
 def settle(pcs):
     for _ in range(4): [p.sync() for p in pcs]
 
 def run(seed):
-    random.seed(seed); w = World(); cloud = Cloud(); pcs = [PC(w, t, cloud) for t in random.choice(['PP', 'PPP', 'PQ', 'PPQ', 'PQQ'])]; n = 0; bad = set(); newest = cloud
+    random.seed(seed); w = World(); cloud = newest = Cloud(); pcs = [PC(w, t, cloud) for t in random.choice(['PP', 'PPP', 'PQ', 'PPQ', 'PQQ', 'PPQQ'])]; n = 0; bad = set(); late = {k: random.randrange(4, 24) for k in range(4)}
     for step in range(70):
-        p = random.choice(pcs); r = random.random(); cur = p.shared(); v = random.choice([None, None, random.randrange(100)])
-        if step in (6, 9, 14):
-            q = pcs[(6, 9, 14).index(step)] if (6, 9, 14).index(step) < len(pcs) else None
-            if q and not q.linked: q.link()
+        p = random.choice(pcs); r = random.random(); cur = p.current(); w.offline = p.me if random.random() < .3 else None
+        labels = {k: v for k, v in (('date', random.choice([FAR, random.randrange(100)])), ('pin', random.randrange(100))) if random.random() < .25}
+        if step in late.values():
+            q = [q for k, q in enumerate(pcs) if late[k] == step and not q.linked]
+            for q in q: w.offline = None; q.link()
             continue
-        if r < .22:
-            n += 1; f = 't%d/%s%d' % (random.randrange(3), p.truth, n) if random.random() < .75 else 't%d/same%d' % (random.randrange(2), random.randrange(2))
-            old = random.choice(cur) if cur and random.random() < .45 else None
-            if random.random() < .15 and 'same' not in f: p.keep_new(f, old)
-            elif f not in p.keep: p.say(f, v); old and old != f and p.end(old, f)
-        elif r < .29 and len(cur) > 1: p.end(*random.sample(cur, 2))
-        elif r < .34 and cur: p.end(random.choice(cur), 'forgot')
-        elif r < .38 and cur: p.say(random.choice(cur), v)
-        elif r < .42 and cur and p.linked: f = random.choice(cur); p.relabel(f, random.randrange(100), note=True); p.refresh()
-        elif r < .45 and cur: p.erase(random.choice(cur))
-        elif r < .47 and p.keep: p.release(random.choice(sorted(p.keep)))
-        elif r < .48 and cur: p.keep_shared(random.choice(cur))
-        elif r < .50: p.backup = dict(p.files)
-        elif r < .52 and p.linked and getattr(p, 'backup', None): p.join({f: s for f, s in p.backup.items()})                    # an import of old knowledge
-        elif r < .54 and p.linked: p.lose_copy(); p.sync()
-        elif r < .555 and p.linked and not p.dirty and not p.pending:                                         # reinstalled
-            keep = {f: s for f, s in getattr(p, 'backup', {}).items() if f not in p.keep} if random.random() < .5 else {}
-            q = PC(w, p.truth, p.cloud); q.retired = p.retired + [p.id]; w.kept -= p.keep; q.files = keep; q.about[q.id] = (1, p.name); w.column[q.id] = p.name; pcs[pcs.index(p)] = q; q.link()
-        elif r < .565 and newest is cloud and p.linked and p.cloud is cloud: newest = Cloud(); p.change_cloud(newest)
-        elif r < .60 and p.linked and p.cloud is not newest: p.change_cloud(newest)
-        elif r < .65: p.sync(die=True)
-        elif r < .66: p.files = {f: s for f, s in p.files.items() if random.random() < .5 or f in p.keep}; p.sync()
-        else: p.sync()
-    for p in pcs:
-        if not p.linked: p.link()
-    for p in pcs:
-        if p.cloud is not newest: p.change_cloud(newest)
+        try:
+            if r < .22:
+                n += 1; f = 't%d/%s%d' % (random.randrange(3), p.truth, n) if random.random() < .75 else 't%d/same%d' % (random.randrange(2), random.randrange(2))
+                old = random.choice(cur) if cur and random.random() < .45 else None
+                p.say(f, labels, private=random.random() < .15); old and old != f and p.end(old, f)
+            elif r < .29 and len(cur) > 1: p.end(*random.sample(cur, 2))
+            elif r < .34 and cur: p.end(random.choice(cur), 'forgot')
+            elif r < .38 and cur: p.say(random.choice(cur), labels)
+            elif r < .42 and cur and p.linked: p.label(random.choice(cur), random.choice(['date', 'pin']), random.randrange(100))
+            elif r < .45 and cur: p.erase(random.choice(cur))
+            elif r < .47 and p.linked: x = [k[1] for k in p.rows_ if k[0] == p.here and p.rows_[k]['tag']]; x and p.release(random.choice(sorted(x)))
+            elif r < .48 and cur: p.say(random.choice(cur), private=True)
+            elif r < .50: p.backup = {f: s for f, s in p.files.items() if not p.private(f)}
+            elif r < .52 and p.linked and not p.lost and getattr(p, 'backup', None): w.offline = None; p.sync(); p.join(dict(p.backup))        # an import of old knowledge
+            elif r < .54: p.lose_copy()
+            elif r < .55 and p.linked and not p.lost: p.whole = (p.id, {k: copy(x) for k, x in p.rows_.items() if k[0] > 0}, dict((k, dict(a)) for k, a in p.about.items()), {t: set(m) for t, m in p.marks.items()})
+            elif r < .56 and getattr(p, 'whole', None) and not p.dirty and not p.pending:                                                     # an old copy of the whole folder comes back
+                i, rows, about, marks = p.whole; keep = {k: x for k, x in p.rows_.items() if k[0] == p.here}; p.whole = None
+                if i == p.id: p.rows_, p.about, p.marks, p.lost = {**rows, **keep}, about, marks, False; p.name_ = about[i]['name']; w.offline = None; p.refresh(); p.sync()
+            elif r < .57 and p.linked and not p.dirty and not p.pending and not p.lost:                                                       # reinstalled
+                files = dict(getattr(p, 'backup', {})) if random.random() < .5 else {}
+                q = PC(w, p.truth, p.cloud, p.name); q.retired = p.retired + [p.id]; q.files = files; pcs[pcs.index(p)] = q; w.offline = None; q.link()
+            elif r < .58 and newest is cloud and p.linked: newest = Cloud(); w.offline = None; p.change_cloud(newest)
+            elif r < .61 and p.linked and p.cloud is not newest: w.offline = None; p.change_cloud(newest)
+            elif r < .62 and p.retired and p.linked: w.offline = None; old = [i for i in p.retired if i in p.about]; old and p.rename(p.name, also=[random.choice(old)])
+            elif r < .67: w.offline = None; p.sync(die=True)
+            elif r < .68 and p.linked: p.files = {f: s for f, s in p.files.items() if random.random() < .5}; p.refresh()
+            else: w.offline = None; p.sync()
+        except Refused: pass
+        if D != 'erasure-sent-later': bad |= {'at once: ' + b for b in look(w, p)}
+    w.offline = None
+    for p in pcs: p.linked or p.link()
+    for p in pcs: p.cloud is newest or p.change_cloud(newest)
     while any(p.pending for p in pcs): [p.sync() for p in pcs]
-    settle(pcs); bad |= judge(w, pcs, '')
+    settle(pcs); bad |= judge(w, pcs)
     movers = [p for p in pcs if p.truth == 'Q'] if len({p.truth for p in pcs}) > 1 else pcs
     for p in movers:
-        p.rename('new')
-        if p.shared() and random.random() < .5: p.end(random.choice(p.shared()), 'forgot')
-        [q.sync() for q in pcs if random.random() < .5]
+        p.rename('new', also=[i for i in p.retired if i in p.about]); cur = p.current()
+        if cur and random.random() < .5: p.end(random.choice(cur), 'forgot')
+        bad |= {'at once: ' + b for b in look(w, p)}; [q.sync() for q in pcs if random.random() < .5]
     settle(pcs); bad |= judge(w, pcs, 'after a rename: ')
-    snap = lambda: sorted((k, sorted((a, str(sorted(b) if isinstance(b, set) else b)) for a, b in r.items())) for k, r in newest.rows.items())
-    a = str(snap()); settle(pcs)
-    if a != str(snap()): bad.add('never settles')
+    snap = lambda: str(sorted((k, plain(r)) for k, r in newest.rows.items()))
+    a = snap(); settle(pcs)
+    if a != snap(): bad.add('never settles')
     return bad
 
 DEFECTS = ['tags-taken-when-sending', 'old-files-beat-marks', 'old-files-beat-endings', 'marks-stay-behind', 'dead-rows-stay', 'first-connection-sends-forgotten',
-           'older-copy-wins', 'only-my-column-moves', 'erasure-sent-later', 'one-mark-per-text', 'labels-without-number', 'keep-after-sending',
-           'replacing-ends-nothing', 'kept-vanishes', 'ring', 'no-replacement-check', 'restating-keeps-my-ending']
+           'first-connection-skips-ended', 'older-copy-wins', 'ties-stay', 'only-my-column-moves', 'erasure-sent-later', 'one-mark-per-text', 'unsent-rows-stay-behind', 'labels-without-number',
+           'private-after-sending', 'private-ending-is-sent', 'private-ending-covers-all', 'marks-spare-private', 'erasing-private-text-sends-its-number',
+           'replacing-ends-nothing', 'ring', 'no-replacement-check', 'writes-without-a-copy', 'restored-folder-goes-on',
+           'screen-waits-for-sync', 'before-not-noted', 'renames-without-receiving', 'release-takes-others-along', 'lost-copy-forgets-files', 'lost-copy-keeps-its-column', 'lost-copy-forgets-marks', 'my-older-tag-stays']
 
 def many(a, b):
     hits, k = {}, 0
     for s in range(a, b):
         x = run(s)
-        if x: k += 1; [hits.setdefault(y, s) for y in x]
+        if x: k += 1; [hits.setdefault(y, s) for y in sorted(x)]
     return k, hits
 
 if __name__ == '__main__':
+    if sys.argv[1] == 'defects':
+        n = sys.argv[2] if len(sys.argv) > 2 else '1500'
+        go = {d: (subprocess.Popen([sys.executable, __file__, '0', n, d], stdout=subprocess.PIPE, text=True), subprocess.Popen([sys.executable, 'fixed.py', d], stdout=subprocess.PIPE, text=True)) for d in DEFECTS}
+        missed = 0
+        for d, (a, b) in go.items():
+            r, f = a.communicate()[0], b.communicate()[0].count('FAIL'); found = ', 0 violating' not in r and r != ''; missed += not (found or f); print('%-42s %s | fixed orders: %d' % (d, r.split('orders,')[-1].strip()[:90] if found else 'NOT FOUND by random orders', f))
+        print('missed:', missed); sys.exit(bool(missed))
     D = sys.argv[3] if len(sys.argv) > 3 else ''
     a, b = int(sys.argv[1]), int(sys.argv[2]); k, hits = many(a, b); print(D or 'rules', b - a, 'orders,', k, 'violating', hits)
