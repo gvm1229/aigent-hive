@@ -2315,28 +2315,27 @@ fn execute_answers(
                     .collect();
             for host in &config.selected_hosts {
                 // A host an earlier update skipped: put its set-aside Hive copy back first, so
-                // its ownership record matches again and this run refreshes it.
-                let restored =
+                // its ownership record matches again and this run refreshes it. Then, as an
+                // install does, put deleted Hive files back and list the files the user changed.
+                let settled =
                     super::user_install::pending_host::restore(&arguments.user_root, *host)
                         .and_then(|()| {
-                            if was_pending.contains(host) {
-                                super::user_install::settle_restored_host(
-                                    &arguments.user_root,
-                                    *host,
-                                )
-                            } else {
-                                Ok(())
-                            }
+                            super::user_install::settle_restored_host(&arguments.user_root, *host)
                         });
-                if let Err(error) = restored {
-                    if held_by_app(&arguments.user_root, *host, &error) {
-                        skipped.push(*host);
+                if let Err(error) = settled {
+                    let held = held_by_app(&arguments.user_root, *host, &error);
+                    // For any other host, the activation below meets the same problem and
+                    // reports it as its failure.
+                    if held || was_pending.contains(host) {
+                        if held {
+                            skipped.push(*host);
+                        }
+                        unverified_hosts.push((
+                            *host,
+                            failure_reason_of(&arguments.user_root, *host, &error),
+                        ));
+                        continue;
                     }
-                    unverified_hosts.push((
-                        *host,
-                        failure_reason_of(&arguments.user_root, *host, &error),
-                    ));
-                    continue;
                 }
                 if matches!(expected_config, SetupBase::Bound { .. }) {
                     match super::user_install::validate_configured_host(
@@ -4526,6 +4525,33 @@ fn render_projection_manifest(
     })?;
     manifest_bytes.push(b'\n');
     Ok(manifest_bytes)
+}
+
+/// The files the setup record names that Hive writes again after a deletion. A deleted Skill
+/// stays deleted, so it is not among them.
+pub(crate) fn restorable_projection_paths(root: &Dir) -> Vec<String> {
+    let bytes = super::user_install::read_user_setup_file(
+        root,
+        Path::new(USER_PROJECTION_MANIFEST_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    );
+    let Ok(Some(bytes)) = bytes else {
+        return Vec::new();
+    };
+    let Ok(record) = serde_json::from_slice::<UserProjectionManifest>(&bytes) else {
+        return Vec::new();
+    };
+    record
+        .entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| {
+            !path.starts_with(".agents/skills/")
+                && Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+        .collect()
 }
 
 /// The Hive originals that the record names. [`projection_recovery::read`] gives every record

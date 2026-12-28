@@ -1073,9 +1073,16 @@ fn attach_waiting(user_root: &Path, language: InterfaceLanguage, result: &mut Ac
     });
 }
 
+/// What was gone before this command first changed a host.
+struct Missing {
+    user_root: PathBuf,
+    files: Vec<String>,
+    /// The hosts Hive is installed for, which the command to run again names.
+    hosts: Vec<&'static str>,
+}
+
 thread_local! {
-    /// The user root and the Hive files missing there before this command first changed a host.
-    static MISSING: RefCell<Option<(PathBuf, Vec<String>)>> = const { RefCell::new(None) };
+    static MISSING: RefCell<Option<Missing>> = const { RefCell::new(None) };
 }
 
 /// Remember which files of the install records are not on disk, before a command that puts them
@@ -1089,7 +1096,14 @@ pub(super) fn note_missing(user_root: &Path) {
         return;
     };
     let set_aside = super::pending_host::pending(user_root);
-    let mut files = BTreeSet::new();
+    // Only presence is looked at: a file Hive cannot read or write again is still named.
+    let gone = |path: &String| matches!(root.symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    // The setup's own files, such as the user directive, are in a record of their own.
+    let mut files = crate::user_setup::restorable_projection_paths(&root)
+        .into_iter()
+        .filter(gone)
+        .collect::<BTreeSet<_>>();
+    let mut hosts = Vec::new();
     for host in HOSTS {
         if set_aside
             .iter()
@@ -1101,28 +1115,55 @@ pub(super) fn note_missing(user_root: &Path) {
         let Ok(Some(manifest)) = manifest else {
             continue;
         };
-        let found = drifted(&root, &manifest).unwrap_or_default();
+        hosts.push(host.as_str());
         files.extend(
-            found
-                .into_iter()
-                .filter(|(_, drift)| matches!(drift, Drift::Missing))
-                .map(|(entry, _)| entry.path),
+            manifest
+                .entries
+                .iter()
+                .filter(|entry| {
+                    is_managed_ownership(&entry.ownership) && hive_exclusive_entry(host, entry)
+                })
+                .map(|entry| entry.path.clone())
+                .filter(gone),
         );
     }
-    MISSING.set(Some((user_root.to_path_buf(), files.into_iter().collect())));
+    MISSING.set(Some(Missing {
+        user_root: user_root.to_path_buf(),
+        files: files.into_iter().collect(),
+        hosts,
+    }));
 }
 
-/// Name the missing files that are back when the command reports (OV170-425).
+/// Name the missing files that are back when the command reports (OV170-425). A command that
+/// failed with some still gone says which command puts them back (OV170-450).
 pub(crate) fn attach_restored(result: &mut ActionResult) {
     const SHOWN: usize = 5;
-    let Some((user_root, mut restored)) = MISSING.take() else {
+    let Some(missing) = MISSING.take() else {
         return;
     };
-    restored.retain(|path| user_root.join(path).is_file());
+    let user_root = missing.user_root;
+    let (restored, gone): (Vec<_>, Vec<_>) = missing
+        .files
+        .into_iter()
+        .partition(|path| user_root.join(path).is_file());
+    let korean = crate::human_output::language() == InterfaceLanguage::Ko;
+    if result.exit_code != 0 && !gone.is_empty() && !missing.hosts.is_empty() {
+        let command = format!(
+            "hive install --scope user --hosts {} --apply{}",
+            missing.hosts.join(","),
+            repair::user_root_option(&user_root)
+        );
+        let next = if korean {
+            format!("원인을 해결한 뒤 다음 명령을 실행해 없는 Hive 파일을 다시 만드세요: {command}")
+        } else {
+            format!("fix the cause, then run this command to put the missing Hive files back: {command}")
+        };
+        let data = result.data.get_or_insert_with(|| json!({}));
+        data["unrestored_files"] = json!({"files": gone, "next_step": next});
+    }
     if restored.is_empty() {
         return;
     }
-    let korean = crate::human_output::language() == InterfaceLanguage::Ko;
     let named = restored[..restored.len().min(SHOWN)].join(", ");
     let count = restored.len();
     let note = match (korean, count.saturating_sub(SHOWN)) {
