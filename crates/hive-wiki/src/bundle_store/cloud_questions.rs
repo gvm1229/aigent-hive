@@ -11,7 +11,9 @@ use super::cloud_apply::{cloud_forgotten_pages, cloud_local_files};
 use super::{
     checked_portable_claim, checked_portable_page, parse_portable_payload_path, rag_error,
 };
-use crate::cloud_sync::{CloudConflict, CloudConflictKind, CloudDecision, CloudState};
+use crate::cloud_sync::{
+    is_shared_path, CloudConflict, CloudConflictKind, CloudDecision, CloudState,
+};
 use crate::rag::{plan_remember, AssertionStatus, CanonicalClaim, RememberRequest};
 use crate::store::RagStore;
 use crate::WikiError;
@@ -96,6 +98,14 @@ pub fn cloud_questions(
     arrived: &BTreeSet<String>,
 ) -> Result<Vec<CloudQuestion>, WikiError> {
     let claims = load_claims(user_root)?;
+    // Saved values of projects stay, but nothing about them is asked: no answer could end it.
+    let arrived = &shared_only(arrived);
+    let conflicts = || {
+        state
+            .conflicts
+            .iter()
+            .filter(|(path, _)| is_shared_path(path))
+    };
     let mut questions = Vec::new();
     let mut asked = BTreeSet::new();
     for (here, cloud) in shared_keys(&claims, arrived) {
@@ -114,13 +124,15 @@ pub fn cloud_questions(
             paths: vec![claim_path(here), claim_path(cloud)],
         });
     }
-    let paths = state.conflicts.keys().cloned().collect::<Vec<_>>();
+    let paths = conflicts()
+        .map(|(path, _)| path.clone())
+        .collect::<Vec<_>>();
     let files = if paths.is_empty() {
         BTreeMap::new()
     } else {
         cloud_local_files(user_root, &paths)?
     };
-    for (path, conflict) in &state.conflicts {
+    for (path, conflict) in conflicts() {
         let mine = files.get(path).map(Vec::as_slice);
         let (collection, leaf, _) = parse_portable_payload_path(path)?;
         let question = if leaf == "suppression.yml" {
@@ -139,6 +151,14 @@ pub fn cloud_questions(
     Ok(questions)
 }
 
+fn shared_only(paths: &BTreeSet<String>) -> BTreeSet<String> {
+    paths
+        .iter()
+        .filter(|path| is_shared_path(path))
+        .cloned()
+        .collect()
+}
+
 /// The claims from `arrived` that still share their key with another current claim.
 ///
 /// # Errors
@@ -149,6 +169,7 @@ pub fn cloud_shared_keys(
     arrived: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, WikiError> {
     let claims = load_claims(user_root)?;
+    let arrived = &shared_only(arrived);
     let shared = shared_keys(&claims, arrived)
         .into_iter()
         .map(|(here, _)| (&here.collection_id, &here.claim_key))

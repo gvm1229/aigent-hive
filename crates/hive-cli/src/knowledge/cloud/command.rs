@@ -18,6 +18,7 @@ use crate::knowledge::{
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
+use hive_wiki::cloud_sync::is_shared_path;
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -1138,7 +1139,16 @@ fn waiting(
 /// For `status`: the knowledge that stays only here.
 fn held(job: &Job<'_>, cloud: &CloudWikiPreferences) -> usize {
     let state = job.records.state(cloud);
-    local_only::kept(job.user_root, &state).map_or(state.held.len(), |kept| kept.len())
+    local_only::kept(job.user_root, &state).map_or_else(
+        |_| {
+            state
+                .held
+                .iter()
+                .filter(|path| is_shared_path(path))
+                .count()
+        },
+        |kept| kept.len(),
+    )
 }
 
 /// Said until the user reset the password that was visible while the project was created, with

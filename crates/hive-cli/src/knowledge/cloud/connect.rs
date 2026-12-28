@@ -22,7 +22,6 @@ use super::store::{CloudContents, CloudError, CLOUD_SCHEMA_VERSION};
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{sync_cloud_local, CloudSyncMode, CloudSyncRequest};
 use hive_wiki::cloud_sync::{CloudPolicy, CloudState};
-use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
 use hive_wiki::WikiError;
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -559,16 +558,13 @@ fn counts(job: &Job<'_>) -> Result<Counts, WikiError> {
         withheld: outcome.withheld.len(),
         ..Counts::default()
     };
+    counts.projects = outcome.projects_kept_here;
     for upload in outcome
         .uploads
         .iter()
         .filter(|item| item.path.contains("/Claims/") || item.path.contains("/Wiki/"))
     {
-        if upload.collection_id == USER_ROOT_COLLECTION_ID {
-            counts.global += 1;
-        } else {
-            counts.projects += 1;
-        }
+        counts.global += 1;
         let head = upload.content.strip_prefix("---").unwrap_or_default();
         let head = head.split("\n---").next().unwrap_or_default();
         let marked = head.lines().any(|line| {
@@ -580,6 +576,14 @@ fn counts(job: &Job<'_>) -> Result<Counts, WikiError> {
         counts.confidential += usize::from(marked);
     }
     Ok(counts)
+}
+
+fn projects_line(projects: usize, ko: bool) -> Option<String> {
+    (projects > 0).then(|| if ko {
+        format!("- 올리지 않는 지식: 프로젝트 {projects}개. 프로젝트 지식은 이 컴퓨터에만 보관하며 다른 컴퓨터에 보이지 않음. 클라우드에 백업되지도 않음")
+    } else {
+        format!("- Knowledge that stays here: {projects} from projects. Project knowledge is kept only on this computer. Other computers do not see it, and the cloud holds no backup of it")
+    })
 }
 
 /// Show what will happen and go on only with the code of exactly this screen.
@@ -734,14 +738,15 @@ fn confirmation_text(
     }
     let joining = job.join;
     lines.push(if joining && ko {
-        format!("- 이 컴퓨터의 지식: 전역 {global}개, 프로젝트 {projects}개, 이 가운데 기밀 표시 {confidential}개. 어떻게 합칠지는 다음 질문에서 선택")
+        format!("- 이 컴퓨터의 지식: 전역 {global}개, 이 가운데 기밀 표시 {confidential}개. 어떻게 합칠지는 다음 질문에서 선택")
     } else if joining {
-        format!("- Knowledge on this computer: {global} global, {projects} from projects, {confidential} of them marked confidential. If there is any, the next question asks how to combine it")
+        format!("- Knowledge on this computer: {global} global, {confidential} of them marked confidential. If there is any, the next question asks how to combine it")
     } else if ko {
-        format!("- 올릴 지식: 전역 {global}개, 프로젝트 {projects}개. 이 가운데 기밀 표시 {confidential}개도 함께 올림")
+        format!("- 올릴 지식: 전역 {global}개. 이 가운데 기밀 표시 {confidential}개도 함께 올림")
     } else {
-        format!("- Knowledge to send: {global} global, {projects} from projects. This includes {confidential} marked confidential")
+        format!("- Knowledge to send: {global} global. This includes {confidential} marked confidential")
     });
+    lines.extend(projects_line(projects, ko));
     lines.push(
         job.say(
             "- 함께 맞추는 설정: 언어, 사용자 소개, 말투, Skill, 사용량 기준, Discord 채널 번호처럼 사람을 따라다니는 설정. 다른 컴퓨터의 값은 물어본 뒤에만 적용. 비밀번호와 이 컴퓨터의 폴더 위치는 올리지 않음",

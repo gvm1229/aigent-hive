@@ -22,8 +22,8 @@ use super::{
     WIKI_RELATIVE,
 };
 use crate::cloud_sync::{
-    plan_cloud, CloudConflictKind, CloudDecision, CloudItem, CloudPlan, CloudPlanInput,
-    CloudPolicy, CloudState, CloudStep,
+    is_shared_collection, is_shared_path, plan_cloud, CloudConflictKind, CloudDecision, CloudItem,
+    CloudPlan, CloudPlanInput, CloudPolicy, CloudState, CloudStep,
 };
 use crate::collection::{
     CollectionRecord, CollectionRegistry, CollectionState, USER_ROOT_COLLECTION_ID,
@@ -105,6 +105,8 @@ pub struct CloudSyncOutcome {
     pub withheld: Vec<String>,
     /// Cloud paths skipped because this computer has no folder for their project.
     pub without_folder: usize,
+    /// Facts and pages of projects, which stay on this computer.
+    pub projects_kept_here: usize,
     /// The run stopped before any change because it would delete unusually much.
     pub mass_delete: bool,
     /// Whether canonical files changed.
@@ -122,10 +124,11 @@ pub fn cloud_pull_from(user_root: &Path, state: &CloudState) -> Result<u64, Wiki
     let registry = load_registry(&root_path, &root)?.registry;
     let roots = visible_roots(&root, &registry)?;
     Ok(state.pull_from(&|path| {
-        portable_parts(path).is_none_or(|(collection, leaf)| {
-            // Claims need no project folder, so only pages can become visible again.
-            leaf == "Claims" || !roots.iter().any(|root| root.collection_id == collection)
-        })
+        !is_shared_path(path)
+            || portable_parts(path).is_none_or(|(collection, leaf)| {
+                // Claims need no project folder, so only pages can become visible again.
+                leaf == "Claims" || !roots.iter().any(|root| root.collection_id == collection)
+            })
     }))
 }
 
@@ -202,26 +205,40 @@ pub fn sync_cloud_local(
     let files = request
         .pulled
         .iter()
-        .filter(|item| !is_record_path(&item.path))
+        .filter(|item| !is_record_path(&item.path) && !is_left_alone(&item.path))
         .cloned()
         .collect::<Vec<_>>();
     let refused = refused_items(&files, &records.registry)?;
 
     let unobserved = |path: &str| {
-        portable_parts(path).is_none_or(|(collection, leaf)| {
-            records.divergent.contains(collection)
-                || local.withheld.contains(path)
-                || local.left_out.contains(path)
-                || refused.contains(path)
-                || !records.knows(collection)
-                || (leaf != "Claims" && !roots.iter().any(|root| root.collection_id == collection))
-        })
+        !is_shared_path(path)
+            || portable_parts(path).is_none_or(|(collection, leaf)| {
+                records.divergent.contains(collection)
+                    || local.withheld.contains(path)
+                    || local.left_out.contains(path)
+                    || refused.contains(path)
+                    || !records.knows(collection)
+                    || (leaf != "Claims"
+                        && !roots.iter().any(|root| root.collection_id == collection))
+            })
     };
     let digests = local
         .files
         .iter()
+        .filter(|(path, _)| is_shared_path(path))
         .map(|(path, bytes)| (path.clone(), sha256_digest(bytes)))
         .collect::<BTreeMap<_, _>>();
+    // An answer for a project page would still send that project's list of forgotten pages.
+    let decisions = request
+        .decisions
+        .iter()
+        .filter(|(path, _)| is_shared_path(path))
+        .map(|(path, decision)| (path.clone(), *decision))
+        .collect::<BTreeMap<_, _>>();
+    let request = &CloudSyncRequest {
+        decisions: &decisions,
+        ..*request
+    };
     let mut plan = plan_cloud(&CloudPlanInput {
         local: &digests,
         unobserved: &unobserved,
@@ -235,8 +252,22 @@ pub fn sync_cloud_local(
         uploads: Vec::new(),
         written: Vec::new(),
         deleted: Vec::new(),
-        withheld: local.withheld.iter().chain(&refused).cloned().collect(),
+        withheld: local
+            .withheld
+            .iter()
+            .filter(|path| is_shared_path(path))
+            .chain(&refused)
+            .cloned()
+            .collect(),
         without_folder: 0,
+        projects_kept_here: local
+            .files
+            .keys()
+            .filter(|path| {
+                !is_shared_path(path)
+                    && portable_parts(path).is_some_and(|(_, leaf)| leaf != "suppression.yml")
+            })
+            .count(),
         mass_delete: false,
         canonical_mutation: false,
     };
@@ -268,6 +299,7 @@ pub fn sync_cloud_local(
         .iter()
         .filter(|(path, step)| {
             **step == CloudStep::Skip
+                && is_shared_path(path)
                 && plan.cloud.contains_key(*path)
                 && portable_parts(path).is_some_and(|(collection, _)| {
                     records.knows(collection) && targets.index(collection).is_none()
@@ -276,6 +308,11 @@ pub fn sync_cloud_local(
         .count();
     outcome.uploads = records.uploads;
     outcome.uploads.extend(changes.uploads());
+    // The last gate: whatever an earlier step added, only shared paths leave this computer.
+    outcome
+        .uploads
+        .retain(|upload| is_shared_path(&upload.path));
+    hold_back_replaced(&mut outcome.uploads, request.state, &plan, &local);
     for (path, change) in &changes.0 {
         match &change.write {
             Some(bytes) if bytes.is_empty() => outcome.deleted.push(path.clone()),
@@ -322,6 +359,128 @@ pub fn sync_cloud_local(
         outcome.canonical_mutation = true;
     }
     Ok(outcome)
+}
+
+/// Cloud paths that are not even read: project knowledge, and paths a later Hive may add.
+/// Anything else that is not shared is still refused as tampered.
+fn is_left_alone(path: &str) -> bool {
+    path.starts_with(".hive/portable/") && !is_shared_path(path)
+}
+
+/// Send no mark that retires a fact unless the fact that replaces it reaches the other computers
+/// too, and send replacements first, so a run that breaks off leaves a current answer there.
+fn hold_back_replaced(
+    uploads: &mut Vec<CloudUpload>,
+    state: &CloudState,
+    plan: &CloudPlan,
+    local: &LocalFiles,
+) {
+    let mut claims = BTreeMap::new();
+    // Claims that live here in a collection that is not shared.
+    let mut kept_here = BTreeSet::new();
+    let sent = uploads
+        .iter()
+        .map(|upload| (upload.path.as_str(), upload.content.as_bytes()));
+    let here = local
+        .files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
+    for (path, bytes) in here.chain(sent) {
+        let Some((collection, "Claims")) = portable_parts(path) else {
+            continue;
+        };
+        let Some(id) = claim_id(path) else {
+            continue;
+        };
+        if !is_shared_path(path) {
+            kept_here.insert(id.to_owned());
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if let Ok(claim) = checked_portable_claim(collection, name, bytes) {
+            claims.insert(id.to_owned(), claim);
+        }
+    }
+    // The same fact moved into a project under its ID: deleting it in the cloud would take it
+    // away from the other computers.
+    uploads.retain(|upload| {
+        !upload.deleted || claim_id(&upload.path).is_none_or(|id| !kept_here.contains(id))
+    });
+    loop {
+        let going: BTreeSet<_> = uploads.iter().map(|upload| upload.path.clone()).collect();
+        // Claims the other computers have or get now; a deletion marker counts as a record.
+        let arrives: BTreeSet<_> = going
+            .iter()
+            .chain(state.base.keys())
+            .chain(plan.cloud.keys())
+            .filter(|path| is_shared_path(path))
+            .filter_map(|path| claim_id(path))
+            .collect();
+        let reaches = |first: &str| {
+            let mut seen = BTreeSet::new();
+            let mut next = vec![first.to_owned()];
+            while let Some(id) = next.pop() {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if arrives.contains(id.as_str()) {
+                    return true;
+                }
+                match claims.get(&id) {
+                    Some(claim) => next.extend(replaced_by(claim).map(str::to_owned)),
+                    None => next.extend(
+                        claims
+                            .values()
+                            .filter(|claim| claim.supersedes.contains(&id))
+                            .map(|claim| claim.claim_id.clone()),
+                    ),
+                }
+            }
+            false
+        };
+        let before = uploads.len();
+        // One at a time would be the same; a removal is seen by the next round.
+        uploads.retain(|upload| {
+            upload.deleted
+                || claim_id(&upload.path)
+                    .filter(|_| is_shared_path(&upload.path))
+                    .and_then(|id| claims.get(id))
+                    .and_then(replaced_by)
+                    .is_none_or(&reaches)
+        });
+        if uploads.len() == before {
+            break;
+        }
+    }
+    let depth = |upload: &CloudUpload| {
+        let mut seen = BTreeSet::new();
+        let mut id = claim_id(&upload.path);
+        while let Some(claim) = id
+            .filter(|id| seen.insert((*id).to_owned()))
+            .and_then(|id| claims.get(id))
+        {
+            id = replaced_by(claim);
+            if id.is_none() {
+                break;
+            }
+        }
+        seen.len().saturating_sub(1)
+    };
+    uploads.sort_by_cached_key(depth);
+}
+
+/// The claim that took over from a retired one.
+fn replaced_by(claim: &CanonicalClaim) -> Option<&str> {
+    claim
+        .replacement
+        .as_deref()
+        .filter(|_| claim.status == AssertionStatus::Superseded)
+        .or_else(|| {
+            claim
+                .lifetime
+                .as_ref()
+                .and_then(|lifetime| lifetime.deprecated.as_ref())
+                .and_then(|deprecated| deprecated.replaced_by.as_deref())
+        })
 }
 
 fn is_record_path(path: &str) -> bool {
@@ -458,10 +617,12 @@ impl RecordMerge {
             in_cloud: request.state.collections.clone(),
             uploads: Vec::new(),
         };
+        // A record that is not shared is not even parsed, so a damaged one stops nothing.
         for item in request
             .pulled
             .iter()
             .filter(|item| is_record_path(&item.path) && !item.deleted)
+            .filter(|item| is_shared_path(&item.path))
         {
             check_digest(item)?;
             let record: PortableCollectionRecord =
@@ -513,7 +674,11 @@ impl RecordMerge {
             .map_err(|error| WikiError::Conflict(error.to_string()))?;
         for collection in &local.collections {
             let id = &collection.collection_id;
-            if id == USER_ROOT_COLLECTION_ID || merge.in_cloud.contains(id) {
+            // The user root has no record: every computer has it.
+            if !is_shared_collection(id)
+                || id == USER_ROOT_COLLECTION_ID
+                || merge.in_cloud.contains(id)
+            {
                 continue;
             }
             let record = PortableCollectionRecord {

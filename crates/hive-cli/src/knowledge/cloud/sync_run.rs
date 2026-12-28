@@ -20,7 +20,7 @@ use hive_wiki::bundle_store::cloud_apply::{
     cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
     CloudSyncRequest,
 };
-use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
+use hive_wiki::cloud_sync::{is_shared_path, CloudDecision, CloudItem, CloudPolicy, CloudState};
 use hive_wiki::WikiError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -166,7 +166,10 @@ fn sync_once(
             kept(job.user_root, &state)?
         } else {
             let topics = replaced_by_cloud(job.user_root, &state)?;
-            let held = state.held.iter().filter(|path| !topics.contains(path));
+            let held = state
+                .held
+                .iter()
+                .filter(|path| is_shared_path(path) && !topics.contains(path));
             held.cloned().collect()
         };
         decisions.extend(answered.into_iter().map(|path| (path, decision)));
@@ -175,6 +178,7 @@ fn sync_once(
     let known = job.records.settings(cloud);
     let mut reread = known.as_ref().is_none_or(|known| known.reread);
     let mut shared = known.unwrap_or_default();
+    let mut projects_kept_here = 0;
     for _ in 0..ROUNDS {
         let since = if reread {
             0
@@ -204,6 +208,7 @@ fn sync_once(
         job.records.save_state(cloud, &state)?;
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
+        projects_kept_here = outcome.projects_kept_here;
         report.waiting = outcome.uploads.len();
         if outcome.uploads.is_empty() || !room.uploads_allowed() {
             break;
@@ -232,7 +237,19 @@ fn sync_once(
     }
     let may_send = room.uploads_allowed();
     settings::exchange(job, store.as_mut(), cloud, shared, may_send, &mut report)?;
-    report.conflicts = state.conflicts.keys().cloned().collect();
+    let conflicts = state.conflicts.keys().filter(|path| is_shared_path(path));
+    report.conflicts = conflicts.cloned().collect();
+    if projects_kept_here > 0 {
+        let count = projects_kept_here;
+        let text = if job.language == InterfaceLanguage::Ko {
+            format!("프로젝트 지식 {count}개는 이 컴퓨터에만 보관합니다. 클라우드로 함께 쓰는 것은 전역 지식뿐입니다. 전에 올라간 프로젝트 지식은 클라우드에 그대로 남지만 더는 갱신되지 않습니다.")
+        } else {
+            format!("{count} pieces of project knowledge stay only on this computer. Only global knowledge is shared through the cloud. Project knowledge sent earlier stays in the cloud but is no longer updated.")
+        };
+        report
+            .problems
+            .push(("hive.cloud-projects-stay-here", text));
+    }
     note_local_only(job, connection, &state, options, &mut report)?;
     connection.waiting = report.waiting;
     connection.last_sync_on = Some(job.today.clone());
