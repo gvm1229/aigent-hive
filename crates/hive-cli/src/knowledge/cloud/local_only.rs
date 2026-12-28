@@ -4,7 +4,7 @@
 use super::job::{question, Choice, Job, Stop};
 use crate::user_setup::InterfaceLanguage;
 use hive_wiki::bundle_store::cloud_apply::cloud_local_files;
-use hive_wiki::cloud_sync::CloudState;
+use hive_wiki::cloud_sync::{is_shared_path, CloudState};
 use hive_wiki::rag::{is_retired, parse_claim_markdown, CanonicalClaim, RagVisibility};
 use hive_wiki::WikiError;
 use std::collections::BTreeSet;
@@ -46,7 +46,12 @@ fn claim_parts(path: &str) -> Option<(&str, &str)> {
 /// key are a question of their own (`questions`), and a fact that something else replaced, such
 /// as the side dropped in a conflict, is only history (OV170-358).
 pub(super) fn kept(user_root: &Path, state: &CloudState) -> Result<Vec<String>, WikiError> {
-    let mut held: Vec<_> = state.held.iter().cloned().collect();
+    let mut held: Vec<_> = state
+        .held
+        .iter()
+        .filter(|path| is_shared_path(path))
+        .cloned()
+        .collect();
     let topics = replaced_by_cloud(user_root, state)?;
     let files = cloud_local_files(user_root, &held)?;
     held.retain(|path| {
@@ -63,8 +68,9 @@ pub(super) fn replaced_by_cloud(
     user_root: &Path,
     state: &CloudState,
 ) -> Result<Vec<String>, WikiError> {
-    let held: Vec<_> = state.held.iter().cloned().collect();
-    let agreed: Vec<_> = state.base.keys().cloned().collect();
+    let shared = |path: &&String| is_shared_path(path);
+    let held: Vec<_> = state.held.iter().filter(shared).cloned().collect();
+    let agreed: Vec<_> = state.base.keys().filter(shared).cloned().collect();
     let keys = |paths: &[String]| {
         let files = cloud_local_files(user_root, paths)?;
         let keys = files.iter().filter_map(|(path, bytes)| {

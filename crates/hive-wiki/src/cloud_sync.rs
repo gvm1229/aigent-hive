@@ -7,6 +7,7 @@
 //! A path without a base entry never leads to a deletion, so a lost state file or a first
 //! connection cannot remove knowledge on either side.
 
+use crate::collection::USER_ROOT_COLLECTION_ID;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,22 @@ pub const CLOUD_STATE_SCHEMA_VERSION: u32 = 1;
 const MASS_DELETE_MIN: usize = 10;
 /// Above the count, one fifth of all entries needs a confirmation.
 const MASS_DELETE_SHARE: usize = 5;
+
+/// Whether the cloud copy shares what this collection holds. Project collections are numbered
+/// from a folder path, which names another project on another computer, so nothing of them is
+/// received, sent or deleted (OV170-428). This is the only place that decides it.
+#[must_use]
+pub fn is_shared_collection(collection_id: &str) -> bool {
+    collection_id == USER_ROOT_COLLECTION_ID
+}
+
+/// [`is_shared_collection`] for a portable path.
+#[must_use]
+pub fn is_shared_path(path: &str) -> bool {
+    path.strip_prefix(".hive/portable/collections/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(collection, _)| is_shared_collection(collection))
+}
 
 /// One canonical file as the cloud stores it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -79,6 +96,14 @@ pub struct CloudConflict {
     pub kind: CloudConflictKind,
     /// The cloud side at the time of the conflict.
     pub cloud: CloudItem,
+}
+
+/// Whether a saved conflict is only a received mark that waits for the fact that replaces the
+/// marked one. Nothing is asked about it. It reuses a kind that never occurs for a claim, so
+/// an older Hive still reads the state.
+#[must_use]
+pub fn is_held_mark(path: &str, conflict: &CloudConflict) -> bool {
+    conflict.kind == CloudConflictKind::SuppressedPage && path.contains("/Claims/")
 }
 
 /// Saved sync state of one computer. It is disposable: without it the next sync compares all.
@@ -233,6 +258,8 @@ pub fn plan_cloud(input: &CloudPlanInput<'_>) -> CloudPlan {
         .keys()
         .chain(input.state.base.keys())
         .chain(cloud.keys())
+        // A held path this run cannot look at must still get its step, or the answer is lost.
+        .chain(input.state.held.iter())
         .cloned()
         .collect::<BTreeSet<_>>();
     let steps = paths
@@ -346,10 +373,11 @@ impl CloudPlan {
         let count = |wanted: fn(&CloudStep) -> bool| {
             self.steps.values().filter(|step| wanted(step)).count()
         };
+        // Old bases of projects stay; counting them would hide a mass deletion.
         let cloud_count = state
             .base
-            .values()
-            .filter(|base| base.sha256.is_some())
+            .iter()
+            .filter(|(path, base)| is_shared_path(path) && base.sha256.is_some())
             .count();
         let unusual = |deleted: usize, total: usize| {
             deleted > MASS_DELETE_MIN && deleted.saturating_mul(MASS_DELETE_SHARE) > total
@@ -380,6 +408,10 @@ impl CloudPlan {
             let cloud = self.cloud.get(path);
             match step {
                 CloudStep::Skip => {
+                    // Losing this would send the path after a run that could not look at it.
+                    if state.held.contains(path) {
+                        next.held.insert(path.clone());
+                    }
                     if let Some(conflict) = state.conflicts.get(path) {
                         next.conflicts.insert(path.clone(), conflict.clone());
                     }

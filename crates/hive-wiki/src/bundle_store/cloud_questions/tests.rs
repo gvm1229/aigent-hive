@@ -240,14 +240,14 @@ fn a_forgotten_page_that_changed_elsewhere_follows_either_answer() {
 fn a_claim_kept_in_another_place_settles_with_this_computer() {
     let mut cloud = Cloud::default();
     let (mut first, mut third) = (Computer::new(), Computer::new());
+    let global = claim("user-root", 'a', "A fact.");
+    first.write_claim(&global);
+    first.sync(&mut cloud);
     let folder = super::super::cloud_apply::tests::knowledge_folder();
-    first.attach_project(folder.path());
+    third.attach_project(folder.path());
     let project = super::super::cloud_apply::tests::project_id();
     let moved = claim(&project, 'a', "A fact.");
-    first.write_claim(&moved);
-    first.sync(&mut cloud);
-    let global = claim("user-root", 'a', "A fact.");
-    third.write_claim(&global);
+    third.write_claim(&moved);
     third.sync(&mut cloud);
     let questions = ask(&third, &BTreeSet::new());
     assert_eq!(questions.len(), 1);
@@ -258,9 +258,11 @@ fn a_claim_kept_in_another_place_settles_with_this_computer() {
         &questions[0],
         CloudAnswer::ThisComputer,
     );
+    third.sync(&mut cloud);
     assert!(third.state.conflicts.is_empty());
+    assert!(third.files().contains_key(&claim_path(&moved)));
+    // The project is not shared, so "everywhere" never takes the fact from another computer.
     first.sync(&mut cloud);
-    assert!(!first.files().contains_key(&claim_path(&moved)));
     assert!(first.files().contains_key(&claim_path(&global)));
 }
 

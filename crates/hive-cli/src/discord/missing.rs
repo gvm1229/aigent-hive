@@ -38,6 +38,21 @@ fn judge(result: &Result<token::Found, token::Missing>) -> Token {
     }
 }
 
+/// What a question needs (OV170-417): the token, a channel for questions and someone who answers.
+/// `None` when nothing is missing; whether Discord is on is the caller's check.
+pub(super) fn for_question(
+    channel: bool,
+    answerers: bool,
+    result: &Result<token::Found, token::Missing>,
+) -> Option<Missing> {
+    let missing = Missing {
+        token: judge(result),
+        channel: !channel,
+        answerers: !answerers,
+    };
+    (missing.token != Token::There || missing.channel || missing.answerers).then_some(missing)
+}
+
 /// `None` while Discord is off or has everything.
 fn check(discord: &DiscordNoticePreferences, token: Token) -> Option<Missing> {
     let missing = Missing {
@@ -117,8 +132,8 @@ impl Missing {
             ),
             (
                 self.channel,
-                "보낼 채널: 기본 채널도 종류별 채널도 없음. `hive setup --scope user --section notifications`에서 고르기",
-                "Channel: neither a default channel nor one for a message kind is set. Choose one in `hive setup --scope user --section notifications`",
+                "보낼 채널: 기본 채널도, 이 종류의 메시지에 정한 채널도 없음. `hive setup --scope user --section notifications`에서 고르기",
+                "Channel: neither a default channel nor one for this kind of message is set. Choose one in `hive setup --scope user --section notifications`",
             ),
             (
                 self.answerers,

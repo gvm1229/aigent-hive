@@ -93,6 +93,106 @@ pub(crate) fn denied_path(message: &str) -> Option<String> {
         .filter(|path| path.starts_with('.'))
 }
 
+/// What a command says when it stopped at [`denied_path`] (OV170-446).
+pub(crate) fn stopped_line(path: &str, cause: &str, korean: bool) -> String {
+    let untouched = cause.contains("nothing was changed");
+    if korean {
+        let tail = if untouched {
+            " 바꾼 것은 없습니다."
+        } else {
+            ""
+        };
+        format!("사용자 폴더의 {path}을(를) 이 계정이 쓸 권한이 없어 멈췄습니다.{tail}")
+    } else {
+        let tail = if untouched {
+            " Nothing was changed."
+        } else {
+            ""
+        };
+        format!("Stopped: this account may not use {path} in the user folder.{tail}")
+    }
+}
+
+/// The commands that show and give back the permission on `path` under the user root. Hive
+/// itself never changes a permission, so whoever reads this runs them.
+pub(crate) fn permission_step(user_root: &Path, path: &str, korean: bool) -> String {
+    let full = path
+        .split('/')
+        .fold(user_root.to_path_buf(), |full, part| full.join(part));
+    let text = full.display().to_string();
+    let (check, grant) = if cfg!(windows) {
+        (
+            format!("icacls \"{text}\""),
+            format!("icacls \"{text}\" /reset"),
+        )
+    } else {
+        let quoted = format!("'{}'", text.replace('\'', "'\\''"));
+        let rights = if full.is_dir() { "u+rwx" } else { "u+rw" };
+        (
+            format!("ls -ld {quoted}"),
+            format!("chmod {rights} {quoted}"),
+        )
+    };
+    if korean {
+        format!("사용자 폴더의 {path}에 이 계정의 읽기·쓰기 권한을 주기(그 파일이 든 폴더 포함). Hive는 권한을 바꾸지 않음. `{check}`로 확인하고 `{grant}`로 복구")
+    } else {
+        format!("give this account permission to read and write {path} in the user folder, and the folder it is in; Hive does not change permissions. Check with `{check}` and restore it with `{grant}`")
+    }
+}
+
+/// Gives a failure that names a closed file its message and next step, where the command has
+/// none of its own, and names the old records a command went past (OV170-446).
+pub(crate) fn explain(user_root: Option<&Path>, unread: &[String], result: &mut ActionResult) {
+    let korean = result.data.as_ref().map_or_else(
+        || crate::human_output::language() == InterfaceLanguage::Ko,
+        |data| match data["interface_language"].as_str() {
+            Some(language) => language == "ko",
+            None => crate::human_output::language() == InterfaceLanguage::Ko,
+        },
+    );
+    if !unread.is_empty() {
+        let files = unread.join(", ");
+        if !result.message.ends_with(['.', '!', '?']) {
+            result.message.push('.');
+        }
+        result.message.push(' ');
+        let line = if korean {
+            format!("읽을 권한이 없는 옛 설정 기록은 필요하지 않아 그대로 둠: {files}.")
+        } else {
+            format!("Old setup records this account may not read are not needed and were left as they are: {files}.")
+        };
+        result.message.push_str(&line);
+        result.data.get_or_insert_with(|| json!({}))["unread_records"] = json!(unread);
+    }
+    if result.exit_code == 0 || result.next_action.is_some() {
+        return;
+    }
+    let cause = result
+        .data
+        .as_ref()
+        .and_then(|data| data["diagnostic"]["original_message"].as_str())
+        .unwrap_or(&result.message)
+        .to_owned();
+    let (Some(root), Some(path)) = (user_root, denied_path(&cause)) else {
+        return;
+    };
+    // A user folder that takes no write at all is a sandbox, which has its own next step.
+    if crate::unwritable::refusal(root).is_some() {
+        return;
+    }
+    if result.message == cause {
+        result.message = stopped_line(&path, &cause, korean);
+        result.data.get_or_insert_with(|| json!({}))["diagnostic"] =
+            json!({"original_message": cause});
+    }
+    let step = permission_step(root, &path, korean);
+    result.next_action = Some(if korean {
+        format!("{step}. 그다음 같은 명령 다시 실행")
+    } else {
+        format!("{step}. Then run the same command again")
+    });
+}
+
 /// Moves every record that may not be read out of the way. One that cannot be moved stays. When
 /// the update needs that one, the others go back, so the refusal changed nothing.
 pub(super) fn set_aside(root: &Dir, skipped: &mut [Skipped]) -> Result<(), InstallError> {
@@ -247,6 +347,30 @@ pub(crate) fn attach(skipped: &[Skipped], language: InterfaceLanguage, result: &
         .message
         .push_str(&sentence(skipped, language == InterfaceLanguage::Ko));
     result.data.get_or_insert_with(|| json!({}))["backup_skipped"] = json!(skipped);
+}
+
+/// OV170-446: a closed file is named with its next step in both languages.
+#[cfg(test)]
+#[test]
+fn a_closed_file_gets_a_message_and_commands_in_both_languages() {
+    let root = Path::new("home");
+    let tool = if cfg!(windows) { "icacls" } else { "chmod" };
+    for korean in [true, false] {
+        let line = stopped_line(".hive/x.lock", "cannot open; nothing was changed", korean);
+        let untouched = if korean {
+            "바꾼 것은 없습니다"
+        } else {
+            "Nothing was changed"
+        };
+        assert!(
+            line.contains(".hive/x.lock") && line.contains(untouched),
+            "{line}"
+        );
+        assert!(!stopped_line(".hive/x.lock", "cannot open", korean).contains(untouched));
+        let step = permission_step(root, ".hive/x.lock", korean);
+        assert!(step.contains(tool) && step.contains("x.lock"), "{step}");
+        assert!(!step.contains(char::is_control), "{step}");
+    }
 }
 
 /// Takes the permission to read a file away for one test and gives it back when dropped, so the

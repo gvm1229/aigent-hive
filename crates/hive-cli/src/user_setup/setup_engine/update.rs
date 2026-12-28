@@ -248,6 +248,7 @@ fn hold_with_backup(root: &Path) -> Result<(SetupHold, Vec<Skipped>), (Stage, Se
     let failed = |stage| move |reason| (stage, SetupError::Conflict(reason));
     let cap = crate::user_install::open_user_root_for_setup(root).map_err(failed(Stage::Start))?;
     let hold = setup_lock::hold(&cap, setup_lock::WAIT).map_err(failed(Stage::Start))?;
+    user_setup::progress_store::preflight(root).map_err(failed(Stage::Start))?;
     let skipped = backup::before_update(root).map_err(failed(Stage::Backup))?;
     Ok((hold, skipped))
 }
@@ -1846,6 +1847,38 @@ mod tests {
             std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
             original
         );
+    }
+
+    /// OV170-446: the record of an unfinished operation is needed to go on, so an update that
+    /// may not read it stops before its first change and names it.
+    #[test]
+    fn an_unreadable_record_of_an_unfinished_operation_stops_before_any_change() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original) = stale_legacy_progress(root.path(), |_| {});
+        let progress = store.load().unwrap().progress.unwrap();
+        let record = format!(".hive/history/lifecycle/{}.json", progress.operation_id);
+        let draft = root.path().join(&store.relative);
+        let before = std::fs::read(&draft).unwrap();
+        let Some(denied) =
+            crate::user_install::backup::skipped::NoRead::new(&root.path().join(&record))
+        else {
+            return;
+        };
+
+        let result = first_run(root.path());
+
+        assert_eq!(result.exit_code, 3, "{}", result.message);
+        assert!(result.message.contains(&record), "{}", result.message);
+        let next = result.next_action.unwrap().replace('\\', "/");
+        let tool = if cfg!(windows) { "icacls" } else { "chmod" };
+        assert!(next.contains(&record) && next.contains(tool), "{next}");
+        drop(denied);
+        assert_eq!(std::fs::read(&draft).unwrap(), before);
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+        assert!(!root.path().join("hive-backups").exists());
     }
 
     fn completed() -> ActionResult {

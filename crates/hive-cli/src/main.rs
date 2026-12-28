@@ -1918,6 +1918,18 @@ fn emit_action_result(result: &ActionResult) -> ExitCode {
     // Deleted Hive files that this command put back are named (OV170-425).
     let mut result = result.clone();
     user_install::user_edits::attach_restored(&mut result);
+    let unread = user_setup::take_unread();
+    let named = std::env::args()
+        .skip_while(|argument| argument != "--user-root")
+        .nth(1)
+        .map(std::path::PathBuf::from);
+    user_install::backup::skipped::explain(
+        named
+            .or_else(|| user_install::resolve_user_root_path().ok())
+            .as_deref(),
+        &unread,
+        &mut result,
+    );
     let result = &result;
     let refused = (result.exit_code != 0 && result.next_action.is_none())
         .then(|| unwritable::next_step(&result.message))

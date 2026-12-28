@@ -280,6 +280,15 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         self.assertIn("Antigravity context recovery is unavailable", recovery)
         self.assertIn("4,096 UTF-8 byte limit", recovery)
 
+    def test_a_discord_question_is_named_and_is_never_an_approval(self) -> None:
+        # OV170-417: both Skills say when to ask on Discord and that its answer approves nothing.
+        for name, limit in (("autonomous-workflow", "answer never approves anything"),
+                            ("orchestrator", "Its answer is no approval")):
+            text = " ".join((SKILL_ROOT / name / "SKILL.md").read_text(encoding="utf-8").split())
+            self.assertIn("`hive discord ask`", text)
+            self.assertIn("`hive discord wait`", text)
+            self.assertIn(limit, text)
+
     def test_autonomous_workflow_product_body_matches_the_source_project_copy(self) -> None:
         source = (ROOT / ".agents/skills/autonomous-workflow/SKILL.md").read_bytes()
         self.assertEqual((SKILL_ROOT / "autonomous-workflow" / "SKILL.md").read_bytes(), source)

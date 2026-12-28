@@ -9,6 +9,11 @@
 
 > Codex, Claude Code(검증 전), Gemini Antigravity를 위한 provider-neutral 로컬 harness.
 
+**믿고 맡기면 끝내고, 중요한 질문은 마지막에.**
+0.17.0에서 들어오는 작업 방식이며 정식판 0.16.1에는 없음. 권한 확인 창, 꼭 필요한 질문과 승인, 사용량 한도에서는 멈춤 가능.
+Claude Code와 Antigravity는 준비된 `/goal` 한 줄을 처음에 한 번 전송. 실제 앱의 여러 동작은 확인 전.
+자세한 내용: [믿고 맡기기 안내](../guides/trusted-workflow.md).
+
 [![Version](https://img.shields.io/badge/version-0.16.1-4C1)](../../Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust)](../../rust-toolchain.toml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](../../LICENSE)

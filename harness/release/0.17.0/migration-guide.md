@@ -263,11 +263,12 @@ check in order.
   Both are removed when Discord is turned off. Setup asks them after "Decision answerer" as
   "When nobody answers" and "Waiting time" (30 minutes, 1 hour, 4 hours, 24 hours or typed
   minutes).
-  - `auto`: the agent that asks decides per question. It pauses for important or irreversible
-    decisions and keeps working otherwise.
+  - `auto`: other work continues; the agent stops only when everything left waits for the answer.
   - `manual`: every question stops all work until the answer.
   - `independent`: work that does not need the answer continues.
-  - No command in this version sends a decision question yet. The saved values are kept.
+  - `hive discord ask`, `wait` and `answer` send a question, wait for its emoji answer and record
+    an answer given in the session (OV170-417). Without a saved mode the work style "together"
+    holds all work and every other one acts as `auto`. An answer is never an approval.
   - Agent action: none required. To change the choice, point to
     `hive setup --scope user --section notifications` in a terminal.
 
