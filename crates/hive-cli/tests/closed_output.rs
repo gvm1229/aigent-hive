@@ -96,7 +96,9 @@ fn a_hook_keeps_its_exit_code_when_its_output_is_closed() {
 #[test]
 fn a_command_finishes_its_writes_after_an_early_line_could_not_be_printed() {
     let home = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
+    // Below the disposable home, so no real Hive folder of this computer lies above it.
+    let folder = home.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
     // `--user-root ~/.hive` of a set-up computer prints a correction notice before any work.
     let config = home.path().join(".hive").join("config");
     std::fs::create_dir_all(&config).unwrap();
@@ -105,7 +107,7 @@ fn a_command_finishes_its_writes_after_an_early_line_could_not_be_printed() {
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .args(["workspace", "set", "--target"])
-        .arg(folder.path())
+        .arg(&folder)
         .arg("direct")
         .arg("--user-root")
         .arg(home.path().join(".hive"))
@@ -118,7 +120,7 @@ fn a_command_finishes_its_writes_after_an_early_line_could_not_be_printed() {
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .args(["workspace", "show", "--target"])
-        .arg(folder.path())
+        .arg(&folder)
         .args(["--output", "json"])
         .output()
         .unwrap();
