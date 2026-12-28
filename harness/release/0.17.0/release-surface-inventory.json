@@ -53,6 +53,7 @@
     ".agents/skills/athena/references/policy-review.md",
     ".agents/skills/athena/references/resume.md",
     ".agents/skills/autonomous-workflow/SKILL.md",
+    ".agents/skills/autonomous-workflow/references/goal-mode.md",
     ".agents/skills/code-polish/SKILL.md",
     ".agents/skills/custom-subagent-create/SKILL.md",
     ".agents/skills/demeter/SKILL.md",
