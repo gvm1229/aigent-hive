@@ -4136,6 +4136,10 @@ fn invalidate_promoted_claims_for_source(
     claims: &mut [CanonicalClaim],
     writes: &mut BTreeMap<PathBuf, Vec<u8>>,
 ) -> Result<(), WikiError> {
+    let source_metadata = claims
+        .iter()
+        .find(|claim| claim.locator == source_locator)
+        .and_then(|claim| claim.scan_metadata.clone());
     let invalidated = claims
         .iter()
         .filter(|claim| {
@@ -4150,6 +4154,11 @@ fn invalidate_promoted_claims_for_source(
         rewritten.status = AssertionStatus::Superseded;
         rewritten.replacement = None;
         rewritten.revision = target_generation;
+        // An explicitly approved promotion carries no scan metadata of its own. Without it the
+        // superseded claim has no valid reason on record and the whole rescan is rejected.
+        if rewritten.scan_metadata.is_none() {
+            rewritten.scan_metadata.clone_from(&source_metadata);
+        }
         if let Some(metadata) = &mut rewritten.scan_metadata {
             metadata.review_status = ScanReviewStatus::SourceInvalidated;
         }
@@ -4747,7 +4756,8 @@ fn validate_scan_promotion_request(
     request: &RememberRequest,
 ) -> Result<(), WikiError> {
     if request.collection_id != USER_ROOT_COLLECTION_ID
-        || request.claim_key.starts_with("scan.")
+        // Only a `promoted.` claim can record that its source was invalidated by a later scan.
+        || !request.claim_key.starts_with("promoted.")
         || request.normalized_fact != source.normalized_fact
         || request.kind != source.kind
         || request.status != source.status
@@ -7789,6 +7799,112 @@ mod tests {
             replay.promoted_claim.claim_id,
             promoted.promoted_claim.claim_id
         );
+    }
+
+    /// Scan one decision, approve its user-root promotion, and return what a rescan needs.
+    fn approved_promotion(
+        store: &RagStore,
+        scanned: &Path,
+    ) -> (String, ReviewedClaim, CanonicalClaim) {
+        let inventory = scan_inventory(&[("README.md", b"first evidence\n")]);
+        let mut reviewed = reviewed_scan_claim(
+            "approved-decision",
+            "Hive keeps approved promotions traceable.",
+            "README.md",
+            &inventory,
+        );
+        reviewed.kind = ScanClaimKind::Decision;
+        reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
+        reviewed.global_promotion_candidate = true;
+        let validated = validate_claims(&inventory, std::slice::from_ref(&reviewed))
+            .expect("promotion candidate");
+        let mut registration = registration(scanned, "ignored");
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let collection_id = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("scan registration")
+            .collection
+            .collection_id;
+        let source = store
+            .preview_reviewed_scan_promotions(&collection_id)
+            .expect("promotion preview")
+            .remove(0);
+        let request = RememberRequest {
+            claim_key: "promoted.approved-decision".to_owned(),
+            ..automatic_scan_promotion_request(&source).expect("request")
+        };
+        let promoted = store
+            .promote_reviewed_scan_claim_atomic(
+                &collection_id,
+                "approved-decision",
+                &source.digest,
+                &request,
+            )
+            .expect("approved promotion")
+            .promoted_claim;
+        (collection_id, reviewed, promoted)
+    }
+
+    fn assert_source_invalidated(store: &RagStore, claim_id: &str) {
+        let claims = store
+            .load_claims(&store.load_registry().expect("registry"))
+            .expect("claims");
+        let claim = claims
+            .iter()
+            .find(|claim| claim.claim_id == claim_id)
+            .expect("approved fact stays on record");
+        assert_eq!(claim.status, AssertionStatus::Superseded);
+        assert_eq!(
+            claim
+                .scan_metadata
+                .as_ref()
+                .map(|metadata| metadata.review_status),
+            Some(ScanReviewStatus::SourceInvalidated)
+        );
+    }
+
+    #[test]
+    fn rescan_after_approved_promotion_and_changed_evidence_succeeds_once() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let (collection_id, mut reviewed, promoted) = approved_promotion(&store, scanned.path());
+        let inventory = scan_inventory(&[("README.md", b"second evidence\n")]);
+        reviewed.evidence = reviewed_scan_claim(
+            "approved-decision",
+            "Hive keeps approved promotions traceable.",
+            "README.md",
+            &inventory,
+        )
+        .evidence;
+        let validated = validate_claims(&inventory, &[reviewed]).expect("rescan");
+
+        let rescan = store
+            .apply_reviewed_claims(&collection_id, &validated)
+            .expect("rescan with changed evidence");
+        assert_ne!(rescan.changed_paths, Vec::<String>::new());
+        assert_source_invalidated(&store, &promoted.claim_id);
+        assert_eq!(
+            store
+                .apply_reviewed_claims(&collection_id, &validated)
+                .expect("identical rescan")
+                .changed_paths
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn rescan_after_approved_promotion_and_a_missing_fact_succeeds() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let (collection_id, _, promoted) = approved_promotion(&store, scanned.path());
+        let inventory = scan_inventory(&[("README.md", b"second evidence\n")]);
+        let empty = validate_claims(&inventory, &[]).expect("empty rescan");
+
+        store
+            .apply_reviewed_claims(&collection_id, &empty)
+            .expect("rescan without the fact");
+        assert_source_invalidated(&store, &promoted.claim_id);
     }
 
     #[test]
