@@ -5,9 +5,9 @@
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.38`(Windows PC 설치 완료, 맥은 `0.17.0-test.37`)
-> 다음 공개 시험: `0.17.0-test.39`(결함 수정, `hive loop` 삭제, 마무리 알림) → 40번(믿고 맡기기) → 41번(최종 후보)
-> 정식판 목표: 2027-01-02(한국 시각). 품질 우선, 승인은 별도
+> 공개 시험: `0.17.0-test.39`(PC와 맥 설치 완료)
+> 다음 공개 시험: `0.17.0-test.40`(프로젝트 지식 공유 포함) → 41번(최종 후보)
+> 정식판 목표: 날짜보다 품질 우선, 승인은 별도
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
@@ -42,7 +42,7 @@
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027,053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019,064,270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023,367` | 자율 진행·정리 Skill·브라우저 |
-| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375,389–390,402–403,405,407–409,411–412,415,441` | 전역 업데이트로 프로젝트 맞추기 |
+| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375,389–390,402–403,405,407–409,412,415,441` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051,319,396–397,414,421,423–425,444–447` | 세션 작업 폴더와 샌드박스 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087,091–102,195,303–304,306,383,391–393` | 정식판 전 수정 |
 | [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360–361,363–364,374,378,420,422` | 업그레이드 계약 닫기 |
@@ -58,6 +58,7 @@
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173,175–181,185–186,240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258,329,332,334,335,368,371–373,380–382,384–385` | 사용량 모니터 전환 |
 | [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
+| [0.17.0-same-project.md](../plans/active/0.17.0-same-project.md) | `OV170-411,428` | 여러 컴퓨터의 같은 프로젝트 |
 | [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289,297,301,331,342,347–348,355–356,379,430,442–443` | CI 속도 |
 
 ## 이전 근거
