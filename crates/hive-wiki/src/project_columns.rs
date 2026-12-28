@@ -606,7 +606,6 @@ impl Columns {
             let tags = valid
                 .iter()
                 .flat_map(|(_, tags)| tags.iter())
-                .chain(rows.iter().flat_map(|(_, row)| &row.former))
                 .map(String::as_str)
                 .collect::<BTreeSet<_>>();
             let open = rows
