@@ -195,11 +195,15 @@ pub(super) fn note_questions(
     Ok(())
 }
 
+/// Not a problem: project knowledge stays here by design. It is told once.
+pub(super) const PROJECTS_STAY_HERE: &str = "hive.cloud-projects-stay-here";
+
 /// A problem is said once while it lasts, and not twice on one day when it comes and goes.
-fn note_problems(auto: &mut Auto, now: &[(&str, String)], today: &str) {
+pub(super) fn note_problems(auto: &mut Auto, now: &[(&str, String)], today: &str) {
     auto.problems.retain(|code, problem| {
         problem.over = !now.iter().any(|(present, _)| present == code);
-        !problem.over || problem.told_on.as_deref() == Some(today)
+        // A sync that fails knows nothing about projects, so what was told stays told.
+        !problem.over || problem.told_on.as_deref() == Some(today) || code == PROJECTS_STAY_HERE
     });
     for (code, text) in now {
         auto.problems

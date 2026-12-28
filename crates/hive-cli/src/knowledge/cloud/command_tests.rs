@@ -1349,3 +1349,236 @@ mod guide_tests;
 mod real_service_tests;
 #[path = "upgrade_tests.rs"]
 mod upgrade_tests;
+
+/// A project of this computer with `count` facts, as `remember` in a project leaves them.
+fn project_knowledge(computer: &Computer, count: usize) -> Vec<String> {
+    use hive_wiki::collection::{CollectionKind, CollectionState, CollectionVisibility};
+    use hive_wiki::store::{CollectionRegistration, RagStore};
+
+    let collection = format!("collection-{}", "a".repeat(64));
+    let store = RagStore::open(computer.root.path()).unwrap();
+    store.ensure_registry().unwrap();
+    store
+        .register_collection(CollectionRegistration {
+            collection_id: Some(collection.clone()),
+            kind: CollectionKind::RegisteredProject,
+            state: CollectionState::Detached,
+            aliases: vec!["project-alpha".to_owned()],
+            local_locator: None,
+            source_project_id: Some("project-alpha".to_owned()),
+            default_visibility: CollectionVisibility::ProjectPrivate,
+            portable_identity: None,
+            reviewed_inventory_digest: None,
+        })
+        .unwrap();
+    let global = computer
+        .root
+        .path()
+        .join(".hive/knowledge/Claims/user-root");
+    let text = fs::read_to_string(global.join(&computer.claims()[0])).unwrap();
+    let locator = format!(".hive/knowledge/Claims/user-root/{}", computer.claims()[0]);
+    let claim = hive_wiki::rag::parse_claim_markdown(&locator, &text).unwrap();
+    let folder = computer
+        .root
+        .path()
+        .join(".hive/knowledge/Claims")
+        .join(&collection);
+    fs::create_dir_all(&folder).unwrap();
+    (0..count)
+        .map(|number| {
+            let mut claim = claim.clone();
+            claim.claim_id = format!("claim-{}", number.to_string().repeat(64));
+            claim.claim_key = format!("project.fact-{number}");
+            claim.collection_id.clone_from(&collection);
+            claim.visibility = hive_wiki::rag::RagVisibility::ProjectPrivate;
+            claim.locator = format!(".hive/knowledge/Claims/{collection}/{}.md", claim.claim_id);
+            claim.digest = hive_wiki::rag::claim_digest(&claim);
+            fs::write(
+                computer.root.path().join(&claim.locator),
+                hive_wiki::rag::render_claim_markdown(&claim).unwrap(),
+            )
+            .unwrap();
+            store.rebuild().unwrap();
+            format!(
+                ".hive/portable/collections/{collection}/Claims/{}.md",
+                claim.claim_id
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn connect_says_projects_stay_here() {
+    for (language, lines) in [
+        (
+            InterfaceLanguage::En,
+            [
+                "- Knowledge to send: 1 global. This includes 0 marked confidential",
+                "- Knowledge that stays here: 2 from projects. Project knowledge is kept only on this computer. Other computers do not see it, and the cloud holds no backup of it",
+                "2 pieces of project knowledge stay only on this computer. Only global knowledge is shared through the cloud. Project knowledge sent earlier stays in the cloud but is no longer updated.",
+            ],
+        ),
+        (
+            InterfaceLanguage::Ko,
+            [
+                "- 올릴 지식: 전역 1개. 이 가운데 기밀 표시 0개도 함께 올림",
+                "- 올리지 않는 지식: 프로젝트 2개. 프로젝트 지식은 이 컴퓨터에만 보관하며 다른 컴퓨터에 보이지 않음. 클라우드에 백업되지도 않음",
+                "프로젝트 지식 2개는 이 컴퓨터에만 보관합니다. 클라우드로 함께 쓰는 것은 전역 지식뿐입니다. 전에 올라간 프로젝트 지식은 클라우드에 그대로 남지만 더는 갱신되지 않습니다.",
+            ],
+        ),
+    ] {
+        let mut computer = Computer::new();
+        computer.language = language;
+        project_knowledge(&computer, 2);
+        let screen = computer.run("connect --provider neon");
+        for line in &lines[..2] {
+            assert!(screen.message.contains(line), "{}", screen.message);
+        }
+        let done = computer.choose(&screen, 0);
+        assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+        let status = computer.run("status");
+        assert!(status.message.contains(lines[2]), "{}", status.message);
+        // It is information, not a problem of the last sync.
+        for label in ["Problem of the last sync", "마지막 동기화의 문제"] {
+            assert!(!status.message.contains(label), "{}", status.message);
+        }
+        let data = status.data.unwrap();
+        assert_eq!(data["problems"], serde_json::json!([]));
+        assert_eq!(data["information"], serde_json::json!([lines[2]]));
+    }
+}
+
+#[test]
+fn joining_with_only_project_knowledge_asks_nothing_about_combining() {
+    let mut first = Computer::new();
+    first.connect("neon");
+    let mut second = Computer::new().sign_in_like(&first);
+    project_knowledge(&second, 2);
+    let global = second.root.path().join(".hive/knowledge/Claims/user-root");
+    fs::remove_file(global.join(&second.claims()[0])).unwrap();
+    hive_wiki::store::RagStore::open(second.root.path())
+        .unwrap()
+        .rebuild()
+        .unwrap();
+    let screen = second.run("join neon");
+    assert_eq!(screen.code, "hive.cloud-confirmation-needed");
+    assert!(
+        screen
+            .message
+            .contains("(counts project data sent earlier; only global knowledge is received)"),
+        "{}",
+        screen.message
+    );
+    let done = second.choose(&screen, 0);
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+}
+
+#[test]
+fn status_counts_the_marks_that_wait() {
+    use hive_wiki::cloud_sync::{CloudConflict, CloudConflictKind, CloudItem};
+
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let quiet = computer.run("status");
+    assert!(
+        !quiet.message.contains("Marks of moved"),
+        "{}",
+        quiet.message
+    );
+    // The global fact moved into a project: its mark stays here.
+    let moved = project_knowledge(&computer, 1);
+    let name = computer.claims()[0].clone();
+    let locator = format!(".hive/knowledge/Claims/user-root/{name}");
+    let file = computer.root.path().join(&locator);
+    let text = fs::read_to_string(&file).unwrap();
+    let mut claim = hive_wiki::rag::parse_claim_markdown(&locator, &text).unwrap();
+    let new_id = moved[0].rsplit('/').next().unwrap().trim_end_matches(".md");
+    claim.lifetime = Some(hive_wiki::rag::ClaimLifetime {
+        deprecated: Some(hive_wiki::rag::ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "moved".to_owned(),
+            replaced_by: Some(new_id.to_owned()),
+        }),
+        ..hive_wiki::rag::ClaimLifetime::default()
+    });
+    fs::write(
+        &file,
+        hive_wiki::rag::render_claim_markdown(&claim).unwrap(),
+    )
+    .unwrap();
+    let cloud = computer.cloud().unwrap();
+    let records = computer.records();
+    let mut state = records.state(&cloud);
+    let path = format!(
+        ".hive/portable/collections/user-root/Claims/claim-{}.md",
+        "f".repeat(64)
+    );
+    state.conflicts.insert(
+        path.clone(),
+        CloudConflict {
+            kind: CloudConflictKind::SuppressedPage,
+            cloud: CloudItem {
+                path,
+                collection_id: "user-root".to_owned(),
+                content: String::new(),
+                sha256: hive_core::sha256_digest(b""),
+                version: 1,
+                deleted: true,
+            },
+        },
+    );
+    records.save_state(&cloud, &state).unwrap();
+
+    let status = computer.run("status");
+    for line in [
+        "- Marks of moved knowledge not sent: 1. Your other computers still have that knowledge",
+        "- Marks of moved knowledge waiting here: 1. They apply when the new knowledge arrives",
+    ] {
+        assert!(status.message.contains(line), "{}", status.message);
+    }
+    let data = status.data.unwrap();
+    assert_eq!(data["moved_marks_kept_from_cloud"], 1);
+    assert_eq!(data["moved_marks_waiting_here"], 1);
+}
+
+#[test]
+fn old_project_conflict_is_not_asked() {
+    use hive_wiki::cloud_sync::{CloudConflict, CloudConflictKind, CloudItem};
+
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let paths = project_knowledge(&computer, 2);
+    let cloud = computer.cloud().unwrap();
+    let records = computer.records();
+    let mut state = records.state(&cloud);
+    state.conflicts.insert(
+        paths[0].clone(),
+        CloudConflict {
+            kind: CloudConflictKind::DeletedInCloud,
+            cloud: CloudItem {
+                path: paths[0].clone(),
+                collection_id: format!("collection-{}", "a".repeat(64)),
+                content: String::new(),
+                sha256: hive_core::sha256_digest(b""),
+                version: 1,
+                deleted: true,
+            },
+        },
+    );
+    state.held.insert(paths[1].clone());
+    records.save_state(&cloud, &state).unwrap();
+
+    let synced = computer.run("sync");
+    assert_eq!(synced.code, "hive.cloud-synced", "{}", synced.message);
+    let data = synced.data.unwrap();
+    assert_eq!(data["conflicts"], serde_json::json!([]));
+    assert_eq!(data["held"], serde_json::json!([]));
+    let asked = computer.run("conflicts");
+    assert_eq!(asked.code, "hive.cloud-no-conflicts", "{}", asked.message);
+    let status = computer.run("status").data.unwrap();
+    assert_eq!(status["conflicts"], 0);
+    assert_eq!(status["held"], 0);
+    let after = records.state(&cloud);
+    assert_eq!(after.conflicts, state.conflicts);
+    assert_eq!(after.held, state.held);
+}

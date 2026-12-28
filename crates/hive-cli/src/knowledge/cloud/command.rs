@@ -8,9 +8,9 @@ use super::connect::{connect, ConnectOptions, Connected};
 use super::cost::{CloudProvider, PROJECT_NAME};
 use super::job::{Job, Stop};
 use super::questions;
-use super::record::{AddressAnswer, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
+use super::record::{AddressAnswer, Auto, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
 use super::settings::{self, Request};
-use super::sync_run::{sync, unsent, LocalOnly, SyncOptions, SyncReport};
+use super::sync_run::{preview, sync, unsent, LocalOnly, SyncOptions, SyncReport};
 use super::world::{RealWorld, World};
 use super::{join, local_only};
 use crate::knowledge::{
@@ -18,6 +18,7 @@ use crate::knowledge::{
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
+use hive_wiki::cloud_sync::{is_held_mark, is_shared_path};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -1086,12 +1087,9 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         .map_or_else(Vec::new, |cloud| job.records.computers(cloud));
     let held = cloud.as_ref().map_or(0, |cloud| held(job, cloud));
     lines.extend(sharing(job, &list, own.unwrap_or_default(), held));
-    let problems = notes.problems.values().filter(|problem| !problem.over);
-    lines.extend(problems.clone().map(|problem| {
-        let label = job.say("마지막 동기화의 문제", "Problem of the last sync");
-        format!("- {label}: {}", problem.text)
-    }));
-    lines.extend(started);
+    let (information, marks_to_send, marks_received) =
+        kept_here_lines(job, cloud.as_ref(), connection.as_ref(), &notes, &mut lines);
+    let problems = problem_lines(job, &notes, started, &mut lines);
     let data = json!({
         "connected": connection.is_some(),
         "provider": cloud.as_ref().map(|cloud| cloud.provider.as_str()),
@@ -1103,7 +1101,10 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "settings": settings,
         "settings_kept": cloud.as_ref().map(|cloud| kept_settings(job, cloud)),
         "automatic": automatic,
-        "problems": problems.map(|problem| &problem.text).collect::<Vec<_>>(),
+        "problems": problems,
+        "information": information,
+        "moved_marks_kept_from_cloud": marks_to_send,
+        "moved_marks_waiting_here": marks_received,
         "plan_allowed_on": connection.as_ref().and_then(|known| known.plan_allowed_on.as_ref()),
         "used_bytes": connection.as_ref().and_then(|known| known.used_bytes),
         "computer_id": own,
@@ -1135,10 +1136,98 @@ fn waiting(
     unsent(job, cloud).unwrap_or(known.waiting)
 }
 
+/// For `status`: what went wrong in the last sync, then an unfinished connection. Adds the
+/// lines and returns the problem texts.
+fn problem_lines(
+    job: &Job<'_>,
+    notes: &Auto,
+    started: Option<String>,
+    lines: &mut Vec<String>,
+) -> Vec<String> {
+    let label = job.say("마지막 동기화의 문제", "Problem of the last sync");
+    let problems: Vec<_> = notes
+        .problems
+        .iter()
+        .filter(|(code, problem)| !problem.over && code.as_str() != auto::PROJECTS_STAY_HERE)
+        .map(|(_, problem)| problem.text.clone())
+        .collect();
+    lines.extend(problems.iter().map(|text| format!("- {label}: {text}")));
+    lines.extend(started);
+    problems
+}
+
+/// For `status`: what stays here by design. Adds the lines and returns what the data names:
+/// the information texts and the two counts of held marks.
+fn kept_here_lines(
+    job: &Job<'_>,
+    cloud: Option<&CloudWikiPreferences>,
+    connection: Option<&Connection>,
+    notes: &Auto,
+    lines: &mut Vec<String>,
+) -> (Vec<String>, usize, usize) {
+    let information: Vec<_> = notes
+        .problems
+        .iter()
+        .filter(|(code, note)| !note.over && code.as_str() == auto::PROJECTS_STAY_HERE)
+        .map(|(_, note)| note.text.clone())
+        .collect();
+    lines.extend(information.iter().map(|text| format!("- {text}")));
+    let (to_send, received) = cloud
+        .filter(|_| connection.is_some())
+        .map_or((0, 0), |cloud| held_marks(job, cloud));
+    lines.extend(marks_lines(job, to_send, received));
+    (information, to_send, received)
+}
+
+/// For `status`: marks of moved facts held back from sending, and received ones that wait.
+fn held_marks(job: &Job<'_>, cloud: &CloudWikiPreferences) -> (usize, usize) {
+    let waiting = job.records.state(cloud);
+    let received = waiting
+        .conflicts
+        .iter()
+        .filter(|(path, conflict)| is_shared_path(path) && is_held_mark(path, conflict))
+        .count();
+    let to_send = if crate::upgrade::first_run::unfinished(job.user_root) {
+        0
+    } else {
+        preview(job, cloud).map_or(0, |outcome| outcome.marks_held_back)
+    };
+    (to_send, received)
+}
+
+fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
+    let ko = job.language == InterfaceLanguage::Ko;
+    let mut lines = Vec::new();
+    if to_send > 0 {
+        lines.push(if ko {
+            format!("- 옮겼다는 표시를 올리지 않은 지식: {to_send}개. 다른 컴퓨터에는 그 지식이 그대로 있음")
+        } else {
+            format!("- Marks of moved knowledge not sent: {to_send}. Your other computers still have that knowledge")
+        });
+    }
+    if received > 0 {
+        lines.push(if ko {
+            format!("- 옮겼다는 표시를 받고 기다리는 지식: {received}개. 새 지식이 도착하면 적용")
+        } else {
+            format!("- Marks of moved knowledge waiting here: {received}. They apply when the new knowledge arrives")
+        });
+    }
+    lines
+}
+
 /// For `status`: the knowledge that stays only here.
 fn held(job: &Job<'_>, cloud: &CloudWikiPreferences) -> usize {
     let state = job.records.state(cloud);
-    local_only::kept(job.user_root, &state).map_or(state.held.len(), |kept| kept.len())
+    local_only::kept(job.user_root, &state).map_or_else(
+        |_| {
+            state
+                .held
+                .iter()
+                .filter(|path| is_shared_path(path))
+                .count()
+        },
+        |kept| kept.len(),
+    )
 }
 
 /// Said until the user reset the password that was visible while the project was created, with
