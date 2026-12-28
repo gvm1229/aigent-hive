@@ -876,10 +876,7 @@ fn authenticate_python(runtime: &InstalledRuntime) -> Result<(), WikiError> {
 
 fn check_python(path: &Path, expected: &str) -> Result<(), WikiError> {
     use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-    use cap_std::{
-        ambient_authority,
-        fs::{Dir, OpenOptions},
-    };
+    use cap_std::{ambient_authority, fs::OpenOptions};
     use std::io::Read;
     let parent = path
         .parent()
@@ -891,7 +888,8 @@ fn check_python(path: &Path, expected: &str) -> Result<(), WikiError> {
         return Err(invalid("stored Python path must be absolute"));
     }
     hive_core::ensure_no_symlink_ancestors(parent, Path::new(name)).map_err(io_error)?;
-    let directory = Dir::open_ambient_dir(parent, ambient_authority()).map_err(io_error)?;
+    let directory =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(io_error)?;
     let file = directory
         .open_with(
             name,

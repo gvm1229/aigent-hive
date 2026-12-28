@@ -9,7 +9,6 @@ use crate::run::{
     AdapterError, FileSnapshot,
 };
 use crate::{emit_action_result, ActionResult, Evidence};
-use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use hive_core::custom_agent::{
     resolve_profiles, route_profile, AgentPermission, AgentScope, CustomAgentProfile,
@@ -1597,7 +1596,7 @@ fn custom_projection_parent(root: &Dir, relative: &Path) -> Result<(Dir, OsStrin
                 )))
             }
         }
-        parent = parent.open_dir_nofollow(component).map_err(|error| {
+        parent = hive_core::dir_open::open_dir_nofollow(&parent, component).map_err(|error| {
             AgentCliError::Conflict(format!(
                 "cannot open custom agent projection ancestor without following links: {error}"
             ))

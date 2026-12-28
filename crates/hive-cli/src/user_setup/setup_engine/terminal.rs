@@ -5,6 +5,9 @@ use hive_core::setup::{AnswerInput, InputKind, Question};
 use serde_json::Value;
 use std::io::{BufRead, Write};
 
+/// The work style question (OV170-436), the one question a review may leave unanswered.
+pub(super) const WORK_STYLE: &str = "user-work-style";
+
 /// What the person entered on one question screen.
 #[derive(Debug, PartialEq)]
 pub(super) enum Reply {
@@ -89,6 +92,7 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
     }
 
     /// Asks one question; with `back`, the screen offers `<` to return to the previous question.
+    #[allow(clippy::too_many_lines)]
     pub fn ask_reply(
         &mut self,
         question: &Question,
@@ -165,6 +169,17 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                     ));
                 }
             }
+            let skippable = question.id == WORK_STYLE && shown.is_none();
+            if skippable {
+                lines.extend(layout::block(
+                    if korean {
+                        "Enter: 정하지 않고 지금처럼 두기"
+                    } else {
+                        "Enter: leave it undecided, as it works now"
+                    },
+                    layout::INDENT,
+                ));
+            }
             lines.push(String::new());
             for line in lines {
                 writeln!(self.writer, "{line}").map_err(|error| io_error(&error))?;
@@ -179,6 +194,12 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                     || back_number(question).is_some_and(|n| line.trim() == n.to_string()))
             {
                 return Ok(Reply::Back);
+            }
+            if skippable && line.trim().is_empty() {
+                return Ok(Reply::Answer {
+                    value: Value::Null,
+                    origin: DecisionOrigin::AcceptedDefault,
+                });
             }
             match question.parse_line(Some(&line), current) {
                 Ok(AnswerInput::Answered { value, origin }) => {

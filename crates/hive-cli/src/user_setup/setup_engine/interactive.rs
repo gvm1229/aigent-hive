@@ -1379,6 +1379,10 @@ fn will_ask_user(
                 | "user-vector-search"
         )
         && (question.id != "user-hosts" || progress.update_hosts.is_empty())
+        // An update never asks the work style (OV170-436); its own question is OV170-437.
+        && (question.id != super::terminal::WORK_STYLE
+            || progress.fresh
+            || (progress.update_hosts.is_empty() && options.legacy_budget.is_none()))
         && selected_question(progress, question, options, quick)
         && question.applicable(&progress.answers)
         && (!answered(progress, question) || !options.resume)
@@ -1445,14 +1449,22 @@ pub(super) fn ask_flow<R: BufRead, W: Write>(
     terminal: &mut Terminal<R, W>,
 ) -> Result<Flow, SetupError> {
     begin(store, progress, question)?;
-    let shown = super::discord_channels::with_dashboard_channel(&progress.answers, question);
+    let mut shown = super::discord_channels::with_dashboard_channel(&progress.answers, question);
     let current = progress.answers.pointer(&question.key);
+    // A review of saved settings offers no default for an unanswered work style (OV170-436):
+    // Enter keeps it unanswered. Only a first setup offers the recommended one.
+    if question.id == super::terminal::WORK_STYLE && !progress.fresh {
+        shown.default = None;
+    }
     let (value, origin) = loop {
         let (value, origin) = match terminal.ask_reply(&shown, current, step, back)? {
             Reply::Answer { value, origin } => (value, origin),
             Reply::Back => return Ok(Flow::Back),
             Reply::Stop => return Ok(Flow::Stop),
         };
+        if question.id == super::terminal::WORK_STYLE && value.is_null() {
+            return Ok(Flow::Next);
+        }
         if question.id == "user-context-description"
             && value == json!(":clear")
             && (origin == DecisionOrigin::Explicit || current.is_none())
@@ -1668,6 +1680,7 @@ fn selected_question(
         .is_none_or(|section| &question.section == section)
         && (!quick
             || backup
+            || (progress.fresh && question.id == super::terminal::WORK_STYLE)
             || matches!(question.id.as_str(), "user-contexts" | "user-hosts")
             || (question.id == "user-context-description"
                 && progress.answers["profile"]["contexts"]
@@ -3150,11 +3163,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
-        // English, no other computer, no cloud copy, quick setup, then `<` three times from the
+        // English, no other computer, no cloud copy, quick setup, the recommended work style,
+        // then `<` four times from the
         // backup folder question back to the language, Korean, no other computer, no cloud copy,
         // quick setup, the default backup folder, a background and two apps.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n\n\n<\n<\n<\n1\n\n\n\n1\n1\n1 2\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n\n\n<\n<\n<\n<\n1\n\n\n\n\n1\n1\n1 2\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3475,7 +3489,7 @@ mod tests {
         progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
         progress.setup_mode = Some("expedited".into());
         let mut first = Terminal {
-            reader: Cursor::new(b"1\n[]\n:clear\n"),
+            reader: Cursor::new(b"\n1\n[]\n:clear\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3655,7 +3669,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n\n\n1\n1\n1\n\n".as_bytes()),
+            reader: Cursor::new("2\n\n\n\n\n1\n1\n1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3811,7 +3825,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n\n\n1\n1\n{hosts}\n\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n\n\n\n1\n1\n{hosts}\n\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -3849,7 +3863,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("1\n\n\n\n1\n1\n".as_bytes()),
+            reader: Cursor::new("1\n\n\n\n\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3924,7 +3938,7 @@ mod tests {
         );
         assert!(screen.contains("2. Start over"), "{screen}");
         let after = screen.split("Start over").nth(1).unwrap();
-        assert!(after.contains("[1/4] Setup mode"), "{screen}");
+        assert!(after.contains("[1/5] Setup mode"), "{screen}");
         let store = ProgressStore::open(root.path(), None).unwrap();
         assert_eq!(
             store.load().unwrap().progress.unwrap().operation_id,
@@ -4026,7 +4040,7 @@ mod tests {
         super::super::host_scope::bind(&mut progress.record, &["antigravity".into()], true, true)
             .unwrap();
         let mut terminal = Terminal {
-            reader: Cursor::new(b"1\n\n\n\n\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n\n\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -4052,7 +4066,7 @@ mod tests {
         let mut progress = conversation(&store);
         let questions = catalog().unwrap().questions;
         let mut initial = Terminal {
-            reader: Cursor::new(b"1\n\n\n1\n1\n1\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n1\n1\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -4187,7 +4201,7 @@ mod tests {
         assert_eq!(progress.answers, original);
         assert!(!progress.answered_questions.contains_key("user-section"));
         let mut resumed = Terminal {
-            reader: Cursor::new(b"persona\nfriendly\n"),
+            reader: Cursor::new(b"persona\nfriendly\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::Ko,
         };
@@ -4479,7 +4493,7 @@ mod backup_answer_tests {
         // English, no other computer, no cloud copy, quick setup, default backup folder, a
         // background.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n\n1\n1\n1\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n\n1\n1\n1\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -4941,5 +4955,184 @@ mod worker_limit_answer_tests {
             InterfaceLanguage::Ko,
         );
         assert_eq!(crate::human_output::language(), InterfaceLanguage::Ko);
+    }
+}
+
+#[cfg(test)]
+mod work_style_tests {
+    use super::*;
+    use crate::user_setup::WorkStyle;
+    use std::io::Cursor;
+
+    fn question() -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == super::super::terminal::WORK_STYLE)
+            .unwrap()
+    }
+
+    fn options(root: &Path) -> Options {
+        Options {
+            root: root.to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        }
+    }
+
+    fn conversation(store: &ProgressStore, fresh: bool) -> Conversation {
+        let mut answers = super::super::default_answers(Some(InterfaceLanguage::En));
+        answers["selected_hosts"] = json!(["claude"]);
+        Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), answers)
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh,
+        }
+    }
+
+    /// Ask the question once with `input`; the saved answer and the screen.
+    fn ask(fresh: bool, input: &str, korean: bool) -> (Option<Value>, String) {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, fresh);
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: if korean {
+                InterfaceLanguage::Ko
+            } else {
+                InterfaceLanguage::En
+            },
+        };
+        let flow = ask_flow(
+            &store,
+            &mut progress,
+            &question(),
+            None,
+            false,
+            &mut terminal,
+        )
+        .unwrap();
+        assert!(matches!(flow, Flow::Next));
+        (
+            progress.answers.get("work_style").cloned(),
+            String::from_utf8(terminal.writer).unwrap(),
+        )
+    }
+
+    /// OV170-436: entrust comes first and is recommended; the text names the three choices, how
+    /// to change later and that approvals are still asked.
+    #[test]
+    fn a_first_setup_recommends_entrust_and_explains_the_choice() {
+        let question = question();
+        let values: Vec<_> = question.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["entrust", "together", "short"]);
+        assert_eq!(question.section, "persona");
+        for korean in [false, true] {
+            let (saved, screen) = ask(true, "\n", korean);
+            assert_eq!(saved, Some(json!("entrust")), "{screen}");
+            let flat = screen.split_whitespace().collect::<Vec<_>>().join("");
+            let wanted: [&str; 5] = if korean {
+                [
+                    "맡기기(추천)",
+                    "함께하기",
+                    "짧게끊기",
+                    "승인이필요한일",
+                    "scopeuser--section",
+                ]
+            } else {
+                [
+                    "Entrust(recommended)",
+                    "Together",
+                    "Shortsessions",
+                    "needyourapproval",
+                    "scopeuser--section",
+                ]
+            };
+            for part in wanted {
+                assert!(flat.contains(part), "{part}: {screen}");
+            }
+        }
+        assert_eq!(ask(true, "3\n", false).0, Some(json!("short")));
+    }
+
+    /// OV170-436: reviewing a setup that never answered leaves it unanswered on Enter.
+    #[test]
+    fn a_review_keeps_an_unanswered_style_on_enter() {
+        for korean in [false, true] {
+            let (saved, screen) = ask(false, "\n", korean);
+            assert_eq!(saved, None, "{screen}");
+            assert!(
+                screen.contains("leave it undecided") || screen.contains("정하지 않고"),
+                "{screen}"
+            );
+        }
+        assert_eq!(ask(false, "2\n", false).0, Some(json!("together")));
+    }
+
+    /// Quick and custom first setup and the persona group ask it; an update never does.
+    #[test]
+    fn who_is_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let question = question();
+        let mut fresh = conversation(&store, true);
+        let plain = options(root.path());
+        assert!(will_ask_user(&fresh, &question, &plain, true));
+        assert!(will_ask_user(&fresh, &question, &plain, false));
+        fresh.selected_section = Some("hosts".into());
+        assert!(!will_ask_user(&fresh, &question, &plain, false));
+
+        let mut saved = conversation(&store, false);
+        saved.selected_section = Some("persona".into());
+        assert!(will_ask_user(&saved, &question, &plain, false));
+        saved.update_hosts = vec!["codex".to_owned()];
+        saved.selected_section = None;
+        assert!(!will_ask_user(&saved, &question, &plain, false));
+    }
+
+    /// The three answers are saved and read back; a setup without one, such as one written by
+    /// 0.16.1 or an earlier 0.17.0 test, keeps its bytes.
+    #[test]
+    fn answers_round_trip_and_an_unanswered_file_keeps_its_bytes() {
+        let older = "schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n";
+        let config = user_setup::parse_and_validate_installed_config(older.as_bytes()).unwrap();
+        assert_eq!(config.work_style, None);
+
+        let mut answers = super::super::default_answers(Some(InterfaceLanguage::En));
+        let parse = |answers: &Value| {
+            user_setup::parse_and_validate_config(&serde_json::to_vec(answers).unwrap())
+        };
+        let unanswered = user_setup::canonical_config(&parse(&answers).unwrap()).unwrap();
+        assert!(!String::from_utf8_lossy(&unanswered).contains("work_style"));
+        let reread = user_setup::parse_and_validate_config(&unanswered).unwrap();
+        assert_eq!(user_setup::canonical_config(&reread).unwrap(), unanswered);
+
+        for (text, style) in [
+            ("entrust", WorkStyle::Entrust),
+            ("together", WorkStyle::Together),
+            ("short", WorkStyle::Short),
+        ] {
+            answers["work_style"] = json!(text);
+            let saved = user_setup::canonical_config(&parse(&answers).unwrap()).unwrap();
+            assert!(String::from_utf8_lossy(&saved).contains(&format!("work_style: {text}\n")));
+            let reread = user_setup::parse_and_validate_config(&saved).unwrap();
+            assert_eq!(reread.work_style, Some(style));
+        }
+        answers["work_style"] = json!("alone");
+        assert!(parse(&answers).is_err());
     }
 }

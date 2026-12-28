@@ -3051,7 +3051,7 @@ fn authorization_root(user_root: &Path, create: bool) -> Result<(PathBuf, Dir), 
     let canonical = hive_wiki::shared::canonical_root(user_root)?;
     ensure_no_symlink_ancestors(&canonical, Path::new(KNOWLEDGE_AUTHORIZATION_RELATIVE))
         .map_err(|error| WikiError::Conflict(error.to_string()))?;
-    let root = Dir::open_ambient_dir(&canonical, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot pin knowledge user root: {error}")))?;
     if create {
         for relative in [

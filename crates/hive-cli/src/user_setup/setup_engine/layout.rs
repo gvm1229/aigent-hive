@@ -289,6 +289,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-vector-search" => ("의미 검색", "Semantic search"),
         "user-persona" | "project-persona" => ("답변 방식", "Response style"),
         "user-persona-text" | "project-persona-text" => ("답변 방식 설명", "Response style text"),
+        "user-work-style" => ("작업 방식", "Work style"),
         "user-judge" => ("독립 검토", "Independent review"),
         "user-ai-coauthor" => ("AI 공동 작성자", "AI co-authors"),
         "user-browser" => ("미리 보기 브라우저", "Preview browser"),

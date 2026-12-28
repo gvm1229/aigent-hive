@@ -1392,12 +1392,13 @@ pub(crate) fn open_directory_nofollow_path(path: &Path) -> Result<Dir, AdapterEr
             normalized.display()
         )));
     }
-    let mut current = Dir::open_ambient_dir(&root, ambient_authority()).map_err(|error| {
-        AdapterError::Safety(format!(
-            "cannot open filesystem root {}: {error}",
-            root.display()
-        ))
-    })?;
+    let mut current =
+        hive_core::dir_open::open_ambient_dir(&root, ambient_authority()).map_err(|error| {
+            AdapterError::Safety(format!(
+                "cannot open filesystem root {}: {error}",
+                root.display()
+            ))
+        })?;
     let mut walked = root;
     for name in names {
         walked.push(&name);
@@ -1416,7 +1417,7 @@ pub(crate) fn open_directory_nofollow_path(path: &Path) -> Result<Dir, AdapterEr
                 )));
             }
         }
-        current = current.open_dir_nofollow(&name).map_err(|error| {
+        current = hive_core::dir_open::open_dir_nofollow(&current, &name).map_err(|error| {
             AdapterError::Safety(format!(
                 "cannot open directory component no-follow {}: {error}",
                 walked.display()

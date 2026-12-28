@@ -787,6 +787,28 @@ impl JudgeInvocation {
     }
 }
 
+/// The work style the user chose (OV170-436).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkStyle {
+    /// Finish everything it can alone, then ask the questions that matter once.
+    Entrust,
+    /// One session that stops at each question.
+    Together,
+    /// A short new session for each task, with a handoff note.
+    Short,
+}
+
+impl WorkStyle {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Entrust => "entrust",
+            Self::Together => "together",
+            Self::Short => "short",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserSetupConfig {
@@ -795,6 +817,10 @@ pub(crate) struct UserSetupConfig {
     pub(crate) wiki: WikiPreferences,
     pub(crate) profile: UserProfile,
     pub(crate) persona: CatalogSelection,
+    /// How the agent works on a task (OV170-436). Absent means not answered yet, which changes
+    /// nothing, so older setup files keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_style: Option<WorkStyle>,
     pub(crate) selected_hosts: Vec<SelectedHost>,
     /// Other providers this person can use for review or delegation (OV170-163): `claude`,
     /// `codex`, or only `none`. Absent until asked, so older setup files keep their bytes.
@@ -2315,28 +2341,27 @@ fn execute_answers(
                     .collect();
             for host in &config.selected_hosts {
                 // A host an earlier update skipped: put its set-aside Hive copy back first, so
-                // its ownership record matches again and this run refreshes it.
-                let restored =
+                // its ownership record matches again and this run refreshes it. Then, as an
+                // install does, put deleted Hive files back and list the files the user changed.
+                let settled =
                     super::user_install::pending_host::restore(&arguments.user_root, *host)
                         .and_then(|()| {
-                            if was_pending.contains(host) {
-                                super::user_install::settle_restored_host(
-                                    &arguments.user_root,
-                                    *host,
-                                )
-                            } else {
-                                Ok(())
-                            }
+                            super::user_install::settle_restored_host(&arguments.user_root, *host)
                         });
-                if let Err(error) = restored {
-                    if held_by_app(&arguments.user_root, *host, &error) {
-                        skipped.push(*host);
+                if let Err(error) = settled {
+                    let held = held_by_app(&arguments.user_root, *host, &error);
+                    // For any other host, the activation below meets the same problem and
+                    // reports it as its failure.
+                    if held || was_pending.contains(host) {
+                        if held {
+                            skipped.push(*host);
+                        }
+                        unverified_hosts.push((
+                            *host,
+                            failure_reason_of(&arguments.user_root, *host, &error),
+                        ));
+                        continue;
                     }
-                    unverified_hosts.push((
-                        *host,
-                        failure_reason_of(&arguments.user_root, *host, &error),
-                    ));
-                    continue;
                 }
                 if matches!(expected_config, SetupBase::Bound { .. }) {
                     match super::user_install::validate_configured_host(
@@ -4528,6 +4553,33 @@ fn render_projection_manifest(
     Ok(manifest_bytes)
 }
 
+/// The files the setup record names that Hive writes again after a deletion. A deleted Skill
+/// stays deleted, so it is not among them.
+pub(crate) fn restorable_projection_paths(root: &Dir) -> Vec<String> {
+    let bytes = super::user_install::read_user_setup_file(
+        root,
+        Path::new(USER_PROJECTION_MANIFEST_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    );
+    let Ok(Some(bytes)) = bytes else {
+        return Vec::new();
+    };
+    let Ok(record) = serde_json::from_slice::<UserProjectionManifest>(&bytes) else {
+        return Vec::new();
+    };
+    record
+        .entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| {
+            !path.starts_with(".agents/skills/")
+                && Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+        .collect()
+}
+
 /// The Hive originals that the record names. [`projection_recovery::read`] gives every record
 /// this form, also one of 0.7.0 that names digests only.
 fn projection_base_files(prior: Option<&UserProjectionManifest>) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -4911,6 +4963,13 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         directive_language,
     ));
     rendered.push_str(crate::user_directives::migration_block(directive_language));
+    if let Some(style) = config.work_style {
+        rendered.push_str(&crate::user_directives::work_style_line(
+            directive_language,
+            style,
+            true,
+        ));
+    }
     rendered.into_bytes()
 }
 

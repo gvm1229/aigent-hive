@@ -103,7 +103,8 @@ pub(crate) fn reads_moved_setting(path: &str, text: &str) -> Result<u32, String>
 /// (`sync::recorded_overrides`). That reader keys on `files` only; returns `schema_version`.
 #[cfg(test)]
 pub(crate) fn reads_project_overrides(root: &Path) -> Result<u32, String> {
-    let dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|e| e.to_string())?;
+    let dir = hive_core::dir_open::open_ambient_dir(root, ambient_authority())
+        .map_err(|e| e.to_string())?;
     let (recorded, schema_version) = sync::override_ledger(&dir).map_err(|e| e.to_string())?;
     if recorded.is_empty() {
         return Err("override ledger records no file".to_owned());
@@ -3511,10 +3512,11 @@ fn open_target_capability(target: &Path) -> Result<Dir, UpdateError> {
     let name = target
         .file_name()
         .ok_or_else(|| UpdateError::Input("project target has no directory name".to_owned()))?;
-    let parent_dir = Dir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-        UpdateError::Conflict(format!("cannot open project target parent: {error}"))
-    })?;
-    parent_dir.open_dir_nofollow(name).map_err(|error| {
+    let parent_dir =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+            UpdateError::Conflict(format!("cannot open project target parent: {error}"))
+        })?;
+    hive_core::dir_open::open_dir_nofollow(&parent_dir, name).map_err(|error| {
         UpdateError::Conflict(format!(
             "project target cannot be opened as a no-follow directory {}: {error}",
             target.display()

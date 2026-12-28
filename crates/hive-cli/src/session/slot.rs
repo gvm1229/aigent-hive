@@ -875,7 +875,7 @@ pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
             ),
         )
     })?;
-    let root = Dir::open_ambient_dir(&checkout.main, ambient_authority()).map_err(|error| {
+    let root = hive_core::dir_open::open_ambient_dir(&checkout.main, ambient_authority()).map_err(|error| {
         RecordProblem::unavailable(
             format!("the main checkout {main} could not be opened: {error}"),
             "check that the main checkout folder exists and can be read, then run the command again".to_owned(),
@@ -935,7 +935,7 @@ fn open_source_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
             ),
         )
     };
-    let mut dir = Dir::open_ambient_dir(&checkout.main, ambient_authority())
+    let mut dir = hive_core::dir_open::open_ambient_dir(&checkout.main, ambient_authority())
         .map_err(|error| unusable(error.to_string()))?;
     for name in SOURCE_LEDGER_DIRECTORY.split('/') {
         dir = open_or_create_directory(&dir, name).map_err(unusable)?;

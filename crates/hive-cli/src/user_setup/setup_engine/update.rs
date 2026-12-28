@@ -1209,11 +1209,14 @@ mod tests {
                 assert_eq!(terminal.reader.position(), 0);
                 let screen = String::from_utf8(terminal.writer).unwrap();
                 assert!(!screen.contains("How many workers"), "{screen}");
+                // OV170-436: an update asks no work style either.
+                assert!(!screen.contains("How should the AI work"), "{screen}");
             }
             let reread =
                 user_setup::parse_and_validate_installed_config(&std::fs::read(&path).unwrap())
                     .unwrap();
             assert_eq!(reread.worker_limit.count, expected);
+            assert_eq!(reread.work_style, None);
             if expected.is_none() {
                 assert_eq!(reread.worker_limit.limit(), Some(3));
                 assert!(!String::from_utf8(std::fs::read(&path).unwrap())

@@ -11,6 +11,7 @@ pub mod automation_terms;
 pub mod containment;
 pub mod custom_agent;
 pub mod decision;
+pub mod dir_open;
 pub mod discord_decision;
 pub mod disk_floor;
 pub mod file_ops;
