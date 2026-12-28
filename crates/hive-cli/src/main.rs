@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+// First, so that every module sees its output macros.
+#[macro_use]
+mod console;
 mod agent_prompt;
 mod background;
 mod bilingual;
@@ -308,8 +311,13 @@ struct SetupArguments {
 }
 
 fn main() -> ExitCode {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let hook = human_output::machine_protocol(&arguments);
+    console::finish(run(arguments), hook)
+}
+
+fn run(mut arguments: Vec<String>) -> ExitCode {
     update_bridge::mark_process_start();
-    let mut arguments: Vec<String> = env::args().skip(1).collect();
     display_options::configure(&mut arguments);
     // OV170-202: `--user-root ~/.hive` runs with the home folder instead of failing.
     let user_root = user_root_argument::correct_process_arguments(&mut arguments);
@@ -384,13 +392,13 @@ fn defer_replacement_cleanup() {
     match update_activation::defer_replacement_cleanup(&executable) {
         Ok(Some(image)) => {
             let shown = image.display().to_string();
-            eprintln!(
+            errln!(
                 "Old program image cleanup deferred to next run: {}",
                 shown.trim_start_matches(r"\\?\")
             );
         }
         Ok(None) => {}
-        Err(error) => eprintln!("Old program image cleanup is pending: {error}"),
+        Err(error) => errln!("Old program image cleanup is pending: {error}"),
     }
 }
 
@@ -409,7 +417,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         return code;
     }
     if let Some(text) = cli_help::help_request(&arguments, human_output::language()) {
-        print!("{text}");
+        out!("{text}");
         return ExitCode::SUCCESS;
     }
     if let Some(family) = family_help_request(&arguments) {
@@ -428,7 +436,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("setup") if is_help_request(&arguments[1..]) => {
-            print!("{SETUP_USAGE}");
+            out!("{SETUP_USAGE}");
             ExitCode::SUCCESS
         }
         Some("setup") if arguments.get(1).map(String::as_str) == Some("feature") => {
@@ -562,12 +570,12 @@ enum ParsedUsageArguments {
 
 fn run_usage(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || is_help_request(arguments) {
-        println!("Aigent Hive usage monitor\n\nUSAGE:");
+        outln!("Aigent Hive usage monitor\n\nUSAGE:");
         for line in USAGE
             .lines()
             .filter(|line| line.trim_start().starts_with("hive usage "))
         {
-            println!("{line}");
+            outln!("{line}");
         }
         return ExitCode::SUCCESS;
     }
@@ -926,13 +934,13 @@ fn family_usage_lines(family: &str) -> Vec<&'static str> {
 }
 
 fn print_family_help(family: &str) {
-    println!(
+    outln!(
         "Aigent Hive {family}
 
 USAGE:"
     );
     for line in family_usage_lines(family) {
-        print!("{}", cli_help::wrap(line));
+        out!("{}", cli_help::wrap(line));
     }
 }
 
@@ -1323,12 +1331,12 @@ fn emit_json_result(result: &ActionResult) {
         return;
     }
     match notice::json_line(result, &human_output::family()) {
-        Ok(json) => println!("{json}"),
+        Ok(json) => outln!("{json}"),
         Err(error) => {
-            println!(
+            outln!(
                 "{{\"schema_version\":1,\"action\":\"SetupHarness\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}"
             );
-            eprintln!("error: {error}");
+            errln!("error: {error}");
         }
     }
 }
@@ -1950,7 +1958,7 @@ fn run_hook(arguments: &[String]) -> ExitCode {
             let target = match env::current_dir() {
                 Ok(target) => target,
                 Err(error) => {
-                    eprintln!("diagnostic: inactive fallback hook: {error}");
+                    errln!("diagnostic: inactive fallback hook: {error}");
                     emit_hook_literal(neutral_stop_hook_payload());
                     return ExitCode::SUCCESS;
                 }
@@ -1972,14 +1980,14 @@ fn run_hook(arguments: &[String]) -> ExitCode {
                                     ExitCode::from(exit_code)
                                 }
                                 Err(error) => {
-                                    eprintln!("diagnostic: inactive fallback hook: {error}");
+                                    errln!("diagnostic: inactive fallback hook: {error}");
                                     emit_hook_literal(neutral_stop_hook_payload());
                                     ExitCode::SUCCESS
                                 }
                             }
                         }
                         Err(error) => {
-                            eprintln!("diagnostic: inactive fallback hook: {error}");
+                            errln!("diagnostic: inactive fallback hook: {error}");
                             emit_hook_literal(neutral_stop_hook_payload());
                             ExitCode::SUCCESS
                         }
@@ -1990,14 +1998,14 @@ fn run_hook(arguments: &[String]) -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
-                    eprintln!("diagnostic: inactive fallback hook: {error}");
+                    errln!("diagnostic: inactive fallback hook: {error}");
                     emit_hook_literal(neutral_stop_hook_payload());
                     ExitCode::SUCCESS
                 }
             }
         }
         Err(message) => {
-            eprintln!("diagnostic: inactive fallback hook: {message}");
+            errln!("diagnostic: inactive fallback hook: {message}");
             emit_hook_literal(neutral_stop_hook_payload());
             ExitCode::SUCCESS
         }
@@ -2007,7 +2015,7 @@ fn run_hook(arguments: &[String]) -> ExitCode {
 fn emit_hook_literal(text: &str) {
     let value: serde_json::Value = serde_json::from_str(text).expect("static hook payload");
     if !human_output::emit_if_human(&value) {
-        println!("{text}");
+        outln!("{text}");
     }
 }
 
@@ -2468,9 +2476,9 @@ fn emit_hook_result(result: &HookResult) {
         return;
     }
     match serde_json::to_string(result) {
-        Ok(json) => println!("{json}"),
+        Ok(json) => outln!("{json}"),
         Err(error) => {
-            eprintln!("diagnostic: inactive fallback hook: {error}");
+            errln!("diagnostic: inactive fallback hook: {error}");
             emit_hook_literal(neutral_stop_hook_payload());
         }
     }
@@ -2549,7 +2557,7 @@ fn run_human(mut arguments: impl Iterator<Item = String>) -> Result<(), String> 
             Ok(())
         }
         Some("-h" | "--help") | None => {
-            print!("{}", cli_help::top_help(human_output::language()));
+            out!("{}", cli_help::top_help(human_output::language()));
             Ok(())
         }
         Some(command) => Err(format!("unknown command: {command}\n\n{USAGE}")),
@@ -2628,9 +2636,9 @@ fn doctor() -> Result<(), String> {
 
     // Release and install checks match this exact identity line; JSON stays one document.
     if !human_output::machine() {
-        println!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
+        outln!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
         if !real_home_guard::PUBLISHED {
-            println!("{}", real_home_guard::unpublished_line());
+            outln!("{}", real_home_guard::unpublished_line());
         }
     }
     // Read-only: the installed usage monitor copy and whether it matches this program.

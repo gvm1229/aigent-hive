@@ -72,13 +72,13 @@ pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
                     Some("claude") => host = PromptContextHost::Claude,
                     Some("antigravity") => host = PromptContextHost::Antigravity,
                     _ => {
-                        eprintln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
+                        errln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
                         return ExitCode::from(2);
                     }
                 }
             }
             _ => {
-                eprintln!(
+                errln!(
                     "usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json"
                 );
                 return ExitCode::from(2);
@@ -87,12 +87,12 @@ pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
         index += 1;
     }
     if !stdin_json {
-        eprintln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
+        errln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
         return ExitCode::from(2);
     }
     if switched_off(std::env::var(OFF_SWITCH).ok().as_deref()) {
         if host == PromptContextHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -103,20 +103,20 @@ pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
         .is_err()
     {
         if host == PromptContextHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
     let Ok(user_root) = crate::user_install::resolve_user_root_path() else {
         if host == PromptContextHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     };
     if let Some(output) = prompt_context_for_host(&input, &user_root, host) {
-        println!("{output}");
+        outln!("{output}");
     } else if host == PromptContextHost::Antigravity {
-        println!("{{}}");
+        outln!("{{}}");
     }
     ExitCode::SUCCESS
 }
@@ -340,7 +340,7 @@ pub(super) fn session_projects(
 /// debug log. The prompt is never written.
 fn record_trace(trace: &PromptContextTrace) {
     if let Some(error) = &trace.pointer_error {
-        eprintln!("hive knowledge prompt-context: catalog pointer withheld: {error}");
+        errln!("hive knowledge prompt-context: catalog pointer withheld: {error}");
     }
     if !switched_on(std::env::var(DEBUG_SWITCH).ok().as_deref()) {
         return;
@@ -368,7 +368,7 @@ fn record_trace(trace: &PromptContextTrace) {
         .open(&path)
         .and_then(|mut file| writeln!(file, "{line}"));
     if let Err(error) = written {
-        eprintln!(
+        errln!(
             "hive knowledge prompt-context: cannot write {}: {error}",
             path.display()
         );

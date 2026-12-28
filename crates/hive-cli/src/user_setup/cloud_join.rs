@@ -50,7 +50,7 @@ pub(super) fn after_setup(root: &Path, language: InterfaceLanguage) -> Option<Ex
         setup_engine::cloud_question::after_setup(root, language);
         return None;
     };
-    eprintln!(
+    errln!(
         "\n{}",
         match language {
             InterfaceLanguage::Ko => "설정을 마쳤습니다. 이어서 다른 컴퓨터의 지식을 연결합니다.",

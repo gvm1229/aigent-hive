@@ -402,7 +402,7 @@ pub(crate) fn valid_channel_id(value: &str) -> bool {
 /// Return the explicit host boundary for Discord-originated continuation.
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || arguments.iter().any(|argument| argument == "--help") {
-        print!("{DISCORD_USAGE}");
+        out!("{DISCORD_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

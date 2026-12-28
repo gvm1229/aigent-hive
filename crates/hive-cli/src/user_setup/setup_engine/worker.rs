@@ -93,7 +93,7 @@ pub(in crate::user_setup) fn run() -> ExitCode {
             }
         }
     };
-    println!(
+    outln!(
         "{}",
         serde_json::to_string(&reply).expect("typed setup worker reply")
     );

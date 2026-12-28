@@ -9,7 +9,7 @@ const CONFLICTS: &str =
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.iter().any(|argument| argument == "--help") {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let value = match execute(arguments) {
@@ -17,13 +17,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         Err(error) => {
             let value = json!({"schema_version":1,"status":"error","code":"hive.design-invalid-input","message":error});
             if !crate::human_output::emit_if_human(&value) {
-                println!("{value}");
+                outln!("{value}");
             }
             return ExitCode::from(2);
         }
     };
     if !crate::human_output::emit_if_human(&value) {
-        println!("{value}");
+        outln!("{value}");
     }
     ExitCode::SUCCESS
 }

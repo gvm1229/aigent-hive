@@ -2639,7 +2639,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     {
         // Antigravity hooks always expect one JSON object on stdout.
         if parsed.hook == Hook::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -2659,8 +2659,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 json!({}),
             )),
             Hook::Antigravity => match cloud_line() {
-                Some(line) => println!("{}", antigravity_session_start_output(&line)),
-                None => println!("{{}}"),
+                Some(line) => outln!("{}", antigravity_session_start_output(&line)),
+                None => outln!("{{}}"),
             },
             // Codex has no workspace hook, so only this one can give the usage advice (OV170-403)
             // or name a stopped monitor or a skipped or old host here. The session workspace rules
@@ -2723,8 +2723,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 parsed.hook,
                 parsed.session.as_deref(),
             ) {
-                Some(line) => println!("{}", antigravity_session_start_output(&line)),
-                None => println!("{{}}"),
+                Some(line) => outln!("{}", antigravity_session_start_output(&line)),
+                None => outln!("{{}}"),
             }
             ExitCode::SUCCESS
         }
@@ -2747,7 +2747,7 @@ fn print_start(hook: Hook, notice: Option<String>) {
         notice.map(|line| session_start_output(&line))
     };
     if let Some(output) = output {
-        println!("{output}");
+        outln!("{output}");
     }
 }
 

@@ -154,7 +154,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
     {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = parse(arguments)
@@ -291,7 +291,7 @@ pub(in crate::user_install) fn inspect(user_root: &Path) -> Result<Inspection, I
     let settled = settle(&user_root, &root).map_err(InstallError::Conflict)?;
     if !settled.recovered.is_empty() {
         let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-        eprintln!(
+        errln!(
             "Aigent Hive: {}",
             record_recovery::sentence(&settled.recovered, korean)
         );

@@ -161,7 +161,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             .iter()
             .any(|argument| argument == "--help" || argument == "-h")
     {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments.first().map(String::as_str) == Some("hook") {

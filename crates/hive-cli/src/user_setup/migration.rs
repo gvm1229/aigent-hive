@@ -62,7 +62,7 @@ pub(super) fn review(root: &Path, config: &UserSetupConfig) -> Result<Preview, S
     let (monitor_choice, set_aside) = crate::usage_monitor::inspect_saved_choice_or_reset(root)
         .map_err(|failure| SetupError::Verification(failure.message().into()))?;
     if let Some(item) = set_aside.first() {
-        eprintln!(
+        errln!(
             "hive: damaged usage monitor records were set aside under .hive/quarantine \
              (backup: {}); the monitor now reads as not configured. Turn it on again with \
              `hive setup --scope user --section usage`.",

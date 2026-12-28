@@ -330,9 +330,9 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
         return rule_reminder::run_rule_reminder(&arguments[1..]);
     }
     if is_help(arguments) {
-        print!("{KNOWLEDGE_USAGE}");
+        out!("{KNOWLEDGE_USAGE}");
         #[cfg(feature = "notion-preview")]
-        print!("{NOTION_KNOWLEDGE_USAGE}");
+        out!("{NOTION_KNOWLEDGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let mut result =
@@ -408,7 +408,7 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
     let cloud = after_knowledge_write(arguments, &mut result);
     emit(&result);
     if let Some(line) = cloud.filter(|_| !crate::human_output::machine()) {
-        println!("\n{line}");
+        outln!("\n{line}");
     }
     ExitCode::from(result.exit_code)
 }
@@ -2171,7 +2171,7 @@ pub(crate) fn check_arguments(command: &str, arguments: &[String]) -> Result<(),
 
 pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
     if is_help(arguments) {
-        print!("{KNOWLEDGE_USAGE}");
+        out!("{KNOWLEDGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let mut result = if arguments.first().map(String::as_str) == Some("rebuild") {
@@ -4878,10 +4878,10 @@ fn emit(result: &KnowledgeResult) {
         return;
     }
     match crate::notice::json_line(result, &crate::human_output::family()) {
-        Ok(json) => println!("{json}"),
+        Ok(json) => outln!("{json}"),
         Err(error) => {
-            println!("{{\"schema_version\":1,\"action\":\"UnknownAction\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}");
-            eprintln!("error: {error}");
+            outln!("{{\"schema_version\":1,\"action\":\"UnknownAction\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}");
+            errln!("error: {error}");
         }
     }
     if result.exit_code != 0 {

@@ -54,7 +54,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     } else {
         NEUTRAL.to_vec()
     };
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = crate::console::stdout();
     let _ = stdout.write_all(&response);
     let _ = stdout.flush();
     ExitCode::SUCCESS

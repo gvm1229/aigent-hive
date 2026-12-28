@@ -324,6 +324,7 @@ impl Computer {
         assert_eq!(exit, Some(0), "{line}: {value}");
     }
 
+    #[allow(clippy::print_stderr)] // A test helper may say what it left unchecked.
     fn deny(&self) -> Option<Denied> {
         let denied = Denied::new(&self.path("home"));
         if denied.is_none() {

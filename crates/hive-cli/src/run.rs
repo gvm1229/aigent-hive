@@ -1547,19 +1547,19 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
         return auto_handoff::run(&arguments[1..]);
     }
     if arguments == ["checkpoint", "--help"] {
-        print!("{CHECKPOINT_USAGE}");
+        out!("{CHECKPOINT_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["resume", "--help"] {
-        print!("{RESUME_USAGE}");
+        out!("{RESUME_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["closure", "--help"] {
-        print!("{CLOSURE_USAGE}");
+        out!("{CLOSURE_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["continuation", "--help"] {
-        print!("{CONTINUATION_USAGE}");
+        out!("{CONTINUATION_USAGE}");
         return ExitCode::SUCCESS;
     }
     let (action, result) = match arguments.first().map(String::as_str) {

@@ -820,7 +820,7 @@ fn user_root(options: &Options) -> Result<PathBuf, String> {
 
 /// `hive usage monitor remind`: always exits 0 with one JSON object.
 pub(super) fn remind(arguments: &[String]) -> ExitCode {
-    println!("{}", hook_answer(arguments).unwrap_or_else(|| json!({})));
+    outln!("{}", hook_answer(arguments).unwrap_or_else(|| json!({})));
     ExitCode::SUCCESS
 }
 

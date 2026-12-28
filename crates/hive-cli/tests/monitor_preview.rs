@@ -77,6 +77,7 @@ fn command(home: &Path, arguments: &[&str]) -> std::process::Command {
 /// Whether this computer can keep a monitor running. A Mac without a login screen (SSH, a
 /// sandbox) cannot, and the preview must then say so before any other reason; the tests in
 /// `usage_monitor/readiness.rs` cover the other answers there.
+#[allow(clippy::print_stdout)] // A test helper may say what it left unchecked.
 fn autostart_available() -> bool {
     let home = home("en", "codex", true, true);
     let result = json_result(&run(home.path(), &["preview", "--output", "json"]));

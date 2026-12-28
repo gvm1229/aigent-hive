@@ -471,10 +471,8 @@ fn report(host: UserHost, outcome: &Outcome) {
         }
     };
     if korean {
-        eprintln!("Aigent Hive: 도중에 끊긴 {host} 설치를 정리함(파일 {settled}개).{kept}");
+        errln!("Aigent Hive: 도중에 끊긴 {host} 설치를 정리함(파일 {settled}개).{kept}");
     } else {
-        eprintln!(
-            "Aigent Hive: cleaned up an interrupted {host} install ({settled} file(s)).{kept}"
-        );
+        errln!("Aigent Hive: cleaned up an interrupted {host} install ({settled} file(s)).{kept}");
     }
 }

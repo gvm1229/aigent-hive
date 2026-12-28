@@ -192,7 +192,7 @@ fn skipped_for_a_link(root: &Path, tell: bool) -> bool {
         return false;
     };
     if tell && !TOLD.swap(true, Ordering::Relaxed) {
-        eprintln!("{}", link_line(&link, crate::human_output::language()));
+        errln!("{}", link_line(&link, crate::human_output::language()));
     }
     true
 }
@@ -317,7 +317,7 @@ fn refresh_monitor(arguments: &[String]) {
         &crate::usage_monitor::refresh_stale(&root),
         crate::human_output::language(),
     ) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -593,7 +593,7 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
             remove_marker(&root, "usage-names");
             if let Some(backup) = moved {
                 let backup = backup.display();
-                eprintln!(
+                errln!(
                     "{}",
                     if ko {
                         format!("Hive 설정의 사용량 항목을 새 이름(usage_monitor)으로 이전함(백업: {backup})")
@@ -609,7 +609,7 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
                 "usage-names",
                 &json!({"schema_version": 1, "status": "failed", "reason": reason}),
             );
-            eprintln!(
+            errln!(
                 "{}",
                 if ko {
                     format!("Hive 설정의 사용량 항목 이름 이전 미완료({reason}). 설정은 그대로 적용되며 `hive update` 때 다시 시도")
@@ -996,12 +996,12 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
     }
     let language = crate::human_output::language();
     if let Some(line) = report(&outcome, language, report_always) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
     // A host this run could not refresh (closed app, locked folder) is named with its next step.
     if outcome.user_updated {
         if let Some(line) = pending_host::notice(root, language == InterfaceLanguage::Ko) {
-            eprintln!("{line}");
+            errln!("{line}");
         }
     }
 }
@@ -1064,7 +1064,7 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Ou
             Ok(cap) => match setup_lock::hold(&cap, INSTALL_WAIT) {
                 Ok(hold) => Some(hold),
                 Err(reason) if setup_lock::is_busy(&reason) => {
-                    eprintln!(
+                    errln!(
                         "{}",
                         postponed_line(&reason, crate::human_output::language())
                     );
@@ -1083,7 +1083,7 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Ou
             } else {
                 "it is changing the usage monitor"
             };
-            eprintln!("{}", postponed_line(reason, language));
+            errln!("{}", postponed_line(reason, language));
             return None;
         }
         outcome.hosts_before = pending_host::behind(root).iter().map(host_label).collect();
@@ -1098,7 +1098,7 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Ou
                 .flatten()
                 .filter_map(serde_json::Value::as_str)
             {
-                eprintln!("{line}");
+                errln!("{line}");
             }
         } else {
             outcome.user_failure = Some(result.message);

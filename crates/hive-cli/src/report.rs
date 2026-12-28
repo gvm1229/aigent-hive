@@ -77,7 +77,7 @@ struct ReportEnvironment {
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || is_help(arguments) {
-        print!("{REPORT_USAGE}");
+        out!("{REPORT_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

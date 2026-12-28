@@ -200,7 +200,7 @@ pub(super) fn run(arguments: &[String], source: bool) -> ExitCode {
                 .last()
                 .is_some_and(|value| value == "--help" || value == "-h"))
     {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = dispatch(arguments, source)

@@ -197,7 +197,7 @@ pub(in crate::user_setup) fn after_update(arguments: &[String]) {
     let _ = std::panic::catch_unwind(|| {
         let mut terminal = Terminal {
             reader: io::stdin().lock(),
-            writer: io::stderr().lock(),
+            writer: crate::console::stderr(),
             language: messages::language_at(&root, None),
         };
         let _ = ask(&root, PACKAGE, &mut terminal, &mut start);
@@ -329,7 +329,7 @@ pub(in crate::user_setup) fn after_setup(root: &Path, language: InterfaceLanguag
     if wanted && knowledge::cloud_copy_possible(root) {
         let mut terminal = Terminal {
             reader: io::stdin().lock(),
-            writer: io::stderr().lock(),
+            writer: crate::console::stderr(),
             language,
         };
         let _ = connect(root, CloudCopyAnswer::New, &mut terminal, &mut start);

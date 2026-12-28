@@ -383,7 +383,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
     {
-        print!("{WORKSPACE_USAGE}");
+        out!("{WORKSPACE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let Some((action, rest)) = arguments.split_first() else {
