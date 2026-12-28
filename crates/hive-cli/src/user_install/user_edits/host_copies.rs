@@ -154,6 +154,30 @@ fn cache_copy(root: &Dir, host: UserHost) -> Result<Option<Copy>, InstallError> 
     }))
 }
 
+/// Where the copy the app loads holds each of Hive's own files. Empty when the host has no copy
+/// of the installed version. Reads only.
+pub(super) fn files_in_app_copy(root: &Dir, manifest: &UserOwnershipManifest) -> Vec<String> {
+    let host = manifest.host;
+    let cache = cache_copy(root, host)
+        .ok()
+        .flatten()
+        .filter(|copy| copy.current);
+    manifest
+        .entries
+        .iter()
+        .filter(|entry| is_managed_ownership(&entry.ownership) && hive_exclusive_entry(host, entry))
+        .filter_map(|entry| {
+            if host == UserHost::Antigravity {
+                let stage = stage_path(root, entry).ok().flatten()?;
+                return Some(stage.to_string_lossy().replace('\\', "/"));
+            }
+            let copy = cache.as_ref()?;
+            let relative = entry.path.strip_prefix(copy.source)?;
+            Some(format!("{}{relative}", copy.folder))
+        })
+        .collect()
+}
+
 /// The folder with the host's copy of the installed version.
 pub(super) fn current_folder(root: &Dir, host: UserHost) -> Result<Option<String>, InstallError> {
     Ok(cache_copy(root, host)?

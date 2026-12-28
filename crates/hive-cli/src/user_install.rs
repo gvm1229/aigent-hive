@@ -3853,9 +3853,7 @@ fn recovery_before_install(
     if knowledge_files::waiting(arguments) {
         return Ok(Some((&BLOCKED_KNOWLEDGE, Vec::new())));
     }
-    // A setup applies its host without settling these files, so its preview still refuses them.
-    if arguments.setup_override.is_some()
-        || record_recovery::damage(root, host).is_some()
+    if record_recovery::damage(root, host).is_some()
         || pending_host::copy_is_away(root, selected_host(host))
     {
         return Ok(None);

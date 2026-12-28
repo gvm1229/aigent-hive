@@ -1913,7 +1913,13 @@ fn emit_action_result(result: &ActionResult) -> ExitCode {
     let refused = (result.exit_code != 0 && result.next_action.is_none())
         .then(|| unwritable::next_step(&result.message))
         .flatten()
-        .or_else(|| user_setup::unreadable_user_file_step(result));
+        .or_else(|| user_setup::unreadable_user_file_step(result))
+        .or_else(|| {
+            let step = &result.data.as_ref()?["unrestored_files"]["next_step"];
+            (result.next_action.is_none())
+                .then(|| step.as_str().map(str::to_owned))
+                .flatten()
+        });
     if let Some(next) = refused {
         emit_json_result(&ActionResult {
             next_action: Some(next),
