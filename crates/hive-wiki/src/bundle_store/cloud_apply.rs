@@ -558,8 +558,9 @@ fn hold_back_replaced(
     held
 }
 
-/// Portable paths of the retired claims among `files` whose chain of replacements reaches a claim
-/// that stays here. Told alone, "replaced" would take their fact away from a receiver (OV170-428).
+/// Portable paths of the retired claims among `files` whose chain of replacements ends at a claim
+/// that stays here: it reaches one and no current claim of `files`. Told alone, "replaced" would
+/// take their fact away from a receiver (OV170-428).
 pub(super) fn replaced_by_kept<'a>(
     files: impl Iterator<Item = (&'a str, &'a [u8])>,
     kept: &BTreeSet<String>,
@@ -572,8 +573,12 @@ pub(super) fn replaced_by_kept<'a>(
     claims
         .values()
         .filter(|claim| {
-            replaced_by(claim)
-                .is_some_and(|next| chain_reaches(next, &claims, |id| kept.contains(id)))
+            replaced_by(claim).is_some_and(|next| {
+                chain_reaches(next, &claims, |id| kept.contains(id))
+                    && !chain_reaches(next, &claims, |id| {
+                        claims.get(id).is_some_and(|end| !is_retired(end))
+                    })
+            })
         })
         .map(|claim| portable_claim_path(&claim.collection_id, &format!("{}.md", claim.claim_id)))
         .collect()

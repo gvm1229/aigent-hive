@@ -1689,3 +1689,58 @@ fn marking_follows_each_replacement_link_by_itself() {
         assert!(text.contains("keep_here"), "{text}");
     }
 }
+
+/// A public claim at the end of the chain keeps the old ones in the file.
+#[test]
+fn an_export_keeps_a_chain_that_ends_in_public_knowledge() {
+    let computer = Computer::new();
+    let mut old = global('a', "Pay 100.");
+    let mut kept = global('b', "Pay 110.");
+    let mut new = global('c', "Pay 120.");
+    replace(&mut old, &mut kept);
+    replace(&mut kept, &mut new);
+    crate::rag::set_kept_here(&mut kept, true);
+    kept.digest = claim_digest(&kept);
+    for claim in [&old, &kept, &new] {
+        computer.write_claim(claim);
+    }
+    let export = crate::bundle_store::prepare_export_bundle(
+        computer.root.path(),
+        BundleScope::Global,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    let paths: BTreeSet<_> = export
+        .request
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.clone())
+        .collect();
+    assert!(paths.contains(&claim_path(&old)));
+    assert!(!paths.contains(&claim_path(&kept)));
+    assert!(paths.contains(&claim_path(&new)));
+    assert_eq!(export.exclusions.kept_here.len(), 1);
+}
+
+/// The number left out counts only what this file would have held.
+#[test]
+fn an_export_counts_only_what_it_left_out() {
+    let computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    let mut old = claim(&project_id(), 'a', "Pay 100.");
+    let mut kept = claim(&project_id(), 'b', "Pay 110.");
+    replace(&mut old, &mut kept);
+    crate::rag::set_kept_here(&mut kept, true);
+    kept.digest = claim_digest(&kept);
+    for claim in [&old, &kept] {
+        computer.write_claim(claim);
+    }
+    let export = crate::bundle_store::prepare_export_bundle(
+        computer.root.path(),
+        BundleScope::Global,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    assert_eq!(export.exclusions.kept_here, BTreeSet::new());
+}

@@ -146,6 +146,18 @@ pub fn inherits_keep_here<'a>(
         })
 }
 
+/// Whether `copy` is the claim for all projects made from the scanned claim `original`. Folders
+/// that hold the same fact share one copy, so the text links them too.
+#[must_use]
+pub fn is_promoted_copy(copy: &CanonicalClaim, original: &CanonicalClaim) -> bool {
+    copy.collection_id == crate::collection::USER_ROOT_COLLECTION_ID
+        && copy.provenance.source_kind == RememberSourceKind::ReviewedArtifact
+        && original.collection_id != crate::collection::USER_ROOT_COLLECTION_ID
+        && original.scan_metadata.is_some()
+        && (copy.provenance.locator == original.locator
+            || copy.normalized_fact == original.normalized_fact)
+}
+
 /// Whether a claim no longer takes part in retrieval, rule checks or optimization: superseded
 /// by another claim, or deprecated (S9).
 #[must_use]

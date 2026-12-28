@@ -19,7 +19,7 @@ use crate::knowledge::{
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
 use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path};
-use hive_wiki::rag::{is_kept_here, is_retired};
+use hive_wiki::rag::{is_kept_here, is_promoted_copy, is_retired, CanonicalClaim};
 use hive_wiki::store::{KeptHere, RagStore};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
@@ -819,8 +819,7 @@ fn run_resolve(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
         job.records.save_auto(&notes)?;
         let left = notes.questions.len();
         let ko = job.language == InterfaceLanguage::Ko;
-        let stays =
-            answer != CloudAnswer::Cloud && (asked.here.stays_here || asked.cloud.stays_here);
+        let stays = asked.here.stays_here || asked.cloud.stays_here;
         let mut text = if stays {
             job.say(
                 "고른 대로 이 컴퓨터의 지식을 정리했습니다. 이 컴퓨터에만 두는 글은 보내지 않으며 다른 컴퓨터의 글은 그대로입니다.",
@@ -1861,11 +1860,42 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
             )
         };
         let text = older.map_or_else(
-            || text.to_owned(),
+            || with_marked_copies(job, text, &claims, &found),
             |report| with_cloud_rest(job, text, &report),
         );
         Ok(result(&text, changed))
     })
+}
+
+/// After removing a mark: the copies for all projects keep theirs, so say how to remove them.
+fn with_marked_copies(
+    job: &Job<'_>,
+    text: &str,
+    claims: &[CanonicalClaim],
+    chosen: &[&CanonicalClaim],
+) -> String {
+    let commands = claims
+        .iter()
+        .filter(|copy| {
+            is_kept_here(copy) && chosen.iter().any(|claim| is_promoted_copy(copy, claim))
+        })
+        .map(|copy| {
+            format!(
+                "`hive knowledge cloud keep-here --claim {} --answer no`",
+                copy.claim_id
+            )
+        })
+        .collect::<Vec<_>>();
+    if commands.is_empty() {
+        return text.to_owned();
+    }
+    let count = commands.len();
+    let commands = commands.join(", ");
+    if job.language == InterfaceLanguage::Ko {
+        format!("{text} 모든 프로젝트용 복사본 {count}개의 표시는 남아 있습니다. 풀려면 하나씩 실행하세요: {commands}")
+    } else {
+        format!("{text} Its copies for all projects keep their mark: {count}. To remove one, run {commands}")
+    }
 }
 
 /// Add what of a marked claim's past the cloud has already.

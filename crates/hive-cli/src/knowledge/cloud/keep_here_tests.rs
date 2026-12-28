@@ -1,6 +1,8 @@
 //! "Keep only on this computer" as a mark in the knowledge itself (OV170-428).
 
 use super::*;
+use hive_wiki::collection::{CollectionKind, CollectionState, CollectionVisibility};
+use hive_wiki::store::{CollectionRegistration, RagStore};
 
 const SECRET: &str = "small mouse";
 const EDITED: &str = "huge mouse";
@@ -544,13 +546,18 @@ fn taking_the_cloud_side_leaves_no_mark_on_it() {
         .flatten()
         .find(|line| line.ends_with("--answer cloud"))
         .expect("a choice for the cloud");
-    two.run(theirs.strip_prefix("hive knowledge cloud ").unwrap());
+    let settled = two.run(theirs.strip_prefix("hive knowledge cloud ").unwrap());
     let claims = two.texts_of_claims();
     let (_, text) = claims
         .iter()
         .find(|(_, text)| text.contains("dark editor") && !text.contains("status: superseded"))
         .unwrap_or_else(|| panic!("no current claim: {claims:?}"));
     assert!(!text.contains("keep_here"), "{text}");
+    assert!(
+        settled.message.contains("does not change"),
+        "{}",
+        settled.message
+    );
 }
 
 #[test]
@@ -651,4 +658,102 @@ fn keeping_marks_even_when_the_plan_stops_the_sync() {
         stopped.message
     );
     assert!(two.marked(SECRET));
+}
+
+#[test]
+fn removing_the_mark_of_an_original_says_that_its_copy_keeps_it() {
+    use hive_wiki::scan::{
+        build_inventory, validate_claims, ClaimEvidence, ClaimEvidenceKind,
+        ClaimKind as ScanClaimKind, ReviewedClaim, ScanFileKind, ScanInputFile, ScanLimits,
+        ScanOptions, ScanRootKind, SCAN_SCHEMA_VERSION,
+    };
+    let mut computer = Computer::new();
+    let scanned = tempfile::tempdir().expect("scanned root");
+    let evidence = b"promotion evidence\n";
+    std::fs::write(scanned.path().join("README.md"), evidence).expect("evidence");
+    let inventory = build_inventory(
+        &[ScanInputFile {
+            relative_path: "README.md",
+            bytes: evidence,
+            observed_byte_len: evidence.len(),
+            tracked: true,
+            file_kind: ScanFileKind::Regular,
+        }],
+        ScanOptions {
+            root_kind: ScanRootKind::Git,
+            include_untracked: false,
+            limits: ScanLimits::default(),
+        },
+        None,
+    )
+    .expect("inventory");
+    let reviewed = ReviewedClaim {
+        schema_version: SCAN_SCHEMA_VERSION,
+        claim_id: "scanned-decision".to_owned(),
+        kind: ScanClaimKind::Decision,
+        statement: "Hive keeps scanned promotion apart from retrieval.".to_owned(),
+        version: None,
+        revision: None,
+        applicability: Some("All scanned Hive knowledge collections".to_owned()),
+        evidence: vec![ClaimEvidence {
+            locator: "README.md".to_owned(),
+            content_digest: inventory.entries[0].content_digest.clone().expect("digest"),
+            kind: ClaimEvidenceKind::Document,
+        }],
+        agent_reviewed: true,
+        global_promotion_candidate: true,
+    };
+    let validated = validate_claims(&inventory, &[reviewed]).expect("reviewed claims");
+    let store = RagStore::open(computer.root.path()).expect("store");
+    let collection = store
+        .register_scanned_collection_atomic(
+            CollectionRegistration {
+                collection_id: None,
+                kind: CollectionKind::Directory,
+                state: CollectionState::Attached,
+                aliases: vec!["scanned".to_owned()],
+                local_locator: Some(scanned.path().to_path_buf()),
+                source_project_id: None,
+                default_visibility: CollectionVisibility::ProjectPrivate,
+                portable_identity: None,
+                reviewed_inventory_digest: Some(validated.inventory_digest.clone()),
+            },
+            &validated,
+        )
+        .expect("scan registration")
+        .collection;
+    store
+        .auto_promote_reviewed_scan_claims_atomic(&collection.collection_id)
+        .expect("promotion");
+    let claims = store.load_canonical_snapshot(1).expect("claims").claims;
+    let id = |global: bool| {
+        claims
+            .iter()
+            .find(|claim| (claim.collection_id == "user-root") == global)
+            .expect("claim")
+            .claim_id
+            .clone()
+    };
+    let (original, copy) = (id(false), id(true));
+    assert_eq!(
+        computer
+            .run(&format!("keep-here --claim {original} --answer yes"))
+            .exit_code,
+        0
+    );
+    let removed = computer.run(&format!("keep-here --claim {original} --answer no"));
+    assert!(
+        removed
+            .message
+            .contains("Its copies for all projects keep their mark: 1."),
+        "{}",
+        removed.message
+    );
+    assert!(
+        removed.message.contains(&format!(
+            "`hive knowledge cloud keep-here --claim {copy} --answer no`"
+        )),
+        "{}",
+        removed.message
+    );
 }

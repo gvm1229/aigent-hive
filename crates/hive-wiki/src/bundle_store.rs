@@ -1623,9 +1623,28 @@ fn leave_out_replaced_by_kept(
             .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
         &seen.kept_here,
     );
-    entries.retain(|entry| !gone.contains(&entry.relative_path));
-    exclusions.kept_here.extend(gone);
+    // Count only what this file would have held.
+    entries.retain(|entry| {
+        let left = gone.contains(&entry.relative_path);
+        if left {
+            exclusions.kept_here.insert(entry.relative_path.clone());
+        }
+        !left
+    });
     Ok(())
+}
+
+/// Every text an export of everything would hold.
+#[cfg(test)]
+pub(crate) fn exported_text(user_root: &Path) -> String {
+    let limits = BundleLimits::default();
+    prepare_export_bundle(user_root, BundleScope::AllPortable, limits)
+        .expect("export")
+        .request
+        .entries
+        .iter()
+        .map(|entry| String::from_utf8_lossy(&entry.bytes).into_owned())
+        .collect()
 }
 
 fn collect_export_claims(
