@@ -729,7 +729,10 @@ fn removing_the_mark_of_an_original_says_that_its_copy_keeps_it() {
     let id = |global: bool| {
         claims
             .iter()
-            .find(|claim| (claim.collection_id == "user-root") == global)
+            .find(|claim| {
+                claim.normalized_fact.contains("scanned promotion")
+                    && (claim.collection_id == "user-root") == global
+            })
             .expect("claim")
             .claim_id
             .clone()
