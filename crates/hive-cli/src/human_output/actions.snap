@@ -386,6 +386,18 @@ RegisterDiscordUser
 ko: 결정 질문 답변자 등록 완료.
 en: Success. Decision answerer registered.
 
+AskDiscordQuestion
+ko: Discord 질문 처리 완료.
+en: Success. Discord question processed.
+
+WaitDiscordQuestion
+ko: Discord 질문의 답 확인 완료.
+en: Success. Discord question answer checked.
+
+AnswerDiscordQuestion
+ko: Discord 질문의 세션 답 처리 완료.
+en: Success. Discord question session answer processed.
+
 AutoHandoff
 ko: 자동 인계 요청 처리 완료.
 en: Success. Automatic handoff processed.

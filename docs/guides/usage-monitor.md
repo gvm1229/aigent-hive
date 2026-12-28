@@ -477,10 +477,11 @@ hive usage monitor disable --user-root <사용자 폴더>
 - 채널 고르기: 봇이 가져온 목록에서 이름으로 선택. 다른 메시지 종류에 이미 고른 채널도 목록에 남기고 다른 글자 색으로 표시
 - 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━`) 한 줄
 - 답이 없을 때: `usage_monitor.discord.no_reply_mode`(`auto`·`manual`·`independent`, 없으면 `auto`)와 기다리는 시간 `usage_monitor.discord.decision_wait_seconds`(60–86400초, 없으면 1800초). 설정의 "답이 없을 때"·"기다리는 시간" 단계(30분·1시간·4시간·24시간·분 단위 직접 입력)에서 선택, Discord 알림을 끄면 함께 제거([OV170-075](../research/overhaul/OV170-075.md))
-  - 자동: 질문하는 AI 에이전트가 질문마다 정함. 중요하거나 되돌릴 수 없는 결정은 멈추고 나머지는 계속
+  - 자동: 다른 일은 계속하고, 남은 일이 모두 답을 기다리면 멈춤
   - 직접 승인: 질문마다 답이 올 때까지 모든 작업 정지
   - 독립 작업: 답이 필요 없는 작업을 계속
-  - 지금 판에는 결정 질문을 보내는 명령 없음. 저장한 선택은 유지
+  - 저장한 선택이 없을 때: 작업 방식이 함께하기면 직접 승인, 나머지는 자동
+- Discord 질문([OV170-417](../research/overhaul/OV170-417.md)): `hive discord ask`로 질문 하나와 선택지 2–10개를 보내고 `hive discord wait`로 이모지 답 대기. 세션에서 먼저 답하면 `hive discord answer`가 기록하고 Discord의 메시지도 닫힌 모습으로 변경. 답은 승인과 별개. 컴퓨터마다 자기 질문만 조회. 종료 번호는 `hive discord ask --help`
 - 작업자 자리 현황판([OV170-169](../plans/active/0.17.0-usage-auto.md)): orchestrator가 작업자를 나눠 쓸 때 자리 상태를 메시지 1개로 보여 줌
   - 켜기: 설정의 "자리 현황판" 단계에서 켜기(`usage_monitor.discord.dashboard: on`, 기본은 끄기). 채널 순서(OV170-373): `orchestrator` → `loop` → `decision` → `mediation` 채널 → 기본 채널. 채널을 종류별로 나눈 설정(`layout: split`)에서 정해 둔 첫 채널 사용. 모두 없으면 한 번만 알리고 현황판 없이 계속
   - 켜기 전 확인: 켜기 질문, 적용 전 화면, `--dry-run`·`--apply` 결과의 `data.discord_dashboard`가 현황판이 갈 채널 ID를 표시

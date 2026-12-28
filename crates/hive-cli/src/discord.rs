@@ -9,6 +9,7 @@
 //! setup may list the bot's channels by name with read-only calls (`channels`). Delivery is best
 //! effort: the check of automatic work stays closed even when Discord is unavailable.
 
+pub(crate) mod ask;
 pub(crate) mod bot;
 pub(crate) mod channels;
 pub(crate) mod dashboard;
@@ -37,6 +38,9 @@ USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive discord test --category usage-monitor|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord ask --question <text> --option <text>... [--user-root <dir>] [--output json]
+    hive discord wait --id <ID> [--user-root <dir>] [--output json]
+    hive discord answer --id <ID> (--choice <option>|--cancel) [--user-root <dir>] [--output json]
     hive discord bot-check [--output json]
     hive discord register [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]
 
@@ -402,8 +406,15 @@ pub(crate) fn valid_channel_id(value: &str) -> bool {
 /// Return the explicit host boundary for Discord-originated continuation.
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || arguments.iter().any(|argument| argument == "--help") {
-        out!("{DISCORD_USAGE}");
+        if arguments.first().is_some_and(|first| ask::owns(first)) {
+            out!("{}", ask::help());
+        } else {
+            out!("{DISCORD_USAGE}\n{}", ask::help());
+        }
         return ExitCode::SUCCESS;
+    }
+    if ask::owns(&arguments[0]) {
+        return emit_action_result(&ask::run(arguments));
     }
     let result = match arguments.first().map(String::as_str) {
         Some("inbound") => parse_inbound(&arguments[1..]).map(inbound_result),

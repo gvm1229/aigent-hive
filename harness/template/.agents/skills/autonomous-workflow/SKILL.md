@@ -76,7 +76,9 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`. A question
    written as closing text, or placed only in a host's end-of-turn summary box or buttons, does not
    count; while a goal runs it only wastes turns and can end the goal as `blocked`. Only when the
-   host offers no question tool in this session, write numbered options. Give two to four concrete
+   host offers no question tool in this session, write numbered options. When the user is away and
+   Discord is set up, use `hive discord ask` and then `hive discord wait` as rule 6 says; that
+   answer never approves anything. Give two to four concrete
    options per question, recommended option first and marked as recommended. Each question stands
    alone: say what is decided, why it matters and what each option does, explain any unfamiliar
    term, and never refer only to an item number, file or earlier message.
