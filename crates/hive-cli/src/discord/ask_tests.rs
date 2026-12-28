@@ -161,9 +161,9 @@ fn serve(stream: &TcpStream, shared: &Mutex<Server>) -> std::io::Result<()> {
         }
         drop(server);
         match fault {
+            Some((OK, _)) | None => {}
             Some((0, _)) => return stream.shutdown(std::net::Shutdown::Both),
             Some((status, _)) => reply = (status, "{}".to_owned()),
-            Some((OK, _)) | None => {}
         }
         let mut out = stream;
         write!(
