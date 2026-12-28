@@ -797,7 +797,7 @@ impl Columns {
     ) -> Result<(), Refusal> {
         self.ready()?;
         let text = self.text_of(fact).ok_or(Refusal::NotHere)?;
-        let mut saw = self
+        let saw = self
             .rows()
             .filter(|(_, other, _)| *other == fact)
             .filter_map(|(_, _, row)| row.labels.get(name))
@@ -806,9 +806,6 @@ impl Columns {
         let private = self.is_private(fact);
         let id = random();
         let row = self.write(fact, &text, private);
-        if let Some(older) = row.labels.remove(name) {
-            saw.extend(older.saw);
-        }
         let set = BTreeMap::from([(id, value)]);
         row.labels.insert(name.to_owned(), Values { set, saw });
         Ok(())
@@ -828,7 +825,9 @@ impl Columns {
         for (other, mut row) in std::mem::take(&mut self.private) {
             let itself = other == fact;
             let mut goes = BTreeMap::new();
-            if itself || row.statements.is_empty() {
+            // An ending of what another computer said goes along. Without a public row the fact was
+            // private, and its words were erased here: not even its number may leave.
+            if itself || (row.statements.is_empty() && self.is_shared(&other)) {
                 for (by, tags) in std::mem::take(&mut row.ended) {
                     let leaves = by == fact || (itself && (by == FORGOTTEN || self.is_shared(&by)));
                     let side = if leaves { &mut goes } else { &mut row.ended };

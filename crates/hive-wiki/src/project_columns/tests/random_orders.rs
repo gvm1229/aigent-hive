@@ -156,6 +156,12 @@ impl World {
                 }
             }
         }
+        // Another copy may have released it; the private row of this folder stays all the same.
+        let own = self.is_own(pc.who, index);
+        let let_go = at.is_some_and(|at| self.is_own(pc.who, at));
+        if event.private && own && !let_go {
+            places.insert("");
+        }
         let column = at.map_or("", |at| self.events[at].column.as_str());
         if !left || self.is_there(pc, index, column, &event.fact) {
             places.insert(column);
@@ -749,10 +755,9 @@ fn latest(world: &World, places: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<usize>
                 && (is_before(index) || !is_before(*later))
         })
     };
-    let counts = places.iter().filter(|(index, there)| {
-        let gone = there.iter().all(|place| replaced(**index, place));
-        !gone
-    });
+    let counts = places
+        .iter()
+        .filter(|(index, there)| there.iter().any(|place| !replaced(**index, place)));
     counts.map(|(index, _)| *index).collect()
 }
 
@@ -841,12 +846,13 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
             reasons,
             labels,
             before: latest.iter().any(|index| {
-                let who = world.events[*index].who;
-                let own = said.iter().filter(|said| world.is_own(who, **said));
-                // Two copies of one folder with one column between them are one author.
-                let other =
-                    |said: &usize| !world.is_own(who, *said) && places[said] != places[index];
-                own.copied().all(is_before) && said.iter().any(other)
+                // Copies of one folder with one column between them are one author, and a command
+                // of any of them tells who it is.
+                let (same, other): (Vec<_>, Vec<_>) = said
+                    .iter()
+                    .filter(|said| !places[said].is_empty())
+                    .partition(|said| !places[said].is_disjoint(&places[index]));
+                same.into_iter().copied().all(is_before) && !other.is_empty()
             }),
         };
         ((*fact).to_owned(), promise)

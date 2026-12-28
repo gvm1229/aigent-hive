@@ -825,6 +825,7 @@ fn a_copy_follows_a_new_name_and_keeps_its_own() {
     desk.say(1, &fact("b", "y")).unwrap();
     desk.sync_all();
     assert_eq!(desk.pcs[1].0.name(), "diary");
+    assert!(desk.pcs[1].0.earlier().is_empty(), "its column stays");
     desk.assert_screens(&[&["x", "y"], &["x", "y"]]);
     // A folder from a backup made before the change is the same case.
     desk.pcs[0] = copy.clone();
@@ -1027,4 +1028,40 @@ fn rows_of_many_copies_come_together_in_any_order() {
             assert!(!one.covers(&all) || *one == all, "{seed}");
         }
     }
+}
+
+#[test]
+fn not_even_the_number_of_an_erased_private_text_leaves() {
+    let mut desk = Desk::new(2);
+    let (gone, next) = (fact("a", "gone words"), fact("a", "next words"));
+    desk.say_private(0, &gone).unwrap();
+    desk.say_private(0, &next).unwrap();
+    desk.pcs[0].0.end(&gone.id(), Some(&next.id())).unwrap();
+    desk.pcs[0].0.erase_private(&text_id(&gone.text));
+    desk.pcs[0].0.release(&next.id()).unwrap();
+    desk.sync_all();
+    let cloud = serde_json::to_string(&desk.clouds[0]).unwrap();
+    for hidden in [gone.id(), text_id(&gone.text), gone.text] {
+        assert!(!cloud.contains(&hidden), "{hidden}");
+    }
+    desk.assert_screens(&[&["next words"], &["next words"]]);
+}
+
+#[test]
+fn copies_that_each_miss_an_erasure_do_not_bring_the_words_back() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    let own = desk.pcs[0].0.own.clone();
+    let row = desk.pcs[0].0.shared.row(&own, &x().id()).unwrap();
+    let knowing = |mark: &str| Row {
+        knows: BTreeSet::from([mark.to_owned()]),
+        ..row.clone()
+    };
+    let (one, two) = (knowing("1"), knowing("2"));
+    assert_eq!(one.join(&two), two.join(&one));
+    let marks = BTreeSet::from(["1".to_owned(), "2".to_owned()]);
+    let mut all = Shared::default();
+    all.marks.insert(text_id(&x().text), marks);
+    assert!(!all.is_alive(&one) && !all.is_alive(&two));
+    assert!(!all.is_alive(&one.join(&two)), "together they know no more");
 }
