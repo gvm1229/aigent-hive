@@ -2586,6 +2586,16 @@ fn usage_advice_line(hook: Hook, session: Option<&str>) -> Option<String> {
     crate::usage_tools::session_start_line(&user_root, host, session, crate::usage_tools::now())
 }
 
+/// The work style question while nobody answered it (OV170-437), then the cloud line. Every
+/// session start has them, in a folder with or without `.hive/`.
+fn question_and_cloud_line() -> Option<String> {
+    let work_style = crate::user_install::resolve_user_root_path()
+        .ok()
+        .and_then(|root| crate::user_setup::work_style_question_line(&root));
+    let lines: Vec<_> = [work_style, cloud_line()].into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// News of the optional cloud copy. Also starts its sync in the background (OV170-275); without
 /// a connection this only looks for one file. Until the user was asked about a cloud copy, it
 /// says how to ask (OV170-284).
@@ -2616,7 +2626,7 @@ fn hook_line(
         usage_advice_line(hook, session),
         skipped_host_line(),
         host_version_line(),
-        cloud_line(),
+        question_and_cloud_line(),
     ]
     .into_iter()
     .flatten()
@@ -2658,7 +2668,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 Vec::new(),
                 json!({}),
             )),
-            Hook::Antigravity => match cloud_line() {
+            Hook::Antigravity => match question_and_cloud_line() {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             },
@@ -2671,12 +2681,12 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                     usage_advice_line(parsed.hook, parsed.session.as_deref()),
                     skipped_host_line(),
                     host_version_line(),
-                    cloud_line(),
+                    question_and_cloud_line(),
                 ];
                 let lines = lines.into_iter().flatten().collect::<Vec<_>>();
                 print_start(Hook::Codex, (!lines.is_empty()).then(|| lines.join("\n")));
             }
-            Hook::Claude => print_start(Hook::Claude, cloud_line()),
+            Hook::Claude => print_start(Hook::Claude, question_and_cloud_line()),
         }
         return ExitCode::SUCCESS;
     }

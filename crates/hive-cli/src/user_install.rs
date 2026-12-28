@@ -5387,25 +5387,26 @@ fn render_user_guidance(
             }
         })
     });
-    let work_style_rule = setup
-        .and_then(|config| {
-            let language = match config.interface_language {
-                crate::user_setup::InterfaceLanguage::En => {
-                    crate::user_directives::UserDirectiveLanguage::En
-                }
-                crate::user_setup::InterfaceLanguage::Ko => {
-                    crate::user_directives::UserDirectiveLanguage::Ko
-                }
-            };
-            config.work_style.map(|style| {
+    let work_style_rule = setup.map_or_default(|config| {
+        let language = match config.interface_language {
+            crate::user_setup::InterfaceLanguage::En => {
+                crate::user_directives::UserDirectiveLanguage::En
+            }
+            crate::user_setup::InterfaceLanguage::Ko => {
+                crate::user_directives::UserDirectiveLanguage::Ko
+            }
+        };
+        config.work_style.map_or_else(
+            || crate::user_directives::work_style_ask_line(language).to_owned(),
+            |style| {
                 crate::user_directives::work_style_line(
                     language,
                     style,
                     host != UserHost::Antigravity,
                 )
-            })
-        })
-        .unwrap_or_default();
+            },
+        )
+    });
     let workspace_rules = setup.map_or_else(String::new, |config| {
         crate::user_directives::workspace_block(
             match config.interface_language {
@@ -5440,7 +5441,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{workspace_rules}{work_style_rule}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{work_style_rule}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()
@@ -13821,9 +13822,9 @@ pub(crate) mod tests {
     }
 
     /// OV170-436: the chosen work style is one line in each app's guidance, in the user's
-    /// language; an unanswered setup adds nothing.
+    /// language. Until it is answered, that line says how to ask (OV170-437).
     #[test]
-    fn work_style_adds_one_line_only_once_answered() {
+    fn work_style_adds_one_line_and_an_unanswered_setup_asks_for_it() {
         use crate::user_setup::{InterfaceLanguage, WorkStyle};
         for (language, host, style, line) in [
             (
@@ -13852,9 +13853,15 @@ pub(crate) mod tests {
             ),
         ] {
             let mut config = operational_config(language);
-            let plain = String::from_utf8(render_user_guidance(host, Some(&config), false))
+            let open = String::from_utf8(render_user_guidance(host, Some(&config), false))
                 .expect("guidance");
-            assert!(!plain.contains("Work style") && !plain.contains("작업 방식"));
+            assert!(!open.contains("Work style") && !open.contains("작업 방식"));
+            let ask = crate::user_directives::work_style_ask_line(match language {
+                InterfaceLanguage::En => crate::user_directives::UserDirectiveLanguage::En,
+                InterfaceLanguage::Ko => crate::user_directives::UserDirectiveLanguage::Ko,
+            });
+            assert_eq!(open.matches(ask).count(), 1);
+            let plain = open.replacen(ask, "", 1);
             config.work_style = Some(style);
             let styled = String::from_utf8(render_user_guidance(host, Some(&config), false))
                 .expect("guidance");

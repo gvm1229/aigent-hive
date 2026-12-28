@@ -9,7 +9,7 @@ const OLD: &str = "0.16.1";
 const NEW: &str = "0.17.0";
 const NEXT: &str = "0.17.1";
 const AFTER: &str = "0.18.0";
-const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n";
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\nwork_style: entrust\n";
 
 fn corpus(kind: &str) -> Vec<(String, String)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -89,6 +89,7 @@ fn sb41_every_old_format_is_asked_once_and_keeps_its_answers() {
         .collect();
     let mut asked = 0;
     for (name, setup) in &setups {
+        let setup = &format!("{}\nwork_style: entrust\n", setup.trim_end());
         // A sample whose user turned the wiki off has nothing to keep in a cloud.
         let keeps = home(setup, None);
         let possible = knowledge::cloud_copy_possible(keeps.path());
