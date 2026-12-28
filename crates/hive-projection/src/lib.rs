@@ -3520,7 +3520,7 @@ description: Inspect one local file without changing it.
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 61 } else { 94 };
+            let expected_file_count = upstream + if host == Host::Claude { 62 } else { 95 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
