@@ -307,6 +307,24 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         ):
             self.assertIn(rule, flat)
 
+    def test_a_returning_user_can_open_the_questions_before_the_end(self) -> None:
+        """OV170-460: "ask me" asks at once, "show me" only lists, and neither stops the work."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            body = " ".join((root / "autonomous-workflow/SKILL.md").read_text(encoding="utf-8").split())
+            for rule in (
+                "Only their own explicit words count",
+                '**"Ask me the questions": ask at once**',
+                "every question open at that moment, workers' questions too",
+                "start what they unblock, and go on alone as before",
+                '**"Show me the questions": only list them**',
+                "Do not call the question tool, wait for an answer or stop working",
+                "is not asked again at the end",
+                "a user who asks for the open questions (rule 4)",
+            ):
+                self.assertIn(rule, body)
+            orchestrator = " ".join((root / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+            self.assertIn("or the user tells you to ask or show the open questions", orchestrator)
+
     def test_autonomous_workflow_sets_one_end_condition_and_uses_the_goal_mode_of_the_app(self) -> None:
         """OV170-434: sentences only; what an agent really does is checked by the runs of OV170-439."""
         roots = (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT)
@@ -395,7 +413,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
             # OV170-327: self-check before a question, and one approval covers its repeats.
             "**Check yourself right before every question.**",
-            "The question tool halts the whole session until the user answers, so mid-stage call it only for this and the request check above.",
+            "The question tool halts the whole session until the user answers, so mid-stage call it only for this, the request check above, and a user who asks for the open questions (rule 4).",
             "it is a decision, not a question: decide and log it",
             "never makes money, security, irreversible steps or product direction yours to decide",
             "**An approval covers its repeats:**",
@@ -670,7 +688,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # Autonomous mode: only together with autonomous-workflow, with every answer logged.
                 "Only while `autonomous-workflow` is also active, answer them yourself by its three classes; "
                 "otherwise the default applies.",
-                "What it keeps for the user waits for the end of the stage unless it blocks all later work.",
+                "What it keeps for the user waits for the end of the stage unless it blocks all later work or the user tells you to ask or show the open questions.",
                 "Log each answer: worker and task, question, options, choice, reason.",
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
@@ -1064,7 +1082,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn("covers every later message too", text, path)
             self.assertIn('reverse an earlier decision of the user are never "obvious"', text, path)
             self.assertIn("change it, keep it or make an exception just this time", text, path)
-            self.assertIn("only for this and the request check above", text, path)
+            self.assertIn("only for this, the request check above, and a user who asks for the open questions", text, path)
         for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
             text = flat(path)
             self.assertIn("Never hand the user a step you can do yourself", text, path)
