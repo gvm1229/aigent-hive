@@ -128,8 +128,8 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// Whether the later statement took the place of the older one in every row that has it.
-    fn replaces(&self, pc: &Pc, known: &Known, older: usize, later: usize) -> bool {
+    /// The columns of the project on the screen whose row has the statement; the private one is "".
+    fn places(&self, pc: &Pc, known: &Known, index: usize) -> BTreeSet<&str> {
         let release = |index: usize| {
             let event = &self.events[index];
             known.iter().copied().find(|at| {
@@ -140,30 +140,29 @@ impl World {
             })
         };
         // A private statement has the private row until its release puts it into a column.
-        let places = |index: usize| {
-            let event = &self.events[index];
-            let at = if event.private {
-                release(index)
-            } else {
-                Some(index)
-            };
-            let mut places = BTreeSet::new();
-            let mut left = false;
-            for moved in known.iter().map(|index| &self.events[*index]) {
-                if let Did::Move { of, only } = &moved.did {
-                    if of.contains(&index) && moved.fact == event.fact {
-                        places.insert(moved.column.as_str());
-                        left |= only.contains(&index);
-                    }
+        let event = &self.events[index];
+        let at = if event.private {
+            release(index)
+        } else {
+            Some(index)
+        };
+        let mut places = BTreeSet::new();
+        let mut left = false;
+        for moved in known.iter().map(|index| &self.events[*index]) {
+            if let Did::Move { of, only } = &moved.did {
+                if of.contains(&index) && moved.fact == event.fact {
+                    places.insert(moved.column.as_str());
+                    left |= only.contains(&index);
                 }
             }
-            let column = at.map_or("", |at| self.events[at].column.as_str());
-            if !left || self.is_there(pc, index, column, &event.fact) {
-                places.insert(column);
-            }
-            places
-        };
-        places(older).is_subset(&places(later))
+        }
+        let column = at.map_or("", |at| self.events[at].column.as_str());
+        if !left || self.is_there(pc, index, column, &event.fact) {
+            places.insert(column);
+        }
+        let here = self.name_of(&pc.columns.own, known);
+        places.retain(|column| column.is_empty() || self.name_of(column, known) == here);
+        places
     }
 
     /// Whether the row of this column, as the computer has it, tells of the command.
@@ -764,13 +763,20 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
         let is_before = |index: usize| world.events[index].did == (Did::Say { before: true });
         let said = events.iter().copied().filter(|index| is_said(index));
         let said = said.collect::<Vec<_>>();
+        // A statement counts until a later one took its place in every row that has it.
+        let places = said
+            .iter()
+            .map(|index| (*index, world.places(pc, known, *index)))
+            .collect::<BTreeMap<_, _>>();
         let latest = said.iter().copied().filter(|index| {
-            !said.iter().any(|later| {
-                let event = &world.events[*later];
-                world.is_own(event.who, *index)
-                    && world.replaces(pc, known, *index, *later)
-                    && event.past.contains(index)
-                    && (is_before(*index) || !is_before(*later))
+            !places[index].iter().all(|place| {
+                said.iter().any(|later| {
+                    let event = &world.events[*later];
+                    places[later].contains(place)
+                        && world.is_own(event.who, *index)
+                        && event.past.contains(index)
+                        && (is_before(*index) || !is_before(*later))
+                })
             })
         });
         let latest = latest.collect::<Vec<_>>();
@@ -817,17 +823,15 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
             before: latest.iter().any(|index| {
                 let who = world.events[*index].who;
                 let own = said.iter().filter(|said| world.is_own(who, **said));
-                own.copied().all(is_before) && said.len() > own_count(world, &said, who)
+                // Two copies of one folder with one column between them are one author.
+                let other =
+                    |said: &usize| !world.is_own(who, *said) && places[said] != places[index];
+                own.copied().all(is_before) && said.iter().any(other)
             }),
         };
         ((*fact).to_owned(), promise)
     });
     judged.collect()
-}
-
-fn own_count(world: &World, said: &[usize], who: usize) -> usize {
-    let own = said.iter().filter(|said| world.is_own(who, **said));
-    own.count()
 }
 
 /// Whether no reason leads on to a current or forgotten fact, and one leads back.
