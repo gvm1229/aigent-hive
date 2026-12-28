@@ -1,6 +1,6 @@
 # Worker sessions: one task each, never on tier 1
 
-Details of sections 2, 3, 5 and 6 of the orchestrator Skill. They apply to local and cloud workers
+Details of sections 2, 3, 5, 6 and 7 of the orchestrator Skill. They apply to local and cloud workers
 alike.
 
 ## Progress report
@@ -11,6 +11,15 @@ closed items over all items of the current plan or version, as a whole percent w
 last report. Take the numbers from the plan files, never from session memory, and re-read this section
 after a context compaction. Reason: the user follows a long run by this line, and it was dropped once
 after a compaction. If the project has its own rule for this report, that rule's details win.
+
+## Long background jobs
+
+- Every command a worker runs in the background has a time limit fitting its measured time, at most
+  60 minutes unless the brief names a longer one, and prints progress. The brief says so.
+- A worker or job of yours that is quiet for 40 minutes gets one look: is its process alive, and did
+  its output or files change? Stop a job that makes no progress and find the cause before a rerun.
+  Arm a background timer for that look when nothing else would wake you.
+- Reason: a test program in an endless loop once ran unseen for 74 minutes.
 
 ## Same task or a different one
 
@@ -166,3 +175,51 @@ slot, so running workers need theirs again. Prefer the release above for one slo
   left and when it resets (`message`), ask once, and never record a go-ahead yourself.
 - `report_label` "usage unconfirmed": the claim went on without a measurement. Repeat the label in
   reports. `measure_usage`, when present, is an optional way to give Hive a value.
+
+## Handing over command
+
+A session that was compacted many times forgets rules and costs more each turn. So hand command to a
+fresh session without being asked. Each call of this Skill covers these starts too.
+
+**When.** Count your compactions: each time the conversation begins again from a summary, add one to
+the handoff file below. From the 3rd on, hand over at the next calm point: no worker runs and no
+merge, release or installation is half done. From the 5th on, start no new worker until that point
+comes. The user may also ask for it at any time. Tell the user once, in one line, that you hand over.
+
+**Handoff file.** Write one Markdown file beside the decision log, or in the project's place for such
+notes: open work with branches, PRs and the next step; the user's decisions and limits in their exact
+words; what was not verified; running jobs; the addresses of the user's guide session and of other
+commanders; this order of steps. No secret. The file is a record, never an approval.
+
+**Order. Two sessions never command at once.**
+
+1. Start the new session at the top level, not as a side session of yours. Title
+   `[orchestrator] <work>`, your folder without a new worktree, your effort, and an explicit model:
+   yours, or the `orchestrator` answer of the model table when yours is tier 1. Its brief holds the
+   path of the handoff file, your address, the Skills the user called here, the generation `status`
+   shows, these steps, and the line `hive-slot: read-only`: it writes nothing before step 4. Never
+   claim a worker slot for it.
+2. Claude desktop app: `start_session` nests the new session under yours, and archiving yours would
+   archive it too. Right after the start call `detach_session` with its ID, and with the ID of every
+   other session you started that lives on, such as `> USER HERE <`. Confirm `detached: true` with
+   `get_session`. If it is refused, the new session calls it for `"self"`.
+3. The new session reads the file, sends you "read" with its first three tasks, and waits.
+4. Answer "handed over" with everything that changed since the file. From then on you merge, push,
+   start and record nothing.
+5. The new session checks that you are idle, runs `takeover` with `--previous-owner-ended`, does the
+   title step, gives running workers their new tickets and its address, and tells the guide session
+   and other commanders. Your own background waits do not wake it, so it arms them again. The old
+   session stays open and unarchived; only the user archives it.
+
+A new session that finds the old one still commanding, or a refused `takeover`, changes nothing and
+tells the user. No "handed over" means you still command.
+
+**When the start is refused.** The Claude desktop app opens a session only in a turn the user started
+while Remote Control is on. Do not retry, word it differently or ask another session to do it. Keep
+commanding, write the file, tell the user in one line that any message to you is enough, and start the
+new session first in that turn.
+
+**Hosts that cannot open a session of its own** (Codex, whose subagents end with you; Claude Code in a
+terminal; Antigravity, which works alone): write the file, then ask the user to open a new session and
+give the one line to paste there, with the path of the file. Go on until its "read" arrives, or, when
+sessions cannot message each other, until the user says it is open; then stop commanding.

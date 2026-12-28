@@ -389,6 +389,7 @@ mod tests {
     use tempfile::{tempdir, TempDir};
 
     const CHILD: &str = "HIVE_TEST_UPDATE_TURN";
+    const INSTALLER: &str = "HIVE_TEST_UPDATE_INSTALLER";
 
     fn turn(folder: &TempDir, wait: Duration) -> Turn {
         Turn::new(Some(folder.path()), Language::En).with_wait(wait)
@@ -475,16 +476,9 @@ mod tests {
         let turn = Turn::new(Some(folder), Language::En);
         turn.take().unwrap();
         let _replacing = turn.replacing();
-        let mut installer = if cfg!(windows) {
-            let mut ping = Command::new("ping.exe");
-            ping.args(["-n", "4", "127.0.0.1"]);
-            ping
-        } else {
-            let mut sleep = Command::new("sleep");
-            sleep.arg("3");
-            sleep
-        };
-        let mut installer = installer
+        let mut installer = Command::new(std::env::current_exe().unwrap())
+            .arg("child_installs_until_told")
+            .env(INSTALLER, folder)
             .stdin(turn.installer_input().map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -493,6 +487,20 @@ mod tests {
         std::fs::write(folder.join("ready"), "").unwrap();
         thread::sleep(Duration::from_mins(2));
         installer.wait().unwrap();
+    }
+
+    /// The "installer" of the test above: it ends when the test says so, not after a fixed time, so
+    /// a busy computer cannot end it too early.
+    #[test]
+    fn child_installs_until_told() {
+        let Some(folder) = std::env::var_os(INSTALLER) else {
+            return;
+        };
+        let told = Path::new(&folder).join("installed");
+        let started = Instant::now();
+        while !told.exists() && started.elapsed() < Duration::from_mins(2) {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn killed_update(folder: &TempDir) -> Child {
@@ -520,7 +528,13 @@ mod tests {
         let started = Instant::now();
         let next = turn(&folder, WAIT);
         assert!(!next.try_take(), "the installer still runs or was cut off");
+        let told = folder.path().join("installed");
+        let installer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            std::fs::write(told, "").unwrap();
+        });
         assert_eq!(next.take(), Ok(true), "the installer was waited for");
+        installer.join().unwrap();
         assert!(next.interrupted());
         assert!(
             started.elapsed() > Duration::from_secs(1),

@@ -485,6 +485,40 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(source.splitlines()), 120)
 
+    def test_a_long_command_hands_over_to_one_independent_session(self) -> None:
+        """OV170-458: automatic handover, a top-level session, and never two commanders at once."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            body = " ".join((root / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+            self.assertIn("After 3 compactions [hand command over](references/worker-sessions.md#handing-over-command) "
+                          "unasked, at a calm point, to a new independent session, never a side session of yours.", body)
+            self.assertIn("[time limit](references/worker-sessions.md#long-background-jobs)", body)
+            details = (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8")
+            jobs = " ".join(details.split("## Long background jobs", 1)[1].split("\n## ", 1)[0].split())
+            for rule in ("at most 60 minutes unless the brief names a longer one", "quiet for 40 minutes gets one look"):
+                self.assertIn(rule, jobs)
+            section = " ".join(details.split("## Handing over command", 1)[1].split("\n## ", 1)[0].split())
+            steps = [
+                "Start the new session at the top level, not as a side session of yours",
+                "call `detach_session` with its ID",
+                'sends you "read" with its first three tasks, and waits',
+                'Answer "handed over"',
+                "runs `takeover` with `--previous-owner-ended`",
+            ]
+            places = [section.index(step) for step in steps]
+            self.assertEqual(places, sorted(places), root)
+            for rule in (
+                "Two sessions never command at once",
+                "no worker runs and no merge, release or installation is half done",
+                "it writes nothing before step 4",
+                "Never claim a worker slot for it",
+                "the line `hive-slot: read-only`",
+                'No "handed over" means you still command',
+                "Do not retry, word it differently or ask another session to do it",
+                "Hosts that cannot open a session of its own",
+                "never an approval",
+            ):
+                self.assertIn(rule, section)
+
     def test_orchestrator_keeps_workers_local_and_cloud_work_needs_orchestrator_cloud(self) -> None:
         """OV170-236: orchestrator never starts cloud sessions; orchestrator-cloud is explicit-only."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
