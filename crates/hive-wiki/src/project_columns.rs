@@ -158,13 +158,13 @@ impl Row {
 
     /// Whether this copy holds everything `other` tells. Commands only ever add to a row, so of two
     /// copies by one writer the later holds the earlier. When neither does, two folders wrote it.
+    // The latest statement brings the older ones along, so `former` needs no look of its own.
     fn covers(&self, other: &Self) -> bool {
         let later =
             |label: &Label, older: &Label| label.id == older.id || label.saw.contains(&older.id);
         other
             .tag()
             .is_none_or(|tag| self.tag() == Some(tag) || self.former.contains(tag))
-            && other.former.is_subset(&self.former)
             && other.knows.is_subset(&self.knows)
             && other.ended.iter().all(|(by, tags)| {
                 let known = self.ended.get(by);
