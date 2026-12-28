@@ -3223,8 +3223,8 @@ fn lost_replacement(
         return None;
     }
     let mut next = stored.replacement.as_ref()?;
-    let mut seen = BTreeSet::new();
-    while seen.insert(next) {
+    let mut visited = BTreeSet::new();
+    while visited.insert(next) {
         let Some(claim) = existing.iter().find(|claim| claim.claim_id == *next) else {
             return Some(next.clone());
         };
@@ -7296,7 +7296,7 @@ mod tests {
         let plan = plan_remember(&claims, &restated, 4).expect("revive");
         assert_eq!(plan.disposition, RememberDisposition::Insert);
         assert_eq!(plan.missing_replacement.as_deref(), Some(lost.as_str()));
-        assert!(plan.superseded_claims.is_empty());
+        assert_eq!(plan.superseded_claims, Vec::new());
         let revived = plan.new_claim.expect("revived");
         assert_eq!(revived.claim_id, first_id);
         assert_eq!(revived.status, AssertionStatus::UserStated);
