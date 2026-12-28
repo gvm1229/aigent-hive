@@ -40,8 +40,9 @@ the finished feature.
 - A question or recommendation to the user names the hosts checked and the hosts not checked.
 - Implement and accept the feature on each `supported` host. Report a host where it did not run as
   unverified, never as passed.
-- Keep Codex token use low. The [Antigravity limits](development-workflow.md#antigravity--gemini)
-  stay: this rule never permits an automatic Antigravity launch.
+- Codex takes the trivial tasks ([scope](agent-delegation.md#roles-and-launch)). The
+  [Antigravity limits](development-workflow.md#antigravity--gemini) stay: this rule never permits an
+  automatic Antigravity launch.
 
 ## Sub-function notices and ownership
 
