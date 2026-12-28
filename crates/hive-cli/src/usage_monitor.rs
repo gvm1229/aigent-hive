@@ -23,7 +23,7 @@ mod upgrade;
 #[cfg(debug_assertions)]
 pub(crate) use sensor::run_supervisor;
 pub(crate) use sensor::run_worker;
-pub(crate) use status::setup_status;
+pub(crate) use status::{own_monitor, setup_status};
 pub(crate) use upgrade::prune_unused;
 pub(crate) use upgrade::upgrade_existing;
 pub(crate) use upgrade::{
@@ -391,7 +391,7 @@ pub(crate) fn quiesce_for_uninstall(
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.is_empty() || args == ["--help"] {
-        print!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
+        out!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {

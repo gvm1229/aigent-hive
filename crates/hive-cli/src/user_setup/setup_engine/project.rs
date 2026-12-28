@@ -137,7 +137,7 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
         .any(|pair| pair == ["--output", "json"]);
     let mut terminal = Terminal {
         reader: io::stdin().lock(),
-        writer: io::stderr().lock(),
+        writer: crate::console::stderr(),
         language: super::messages::language(arguments),
     };
     let mut result = parse(arguments)

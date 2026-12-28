@@ -35,7 +35,7 @@ struct QueryArguments {
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if let Some(usage) = usage_for_help(arguments) {
-        print!("{usage}");
+        out!("{usage}");
         return ExitCode::SUCCESS;
     }
     if arguments.first().map(String::as_str) == Some("graph") {

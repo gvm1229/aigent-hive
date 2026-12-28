@@ -90,7 +90,7 @@ impl Transport for HttpsTransport {
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.iter().any(|s| s == "--help") {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let root = match MODEL_TABLE_TRUST_ROOT {
@@ -117,7 +117,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 
 fn emit(value: &Value, code: u8) -> ExitCode {
     if !crate::human_output::emit_if_human(value) {
-        println!("{value}");
+        outln!("{value}");
     }
     ExitCode::from(code)
 }

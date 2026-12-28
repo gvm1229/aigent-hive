@@ -244,7 +244,7 @@ fn is_help(arguments: &[String]) -> bool {
 
 pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
     if is_help(arguments) {
-        print!("{STORAGE_USAGE}");
+        out!("{STORAGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments.first().is_some_and(|first| first == "backup") {
@@ -547,7 +547,7 @@ fn run_home(arguments: &[String]) -> ExitCode {
 
 pub(crate) fn run_prune(arguments: &[String]) -> ExitCode {
     if is_help(arguments) {
-        print!("{STORAGE_USAGE}");
+        out!("{STORAGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let options = match parse(arguments, true) {

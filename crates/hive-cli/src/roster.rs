@@ -69,13 +69,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         return crate::roster_models::run(&arguments[1..]);
     }
     if arguments.iter().any(|s| s == "--help") {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     match execute(arguments) {
         Ok(value) => {
             if !crate::human_output::emit_if_human(&value) {
-                println!("{value}");
+                outln!("{value}");
             }
             ExitCode::SUCCESS
         }
@@ -83,7 +83,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             let mut value = error.result(("unsupported", "hive.roster-unsupported"));
             value["enabled"] = json!(false);
             if !crate::human_output::emit_if_human(&value) {
-                println!("{value}");
+                outln!("{value}");
             }
             ExitCode::from(2)
         }

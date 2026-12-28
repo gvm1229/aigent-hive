@@ -2,6 +2,8 @@
 //! not write it, as in a host sandbox. Every command of the registry is listed here, so a new one
 //! must say which kind it is, and a new read command that needs to write fails this test.
 
+#![allow(clippy::print_stderr)] // A test may say what it left unchecked.
+
 #[path = "support/deny.rs"]
 mod deny;
 mod support;

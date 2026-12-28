@@ -24,7 +24,7 @@ const MAX_REQUEST_CHARS: usize = 60;
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     if arguments != ["--stdin-json"] {
-        eprintln!("usage: hive session title-hook --stdin-json");
+        errln!("usage: hive session title-hook --stdin-json");
         return ExitCode::from(2);
     }
     let mut input = String::new();
@@ -34,7 +34,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         .is_ok()
     {
         if let Some(output) = title_output(&input) {
-            println!("{output}");
+            outln!("{output}");
         }
     }
     ExitCode::SUCCESS

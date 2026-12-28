@@ -70,7 +70,7 @@ pub(crate) fn usage(language: InterfaceLanguage) -> &'static str {
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{}", usage(crate::human_output::language()));
+        out!("{}", usage(crate::human_output::language()));
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

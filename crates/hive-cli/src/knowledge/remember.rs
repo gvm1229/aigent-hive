@@ -527,6 +527,9 @@ fn notice_fact(
             .map(|claim| json!({"claim_id": claim.claim_id, "normalized_fact": claim.normalized_fact}))
             .collect();
     }
+    if let Some(missing) = &plan.missing_replacement {
+        fact["missing_replacement"] = json!(missing);
+    }
     fact
 }
 

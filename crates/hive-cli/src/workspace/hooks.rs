@@ -46,7 +46,7 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
     };
     if std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
         if options.host == WorkspaceHookHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -57,13 +57,13 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
         .is_err()
     {
         if options.host == WorkspaceHookHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
     let Ok(input) = serde_json::from_str::<Value>(&text) else {
         if options.host == WorkspaceHookHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     };
@@ -114,7 +114,7 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
         _ => None,
     };
     if let Some(output) = output {
-        println!("{output}");
+        outln!("{output}");
     }
     ExitCode::SUCCESS
 }

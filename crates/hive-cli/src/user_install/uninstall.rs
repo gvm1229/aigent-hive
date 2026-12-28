@@ -154,7 +154,7 @@ fn parse(arguments: &[String]) -> Result<Request, InstallError> {
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     let mut reader = io::stdin().lock();
-    let mut writer = io::stderr().lock();
+    let mut writer = crate::console::stderr();
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     let result = parse(arguments)
         .and_then(|request| {

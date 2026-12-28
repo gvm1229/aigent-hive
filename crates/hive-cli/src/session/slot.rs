@@ -160,7 +160,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             .iter()
             .any(|argument| argument == "--help" || argument == "-h")
     {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::from(if arguments.is_empty() { 2 } else { 0 });
     }
     let result = answer(arguments, now());

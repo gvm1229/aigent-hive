@@ -650,7 +650,7 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         || arguments == ["authorize", "--help"]
         || arguments == ["exception", "--help"]
     {
-        print!("{USAGE_CONTROL}");
+        out!("{USAGE_CONTROL}");
         return ExitCode::SUCCESS;
     }
     if arguments.first().map(String::as_str) == Some("statusline") {
@@ -869,7 +869,7 @@ fn statusline(arguments: &[String]) -> ExitCode {
         .take(u64::try_from(MAX_CAPTURE_BYTES + 1).expect("capture limit fits u64"))
         .read_to_end(&mut input);
     if pass_through {
-        let mut stdout = io::stdout().lock();
+        let mut stdout = crate::console::stdout();
         let _ = io::Write::write_all(&mut stdout, &input);
         let _ = io::Write::flush(&mut stdout);
     }

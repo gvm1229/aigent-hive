@@ -234,11 +234,11 @@ impl Turn {
 
     fn tell(&self, process: Option<u32>) {
         match self.language {
-            Language::Ko => eprintln!(
+            Language::Ko => errln!(
                 "Aigent Hive: 다른 `hive update`{}가 이 프로그램을 갱신하는 중이라 끝나기를 기다리는 중",
                 process.map_or_else(String::new, |id| format!("(프로세스 {id})"))
             ),
-            Language::En => eprintln!(
+            Language::En => errln!(
                 "Aigent Hive: waiting for another `hive update`{} that is updating this program",
                 process.map_or_else(String::new, |id| format!(" (process {id})"))
             ),

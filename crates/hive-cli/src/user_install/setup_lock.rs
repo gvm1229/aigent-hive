@@ -411,9 +411,9 @@ fn tell(root: &Dir) {
     let korean = crate::human_output::language() == InterfaceLanguage::Ko;
     let label = holder_label(root, korean);
     if korean {
-        eprintln!("Aigent Hive: 다른 Hive 명령{label}이 설치 중이라 끝나기를 기다리는 중");
+        errln!("Aigent Hive: 다른 Hive 명령{label}이 설치 중이라 끝나기를 기다리는 중");
     } else {
-        eprintln!("Aigent Hive: waiting for another Hive command{label} that is installing");
+        errln!("Aigent Hive: waiting for another Hive command{label} that is installing");
     }
 }
 
