@@ -14,6 +14,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.update-recovered", "중단된 업데이트를 복구했습니다.", "The interrupted update was recovered."),
     ("hive.update-recovery-required", "이전 업데이트가 중간에 멈춰 먼저 복구가 필요합니다.", "An earlier update stopped part-way and must be recovered first."),
     ("hive.doctor-monitor-outdated", "Hive 설치 상태를 확인했습니다. 백그라운드 측정 사본이 지금 프로그램과 다른 버전입니다.", "Hive installation inspected. The background measurement copy is a different version from this program."),
+    ("hive.doctor-monitor-unverified", "Hive 설치 상태를 확인했습니다. 백그라운드 측정 사본은 읽을 수 없어 확인하지 못했습니다.", "Hive installation inspected. The background measurement copy could not be read, so it was not checked."),
     ("hive.doctor-host-refresh-pending", "Hive 설치 상태를 확인했습니다. 지난 갱신에서 건너뛴 호스트가 있어 그 Hive 플러그인은 옛 판일 수 있습니다.", "Hive installation inspected. The last update skipped a host, so its Hive plugin may be an older version."),
     ("hive.project-repair-needed", "Hive 갱신이 중간에 멈춘 프로젝트가 있습니다.", "The Hive upgrade of a project stopped part-way."),
     ("hive.doctor-update-unfinished", "Hive 설치 상태를 확인했습니다. 지난 갱신이 끝나지 않아 앱에 옛 Hive 파일이 남아 있습니다.", "Hive installation inspected. An update did not finish, so older Hive files are left in your apps."),

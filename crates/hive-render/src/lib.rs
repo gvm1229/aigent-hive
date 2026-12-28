@@ -3891,7 +3891,7 @@ impl TargetRead for Path {
     }
 
     fn open_target_dir(&self) -> Result<Dir, RenderError> {
-        Dir::open_ambient_dir(self, ambient_authority()).map_err(io_internal)
+        hive_core::dir_open::open_ambient_dir(self, ambient_authority()).map_err(io_internal)
     }
 }
 

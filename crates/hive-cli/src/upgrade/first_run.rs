@@ -191,10 +191,21 @@ fn skipped_for_a_link(root: &Path, tell: bool) -> bool {
     let Some(link) = linked_marker(root) else {
         return false;
     };
-    if tell && !TOLD.swap(true, Ordering::Relaxed) {
+    if tell && !unverifiable(root, &link) && !TOLD.swap(true, Ordering::Relaxed) {
         eprintln!("{}", link_line(&link, crate::human_output::language()));
     }
     true
+}
+
+/// OV170-449: on Windows a sandbox that may neither check nor write Hive's folder has found no
+/// link. The step is still skipped, without a claim about the folder.
+fn unverifiable(root: &Path, path: &Path) -> bool {
+    !path.is_symlink() && cannot_write(root)
+}
+
+/// Windows only: whether this process is refused a new file in Hive's folder.
+fn cannot_write(root: &Path) -> bool {
+    cfg!(windows) && hive_core::write_access::refusal(&root.join(".hive")).is_some()
 }
 
 fn link_line(path: &Path, language: InterfaceLanguage) -> String {
@@ -313,10 +324,12 @@ fn refresh_monitor(arguments: &[String]) {
     let Some(root) = user_root(arguments) else {
         return;
     };
-    if let Some(line) = monitor_line(
-        &crate::usage_monitor::refresh_stale(&root),
-        crate::human_output::language(),
-    ) {
+    let outcome = crate::usage_monitor::refresh_stale(&root);
+    // OV170-449: a sandbox cannot replace it, and `hive doctor` still reports the copy.
+    if outcome.is_err() && cannot_write(&root) {
+        return;
+    }
+    if let Some(line) = monitor_line(&outcome, crate::human_output::language()) {
         eprintln!("{line}");
     }
 }

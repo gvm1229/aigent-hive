@@ -16,7 +16,6 @@ use crate::run::{
     parse_options, read_explicit_file, required, AdapterError, FileSnapshot, PinnedTarget,
 };
 use crate::{emit_action_result, ActionResult};
-use cap_fs_ext::DirExt;
 use hive_core::containment::{self as containment_core, CancelReceipt};
 use hive_core::mediation::{
     self, derive_state, ClaimRecord, MessageEnvelope, MessageKeyRecord, MessageReceipt,
@@ -505,8 +504,7 @@ pub(crate) fn list_entries(
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(AdapterError::Safety(error.to_string())),
         }
-        current = current
-            .open_dir_nofollow(name)
+        current = hive_core::dir_open::open_dir_nofollow(&current, name)
             .map_err(|error| AdapterError::Safety(error.to_string()))?;
     }
     let mut entries = Vec::new();

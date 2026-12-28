@@ -314,7 +314,7 @@ fn is_host_owned_skill_path(path: &str) -> bool {
 
 fn execute(arguments: &Arguments) -> Result<SessionResult, String> {
     ensure_consumer_target(&arguments.target).map_err(|error| error.to_string())?;
-    let root = Dir::open_ambient_dir(&arguments.target, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(&arguments.target, ambient_authority())
         .map_err(|error| format!("cannot open consumer target: {error}"))?;
     let sessions = open_session_directory(&root)?;
     let _lock = acquire_lock(&sessions)?;

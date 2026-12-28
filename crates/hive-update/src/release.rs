@@ -195,12 +195,13 @@ fn open_directory_nofollow_path(path: &Path) -> Result<Dir, UpdateError> {
             path.display()
         )));
     }
-    let mut current = Dir::open_ambient_dir(&root, ambient_authority()).map_err(|error| {
-        UpdateError::Verification(format!(
-            "cannot open release bundle filesystem root {}: {error}",
-            root.display()
-        ))
-    })?;
+    let mut current =
+        hive_core::dir_open::open_ambient_dir(&root, ambient_authority()).map_err(|error| {
+            UpdateError::Verification(format!(
+                "cannot open release bundle filesystem root {}: {error}",
+                root.display()
+            ))
+        })?;
     let mut walked = root;
     for name in names {
         walked.push(&name);
@@ -219,7 +220,7 @@ fn open_directory_nofollow_path(path: &Path) -> Result<Dir, UpdateError> {
                 )));
             }
         }
-        current = current.open_dir_nofollow(&name).map_err(|error| {
+        current = hive_core::dir_open::open_dir_nofollow(&current, &name).map_err(|error| {
             UpdateError::Verification(format!(
                 "cannot open release bundle directory component {}: {error}",
                 walked.display()

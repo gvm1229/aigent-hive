@@ -283,8 +283,9 @@ fn end_damaged(record: &Record<'_>, problem: &str, running: u32) -> Result<Ended
         .flatten()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| value["id"].as_str().map(str::to_owned));
-    let main = Dir::open_ambient_dir(&record.checkout.main, cap_std::ambient_authority())
-        .map_err(|error| format!("cannot open the main checkout: {error}"))?;
+    let main =
+        hive_core::dir_open::open_ambient_dir(&record.checkout.main, cap_std::ambient_authority())
+            .map_err(|error| format!("cannot open the main checkout: {error}"))?;
     // The source repository has no project quarantine (it never gets `.hive/`), so its damaged
     // switch is removed, as when the quarantine cannot copy it (OV170-235).
     let quarantined = if record.checkout.is_source() {
