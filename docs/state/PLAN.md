@@ -1,6 +1,6 @@
 # Aigent Hive 활성 계획
 
-> Revision: 544
+> Revision: 545
 > 기준일: 2026-12-28
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
@@ -20,8 +20,8 @@
 - [세션 작업 폴더](../plans/active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
 - [정식판 전 수정](../plans/active/0.17.0-prerelease-fixes.md): 이 PC 확인에서 나온 수정
 - [업그레이드 계약 닫기](../plans/active/0.17.0-upgrade-closure.md): 옛 버전 무사고 갱신, Hive 자기 상태 격리, 계약 정본과 남은 증거
-- [정식판 전 수정 2](../plans/active/0.17.0-prerelease-fixes-2.md): 시험판 설치 뒤 반복되는 지식 조회 실패, 사용자에게 넘기기 과잉 금지, npm 갱신 직후 활성 확인 실패
-- [업데이트 경로 감사 결함](../plans/active/0.17.0-update-path-audit.md): 0.8.0–0.16.1 → 0.17.0 정적 감사(#407)에서 검증된 결함 24건, 결함 1–9는 정식판 전 필수
+- [정식판 전 수정 2](../plans/active/0.17.0-prerelease-fixes-2.md): 지식 조회 실패, 넘기기 과잉 금지, npm 갱신 확인 실패
+- [업데이트 경로 감사 결함](../plans/active/0.17.0-update-path-audit.md): 정적 감사(#407)에서 검증된 결함 24건, 1–9는 정식판 전 필수
 - [갱신 실패 안내](../plans/active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬, 계획 밖 변경 등록
 - [전역 지식 오염 방지·고정 규칙 전달](../plans/active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 차단, 고정 규칙을 요청마다 전달, 이전 결정을 뒤집기 전 질문
 - [자율 루프 자동 재개와 이름 변경](../plans/active/0.17.0-loop-resume-rename.md): 삭제한 루프의 기록
@@ -42,7 +42,8 @@
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027,053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019,064,270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023,367` | 자율 진행·정리 Skill·브라우저 |
-| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375,389–390,402–403,405,407–409,411–412,415,441` | 전역 업데이트로 프로젝트 맞추기 |
+| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375,389–390,402–403,405,407–409,412,415,441` | 전역 업데이트로 프로젝트 맞추기 |
+| [0.17.0-same-project.md](../plans/active/0.17.0-same-project.md) | `OV170-411,428` | 여러 컴퓨터의 같은 프로젝트 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051,319,396–397,414,421,423–425,444–447` | 세션 작업 폴더와 샌드박스 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087,091–102,195,303–304,306,383,391–393` | 정식판 전 수정 |
 | [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360–361,363–364,374,378,420,422` | 업그레이드 계약 닫기 |
