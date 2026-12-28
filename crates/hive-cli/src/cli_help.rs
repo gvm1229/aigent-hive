@@ -692,7 +692,7 @@ pub(crate) fn renamed_command(arguments: &[String]) -> Option<ExitCode> {
         format!("{old} is now {new}")
     };
     if hook || !crate::human_output::machine() {
-        eprintln!("{message}");
+        errln!("{message}");
         return Some(ExitCode::from(if hook { 1 } else { 2 }));
     }
     Some(crate::emit_action_result(&crate::ActionResult {
@@ -718,7 +718,7 @@ pub(crate) fn removed_command(arguments: &[String]) -> Option<ExitCode> {
     }
     let message = removed_loop_text(crate::human_output::language());
     if !crate::human_output::machine() {
-        eprintln!("{message}");
+        errln!("{message}");
         return Some(ExitCode::from(2));
     }
     Some(crate::emit_action_result(&crate::ActionResult {
@@ -769,7 +769,7 @@ pub(crate) fn moved_command(arguments: &[String]) -> Option<ExitCode> {
         };
         return Some(crate::emit_action_result(&result));
     }
-    print!(
+    out!(
         "{}",
         moved_text(name, example, crate::human_output::language())
     );
@@ -1063,7 +1063,7 @@ fn reject(rejection: &Rejection) -> ExitCode {
         };
         return crate::emit_action_result(&result);
     }
-    print!(
+    out!(
         "{}",
         rejection_text(rejection, crate::human_output::language())
     );

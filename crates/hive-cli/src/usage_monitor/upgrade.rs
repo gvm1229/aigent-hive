@@ -118,7 +118,7 @@ pub(super) fn when_free<T>(
         match step() {
             Err(AdapterError::Conflict(_)) if began.elapsed() < MANUAL_WAIT => {
                 if !std::mem::replace(&mut told, true) {
-                    eprintln!("{}", waiting_line(crate::human_output::language()));
+                    errln!("{}", waiting_line(crate::human_output::language()));
                 }
                 #[cfg(test)]
                 tests::between_tries();

@@ -4526,6 +4526,44 @@ fn is_subject_relabel(existing: &CanonicalClaim, relabeled: &CanonicalClaim) -> 
     existing.status != AssertionStatus::Superseded && expected == *relabeled
 }
 
+/// Write the plan's new claim. A claim that already has its ID must be identical, unless the
+/// plan makes that replaced claim current again.
+fn stage_new_claim(
+    plan: &RememberPlan,
+    new_claim: &CanonicalClaim,
+    current: &BTreeMap<String, CanonicalClaim>,
+    writes: &mut BTreeMap<PathBuf, Vec<u8>>,
+) -> Result<(), WikiError> {
+    let Some(existing) = current.get(&new_claim.claim_id) else {
+        return insert_claim_write(writes, new_claim);
+    };
+    let planned = match &plan.missing_replacement {
+        Some(missing) => is_revival(existing, new_claim) && !current.contains_key(missing),
+        None => existing == new_claim,
+    };
+    if !planned {
+        return Err(WikiError::Conflict(format!(
+            "claim `{}` changed after remember planning",
+            new_claim.claim_id
+        )));
+    }
+    if plan.missing_replacement.is_some() {
+        insert_claim_write(writes, new_claim)?;
+    }
+    Ok(())
+}
+
+/// True when `revived` makes the replaced `existing` claim current again without changing its
+/// fact (OV170-453).
+fn is_revival(existing: &CanonicalClaim, revived: &CanonicalClaim) -> bool {
+    existing.status == AssertionStatus::Superseded
+        && revived.status != AssertionStatus::Superseded
+        && revived.replacement.is_none()
+        && existing.collection_id == revived.collection_id
+        && existing.claim_key == revived.claim_key
+        && existing.normalized_fact == revived.normalized_fact
+}
+
 fn stage_remember_plan_writes(
     plan: &RememberPlan,
     known: &BTreeSet<&str>,
@@ -4577,16 +4615,7 @@ fn stage_remember_plan_writes(
     }
     if let Some(new_claim) = &plan.new_claim {
         validate_store_claim(new_claim, known)?;
-        if let Some(existing) = current.get(&new_claim.claim_id) {
-            if existing != new_claim {
-                return Err(WikiError::Conflict(format!(
-                    "claim `{}` changed after remember planning",
-                    new_claim.claim_id
-                )));
-            }
-        } else {
-            insert_claim_write(writes, new_claim)?;
-        }
+        stage_new_claim(plan, new_claim, current, writes)?;
     }
     for rewritten in &plan.superseded_claims {
         validate_store_claim(rewritten, known)?;

@@ -135,7 +135,7 @@ pub(crate) fn correct_process_arguments(
 /// One notice per corrected value on standard error, so JSON on standard output stays parseable.
 pub(crate) fn emit_notices(corrected: &[Corrected]) {
     for (given, home) in corrected {
-        eprintln!("{}", notice(human_output::language(), given, home));
+        errln!("{}", notice(human_output::language(), given, home));
     }
 }
 

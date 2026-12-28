@@ -1090,7 +1090,7 @@ impl SetupError {
 }
 
 pub(crate) fn print_help() {
-    print!("{USER_SETUP_USAGE}");
+    out!("{USER_SETUP_USAGE}");
 }
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
@@ -2448,7 +2448,7 @@ fn execute_answers(
                         if super::user_install::pending_host::clear(&arguments.user_root, *host)
                             .unwrap_or(false)
                         {
-                            eprintln!(
+                            errln!(
                                 "{} refreshed: the refresh an earlier update left pending is done.",
                                 host.as_str()
                             );
@@ -2803,7 +2803,7 @@ pub(crate) fn retry_pending_hosts(user_root: &Path) {
         match super::user_install::apply_configured_host(user_root, host, &config, &resolved) {
             Ok(_) => {
                 if pending_host::clear(user_root, host).unwrap_or(false) {
-                    eprintln!(
+                    errln!(
                         "{} refreshed: the refresh an earlier update left pending is done.",
                         host.as_str()
                     );

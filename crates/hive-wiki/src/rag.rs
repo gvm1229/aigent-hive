@@ -1507,6 +1507,10 @@ pub struct RememberPlan {
     pub new_claim: Option<CanonicalClaim>,
     /// Existing canonical claims rewritten to `superseded`.
     pub superseded_claims: Vec<CanonicalClaim>,
+    /// Set when `new_claim` is an earlier answer that becomes current again because the claim
+    /// that replaced it has no knowledge file: the ID of that missing claim (OV170-453).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_replacement: Option<String>,
 }
 
 /// Active claims and explicit key conflicts for current-truth consumers.
@@ -3094,6 +3098,7 @@ pub fn plan_remember(
                     disposition: RememberDisposition::Noop,
                     new_claim: None,
                     superseded_claims: Vec::new(),
+                    missing_replacement: None,
                 });
             }
             let mut relabeled = (*same).clone();
@@ -3110,18 +3115,28 @@ pub fn plan_remember(
                 disposition: RememberDisposition::Update,
                 new_claim: Some(relabeled),
                 superseded_claims: Vec::new(),
+                missing_replacement: None,
             });
         }
     }
 
+    let mut missing_replacement = None;
     if let Some(collision) = existing
         .iter()
         .find(|claim| claim.claim_id == seed.claim_id && claim.digest != seed.digest)
     {
-        return Err(RagError::Conflict(format!(
-            "claim_id `{}` already refers to digest {}",
-            collision.claim_id, collision.digest
-        )));
+        // The same fact said again after the file of its replacement disappeared (OV170-453):
+        // the ID is taken by this very fact, so it becomes the current answer again.
+        let lost = lost_replacement(existing, &active, &seed, collision);
+        let Some(lost) = lost else {
+            return Err(RagError::Conflict(format!(
+                "claim_id `{}` already refers to digest {}",
+                collision.claim_id, collision.digest
+            )));
+        };
+        missing_replacement = Some(lost);
+        revive_labels(&mut seed, collision);
+        validate_claim(&seed)?;
     }
 
     let mut superseded_claims = Vec::new();
@@ -3183,7 +3198,63 @@ pub fn plan_remember(
         },
         new_claim: Some(seed),
         superseded_claims,
+        missing_replacement,
     })
+}
+
+/// The missing claim that had replaced `stored`, when the fact in `seed` may become current
+/// again: nothing else holds the key now, and the chain of replacements ends at an ID that has
+/// no claim. A chain that ends anywhere else keeps the earlier answer replaced.
+fn lost_replacement(
+    existing: &[CanonicalClaim],
+    active: &[&CanonicalClaim],
+    seed: &CanonicalClaim,
+    stored: &CanonicalClaim,
+) -> Option<String> {
+    let same_fact = stored.status == AssertionStatus::Superseded
+        && stored.collection_id == seed.collection_id
+        && stored.claim_key == seed.claim_key
+        && stored.normalized_fact == seed.normalized_fact
+        && stored.kind == seed.kind
+        && stored.visibility == seed.visibility
+        && stored.supersedes.is_empty()
+        && seed.supersedes.is_empty();
+    if !same_fact || active.iter().any(|claim| claim.claim_key == seed.claim_key) {
+        return None;
+    }
+    let mut next = stored.replacement.as_ref()?;
+    let mut visited = BTreeSet::new();
+    while visited.insert(next) {
+        let Some(claim) = existing.iter().find(|claim| claim.claim_id == *next) else {
+            return Some(next.clone());
+        };
+        if claim.status != AssertionStatus::Superseded {
+            return None;
+        }
+        next = claim.replacement.as_ref()?;
+    }
+    None
+}
+
+/// Keep the labels of the stored claim that the request leaves out. An end date, a
+/// deprecation or a pin does not come back: each would change what the restated fact does.
+fn revive_labels(seed: &mut CanonicalClaim, stored: &CanonicalClaim) {
+    if seed.subject.is_none() {
+        seed.subject.clone_from(&stored.subject);
+    }
+    if seed.lifetime.is_none() {
+        seed.lifetime = stored
+            .lifetime
+            .clone()
+            .map(|lifetime| ClaimLifetime {
+                expires_at: None,
+                deprecated: None,
+                pinned: false,
+                ..lifetime
+            })
+            .filter(|lifetime| !lifetime.is_unused());
+    }
+    seed.digest = claim_digest(seed);
 }
 
 /// Maximum number of facts accepted by one batch remember request.
@@ -7187,6 +7258,64 @@ mod tests {
             replacement_plan.superseded_claims[0].status,
             AssertionStatus::Superseded
         );
+    }
+
+    /// OV170-453: the fact that was replaced is said again after its replacement's file is gone.
+    #[test]
+    fn a_fact_returns_when_the_claim_that_replaced_it_is_missing() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let mut first_request = remember_request(collection, "Use tabs.");
+        first_request.lifetime = Some(ClaimLifetime {
+            expires_at: Some("2026-01-01".to_owned()),
+            pinned: true,
+            aliases: vec!["indent".to_owned()],
+            ..ClaimLifetime::default()
+        });
+        let mut claims = vec![plan_remember(&[], &first_request, 1)
+            .expect("first")
+            .new_claim
+            .expect("claim")];
+        let first_id = claims[0].claim_id.clone();
+        for (revision, fact) in [(2, "Use spaces."), (3, "Use both.")] {
+            let mut request = remember_request(collection, fact);
+            request.supersedes = vec![claims.last().expect("latest").claim_id.clone()];
+            let plan = plan_remember(&claims, &request, revision).expect("replace");
+            *claims.last_mut().expect("latest") = plan.superseded_claims[0].clone();
+            claims.push(plan.new_claim.expect("claim"));
+        }
+        let restated = remember_request(collection, "Use tabs.");
+
+        // While every replacement exists, the earlier answer stays replaced.
+        assert!(matches!(
+            plan_remember(&claims, &restated, 4),
+            Err(RagError::Conflict(_))
+        ));
+
+        // The last link of the chain is gone.
+        let lost = claims.pop().expect("latest").claim_id;
+        let plan = plan_remember(&claims, &restated, 4).expect("revive");
+        assert_eq!(plan.disposition, RememberDisposition::Insert);
+        assert_eq!(plan.missing_replacement.as_deref(), Some(lost.as_str()));
+        assert_eq!(plan.superseded_claims, Vec::new());
+        let revived = plan.new_claim.expect("revived");
+        assert_eq!(revived.claim_id, first_id);
+        assert_eq!(revived.status, AssertionStatus::UserStated);
+        assert_eq!(revived.replacement, None);
+        let lifetime = revived.lifetime.expect("labels");
+        assert_eq!(lifetime.aliases, ["indent"]);
+        assert_eq!(lifetime.expires_at, None);
+        assert!(!lifetime.pinned);
+
+        // Another fact holding the key keeps the old conflict.
+        let other = plan_remember(&[], &remember_request(collection, "Use four."), 4)
+            .expect("other")
+            .new_claim
+            .expect("claim");
+        claims.push(other);
+        assert!(matches!(
+            plan_remember(&claims, &restated, 5),
+            Err(RagError::Conflict(_))
+        ));
     }
 
     #[test]

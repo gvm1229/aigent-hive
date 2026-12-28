@@ -4019,10 +4019,10 @@ fn emit(result: &ProjectResult) {
         return;
     }
     match crate::notice::json_line(result, &crate::human_output::family()) {
-        Ok(value) => println!("{value}"),
+        Ok(value) => outln!("{value}"),
         Err(error) => {
-            println!("{{\"schema_version\":1,\"action\":\"UpdateProjectHarness\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}");
-            eprintln!("error: {error}");
+            outln!("{{\"schema_version\":1,\"action\":\"UpdateProjectHarness\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}");
+            errln!("error: {error}");
         }
     }
     if result.exit_code != 0 {

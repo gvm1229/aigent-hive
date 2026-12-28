@@ -1651,7 +1651,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| argument == "--help" || argument == "-h")
     {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let parsed = parse(arguments);

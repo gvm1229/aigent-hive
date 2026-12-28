@@ -917,7 +917,7 @@ struct UserUninstallArguments {
 
 pub(crate) fn run_uninstall(arguments: &[String]) -> ExitCode {
     if arguments.len() == 1 && arguments[0] == "--help" {
-        print!("{USER_UNINSTALL_USAGE}");
+        out!("{USER_UNINSTALL_USAGE}");
         return ExitCode::SUCCESS;
     }
     uninstall::run(arguments)
@@ -1770,7 +1770,7 @@ fn configured_host(
         .iter()
         .any(|field| data.get(field).is_some())
     }) {
-        eprintln!("{}", result.message);
+        errln!("{}", result.message);
     }
     Ok(result)
 }
@@ -2783,7 +2783,7 @@ pub(crate) fn authenticated_saved_projection_hosts(
         return Err(rejected.join("; "));
     }
     for reason in &rejected {
-        eprintln!(
+        errln!(
             "warning: this host's saved Hive record failed its check and is left out of the update; the rest continue: {reason}"
         );
     }

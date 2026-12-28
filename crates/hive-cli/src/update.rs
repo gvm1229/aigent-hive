@@ -53,7 +53,7 @@ struct UpdateArguments {
 
 pub(crate) fn run_update(arguments: &[String]) -> ExitCode {
     if arguments == ["--help"] {
-        print!("{UPDATE_USAGE}");
+        out!("{UPDATE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = parse_arguments(arguments).and_then(|arguments| update(&arguments));
@@ -63,7 +63,7 @@ pub(crate) fn run_update(arguments: &[String]) -> ExitCode {
 
 pub(crate) fn run_release(arguments: &[String]) -> ExitCode {
     if arguments == ["verify", "--help"] {
-        print!("{RELEASE_USAGE}");
+        out!("{RELEASE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = parse_release_arguments(arguments)

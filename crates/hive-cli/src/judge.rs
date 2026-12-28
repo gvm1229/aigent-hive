@@ -150,15 +150,15 @@ struct QuorumEvaluation {
 
 pub(crate) fn run_judge(arguments: &[String]) -> ExitCode {
     if arguments == ["package", "--help"] {
-        print!("{PACKAGE_USAGE}");
+        out!("{PACKAGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["quorum", "--help"] {
-        print!("{QUORUM_USAGE}");
+        out!("{QUORUM_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["receipt", "--help"] {
-        print!("{RECEIPT_USAGE}");
+        out!("{RECEIPT_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

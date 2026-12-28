@@ -40,7 +40,7 @@ fn deny(host: Host, reason: &str) -> Value {
 
 pub(super) fn run(args: &[String]) -> ExitCode {
     if args == ["--help"] {
-        println!("hive policy hook --host codex|claude|antigravity --event PreToolUse|SessionStart|SubagentStart|PreInvocation|Stop --target <dir> --stdin-json [--expected-policy <digest>] [--review-run <id>] [--expected-context <digest>]\nNative file-edit policy and optional session-bound review notice; registration and host trust are separate.");
+        outln!("hive policy hook --host codex|claude|antigravity --event PreToolUse|SessionStart|SubagentStart|PreInvocation|Stop --target <dir> --stdin-json [--expected-policy <digest>] [--review-run <id>] [--expected-context <digest>]\nNative file-edit policy and optional session-bound review notice; registration and host trust are separate.");
         return ExitCode::SUCCESS;
     }
     if !matches!(args.len(), 7 | 9 | 11 | 13)
@@ -49,11 +49,11 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         || args[4] != "--target"
         || args[6] != "--stdin-json"
     {
-        eprintln!("invalid native policy hook arguments; inspect hive policy hook --help");
+        errln!("invalid native policy hook arguments; inspect hive policy hook --help");
         return ExitCode::from(2);
     }
     let Some(host) = Host::parse(&args[1]) else {
-        eprintln!("unsupported native policy host");
+        errln!("unsupported native policy host");
         return ExitCode::from(2);
     };
     let mut expected_policy = None;
@@ -71,14 +71,14 @@ pub(super) fn run(args: &[String]) -> ExitCode {
                 review_run = Some(pair[1].as_str());
             }
             _ => {
-                eprintln!("invalid native hook option");
+                errln!("invalid native hook option");
                 return ExitCode::from(2);
             }
         }
     }
     // A turn ending is neither task success nor authority to continue or capture memory.
     if args[3] == "Stop" && (review_run.is_none() || host == Host::Antigravity) {
-        println!(
+        outln!(
             "{}",
             if host == Host::Antigravity {
                 json!({"decision":"allow"})
@@ -99,7 +99,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         } else {
             json!({})
         };
-        println!("{response}");
+        outln!("{response}");
         return ExitCode::SUCCESS;
     }
     let mut bytes = Vec::new();
@@ -131,7 +131,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         Err(reason) if args[3] == "PreToolUse" => deny(host, reason),
         Err(_) => json!({}),
     };
-    println!("{output}");
+    outln!("{output}");
     // Exit 0 carries native JSON denial. Hive's legacy exit 3 is never forwarded.
     ExitCode::SUCCESS
 }

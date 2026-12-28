@@ -4,6 +4,8 @@
 //! process. The running programs are the only proof that its writer is gone.
 #[cfg(feature = "test-programs")]
 use std::cell::Cell;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -40,9 +42,71 @@ struct Program {
     name: String,
     /// Unix seconds; zero when the system does not tell.
     started: u64,
-    /// `hive usage …`, such as the usage monitor, which runs for days. No version that writes
-    /// unowned markers touches knowledge there.
+    /// `hive usage …`, such as the usage monitor, which runs for days, or a program that Hive's
+    /// records prove to be that monitor. No version writes unowned markers there.
     usage: bool,
+}
+
+/// The usage monitor that runs right now, of the same version as this command, as Hive's own
+/// records prove it (OV170-452).
+#[derive(Clone, Debug)]
+pub struct OwnMonitor {
+    pub pid: u32,
+    /// The file name of its program, which carries its version and digest.
+    pub program: String,
+}
+
+/// Reads the records below one user root.
+type Records = fn(&Path) -> Option<OwnMonitor>;
+
+thread_local! {
+    static OWN_MONITOR: RefCell<Option<(PathBuf, Records)>> = const { RefCell::new(None) };
+}
+
+/// Let this command ask which running program is its own usage monitor. The system does not
+/// always show a program's command line, and then only the records tell. `records` must answer
+/// `None` for anything it cannot prove.
+pub fn know_own_monitor(user_root: PathBuf, records: Records) {
+    OWN_MONITOR.set(Some((user_root, records)));
+}
+
+/// Mark the proven monitor, and the workers it started from the same program, as programs that
+/// write no unowned marker. The records are read only while some Hive is not marked already.
+fn spare_own_monitor(programs: &mut [Program]) {
+    if !programs
+        .iter()
+        .any(|program| !program.usage && is_hive(&program.name))
+    {
+        return;
+    }
+    let Some(monitor) =
+        OWN_MONITOR.with_borrow(|known| known.as_ref().and_then(|(root, records)| records(root)))
+    else {
+        return;
+    };
+    let same = |name: &str| same_program(name, &monitor.program);
+    let Some(started) = programs
+        .iter()
+        .find(|program| program.pid == monitor.pid && same(&program.name))
+        .map(|program| program.started)
+    else {
+        return;
+    };
+    for program in programs {
+        // One that started before the monitor took over the number of an ended parent.
+        let worker =
+            program.parent == Some(monitor.pid) && started != 0 && started <= program.started;
+        if (program.pid == monitor.pid || worker) && same(&program.name) {
+            program.usage = true;
+        }
+    }
+}
+
+/// Whether a listed program name is that of the file `program`. Linux shows only 15 letters.
+fn same_program(name: &str, program: &str) -> bool {
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    name.eq_ignore_ascii_case(program)
+        || (cfg!(target_os = "linux") && name.len() == 15 && program.starts_with(name))
 }
 
 #[cfg(feature = "test-programs")]
@@ -91,7 +155,9 @@ pub(super) fn look(written: Option<SystemTime>) -> Owner {
     #[cfg(feature = "test-programs")]
     if let Some(others) = LISTED.get() {
         let written = written.and_then(seconds);
-        return judge(&listed(others), std::process::id(), true, written);
+        let mut programs = listed(others);
+        spare_own_monitor(&mut programs);
+        return judge(&programs, std::process::id(), true, written);
     }
     let mut system = System::new();
     let kind = ProcessRefreshKind::nothing().without_tasks();
@@ -110,7 +176,7 @@ pub(super) fn look(written: Option<SystemTime>) -> Owner {
             kind.with_cmd(UpdateKind::Always),
         );
     }
-    let programs: Vec<Program> = system
+    let mut programs: Vec<Program> = system
         .processes()
         .iter()
         .map(|(pid, process)| Program {
@@ -124,6 +190,7 @@ pub(super) fn look(written: Option<SystemTime>) -> Owner {
             }),
         })
         .collect();
+    spare_own_monitor(&mut programs);
     judge(
         &programs,
         std::process::id(),
@@ -347,6 +414,71 @@ mod tests {
         // The number of the ended parent now belongs to a Hive that started later.
         updating[1].started = WRITTEN + 101;
         assert_ne!(judge(&updating, 30, true, None), Owner::Gone);
+    }
+
+    const MONITOR: &str = "hive-0.17.0-0123456789abcdef.exe";
+
+    // The signature of every record reader.
+    #[allow(clippy::unnecessary_wraps)]
+    fn monitor(_: &Path) -> Option<OwnMonitor> {
+        Some(OwnMonitor {
+            pid: 40,
+            program: MONITOR.to_owned(),
+        })
+    }
+
+    /// What `judge` answers once the records were asked about `programs`.
+    fn spared(records: Records, mut programs: Vec<Program>) -> Owner {
+        know_own_monitor(PathBuf::from("root"), records);
+        spare_own_monitor(&mut programs);
+        OWN_MONITOR.set(None);
+        judge(&programs, 30, true, Some(WRITTEN))
+    }
+
+    /// Without its command line the proven monitor and its worker still own nothing; every
+    /// other program is judged as before (OV170-452).
+    #[test]
+    fn only_the_program_that_the_records_prove_is_spared() {
+        let running = with(program(40, 1, MONITOR, 100));
+        assert_eq!(spared(monitor, running.clone()), Owner::Gone);
+        let mut working = running.clone();
+        working.push(program(41, 40, MONITOR, 200));
+        assert_eq!(spared(monitor, working), Owner::Gone);
+        // No record, or a damaged one, proves nothing.
+        assert_eq!(spared(|_| None, running), Owner::Running(40));
+        // An earlier monitor, or another program, has the recorded number.
+        for name in [
+            "hive-0.13.1-0123456789abcdef.exe",
+            "hive-0.17.0-fedcba9876543210.exe",
+            "hive-0.17.0-0123456789abcdef.exe.old",
+            "hive.exe",
+        ] {
+            let other = with(program(40, 1, name, 100));
+            assert_eq!(spared(monitor, other), Owner::Running(40), "{name}");
+        }
+        // The same program that the records do not name, such as a second copy started by hand.
+        let mut second = with(program(40, 1, MONITOR, 100));
+        second.push(program(50, 1, MONITOR, 100));
+        assert_eq!(spared(monitor, second), Owner::Running(50));
+        // A child with another program, and one older than the monitor that only reuses the
+        // number of an ended parent.
+        for child in [
+            program(41, 40, "hive-0.13.1-0123456789abcdef.exe", 200),
+            program(41, 40, MONITOR, 50),
+        ] {
+            let mut programs = with(program(40, 1, MONITOR, 100));
+            programs.push(child);
+            assert_eq!(spared(monitor, programs), Owner::Running(41));
+        }
+    }
+
+    #[test]
+    fn linux_shows_the_first_letters_of_the_monitor_program() {
+        assert_eq!(
+            same_program(&MONITOR[..15], MONITOR),
+            cfg!(target_os = "linux")
+        );
+        assert!(same_program(&format!("{MONITOR} (deleted)"), MONITOR));
     }
 
     #[test]

@@ -492,8 +492,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         .read_to_end(&mut sink);
     let input = serde_json::from_slice::<Value>(&sink).unwrap_or(Value::Null);
     let Some(event) = event else {
-        eprintln!("usage: {}", super::USAGE.lines().last().unwrap_or_default());
-        println!("{{}}");
+        errln!("usage: {}", super::USAGE.lines().last().unwrap_or_default());
+        outln!("{{}}");
         return ExitCode::SUCCESS;
     };
     // Off switch for the plugin hook, like the other documented plugin hook exceptions.
@@ -502,6 +502,6 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         Some(root) if !off => decide(event, &input, &root, super::now()),
         _ => Event::pass(),
     };
-    println!("{answer}");
+    outln!("{answer}");
     ExitCode::SUCCESS
 }
