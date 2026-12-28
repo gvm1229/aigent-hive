@@ -633,6 +633,9 @@ impl World {
         ));
         self.folders[mine].careful |= !same;
         if same {
+            // The answer is about the folder as it is now, so an address that changed before is no
+            // reason against it.
+            self.folders[mine].told = self.keys(mine);
             let meant = |at: &usize| *at == mine || all.contains(at) || others.contains(at);
             self.cuts
                 .retain(|cut| !meant(&cut.one) && !cut.others.iter().any(meant));
