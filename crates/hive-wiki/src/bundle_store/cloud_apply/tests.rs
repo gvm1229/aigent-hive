@@ -1776,6 +1776,8 @@ enum Step {
     /// The same without the promotion: the moment between the two.
     Rescan(usize, &'static str, &'static str),
     Promote(usize),
+    /// The person approves the promotion of the fact under the review ID "one".
+    Approve(usize),
     /// The review names nothing any more.
     Drop(usize),
     Record,
@@ -1907,6 +1909,20 @@ impl Scenario {
             .expect("promotion");
     }
 
+    fn approve(&self, folder: usize) {
+        let collection = self.folders[folder].1.as_ref().expect("scanned");
+        let store = self.store();
+        let source = store
+            .preview_reviewed_scan_promotions(collection)
+            .expect("preview")
+            .remove(0);
+        let mut request = crate::store::automatic_scan_promotion_request(&source).expect("request");
+        request.claim_key = "promoted.one".to_owned();
+        store
+            .promote_reviewed_scan_claim_atomic(collection, "one", &source.digest, &request)
+            .expect("approved promotion");
+    }
+
     /// The newest claim of the target, a current one before a retired one.
     fn target(&self, target: Target) -> String {
         let mut claims = self.claims();
@@ -1931,6 +1947,7 @@ impl Scenario {
             }
             Step::Rescan(folder, id, fact) => self.review(folder, Some((id, fact))),
             Step::Promote(folder) => self.promote(folder),
+            Step::Approve(folder) => self.approve(folder),
             Step::Drop(folder) => self.review(folder, None),
             Step::Record => self.computer.write_claim(&global('f', X)),
             Step::RemoveOld(folder) => {
@@ -2010,7 +2027,9 @@ impl Scenario {
 #[allow(clippy::too_many_lines)] // one table of orders
 fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
     use End::{Arrives, Gone, NeverLeaves, StaysCurrent};
-    use Step::{Drop, Mark, Promote, Record, RemoveFolder, RemoveOld, Rescan, Scan, Sync, Unmark};
+    use Step::{
+        Approve, Drop, Mark, Promote, Record, RemoveFolder, RemoveOld, Rescan, Scan, Sync, Unmark,
+    };
     use Target::{Copy, Hand, Original};
     let shared = [Scan(0, "one", X), Sync];
     let cases: &[(&str, &[Step], End)] = &[
@@ -2167,6 +2186,21 @@ fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
                 RemoveOld(0),
                 Promote(0),
             ],
+            NeverLeaves,
+        ),
+        (
+            "approved, marked and scanned again in new words",
+            &[
+                Rescan(0, "one", X),
+                Approve(0),
+                Mark(Hand),
+                Scan(0, "one", Y),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "approved, marked and dropped",
+            &[Rescan(0, "one", X), Approve(0), Mark(Hand), Drop(0)],
             NeverLeaves,
         ),
         (

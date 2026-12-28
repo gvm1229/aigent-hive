@@ -4705,7 +4705,9 @@ fn validate_automatic_promotion_source(source: &CanonicalClaim) -> Result<(), Wi
     Ok(())
 }
 
-fn automatic_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberRequest, WikiError> {
+pub(crate) fn automatic_scan_promotion_request(
+    source: &CanonicalClaim,
+) -> Result<RememberRequest, WikiError> {
     let key_material = serde_json::to_vec(&(
         "reviewed-scan-promotion-v1",
         source.kind,
