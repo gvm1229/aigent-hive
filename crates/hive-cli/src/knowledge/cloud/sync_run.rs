@@ -12,7 +12,6 @@ use super::cost::{
 use super::job::{question, AddressFor, Choice, Job, Stop};
 use super::local_only::{kept, replaced_by_cloud};
 use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
-use super::same_project;
 use super::settings;
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
@@ -176,9 +175,7 @@ fn sync_once(
     let known = job.records.settings(cloud);
     let mut reread = known.as_ref().is_none_or(|known| known.reread);
     let mut shared = known.unwrap_or_default();
-    same_project::prepare(job, &state, probe.last_version == 0)?;
-    // Connecting projects changes what there is to compare, so it adds one round.
-    for round in 0..=ROUNDS {
+    for _ in 0..ROUNDS {
         let since = if reread {
             0
         } else {
@@ -205,11 +202,6 @@ fn sync_once(
         state = outcome.state;
         state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
-        if round == 0 && same_project::connect(job, &state, &mut report)? {
-            state.compare_all();
-            job.records.save_state(cloud, &state)?;
-            continue;
-        }
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
         report.waiting = outcome.uploads.len();

@@ -107,9 +107,6 @@ pub struct CloudState {
     /// Collections that name another project here than in the cloud; their files never mix.
     #[serde(default)]
     pub divergent: BTreeSet<String>,
-    /// The record of each collection as the cloud has it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub records: BTreeMap<String, CloudItem>,
 }
 
 impl Default for CloudState {
@@ -123,7 +120,6 @@ impl Default for CloudState {
             deferred: BTreeSet::new(),
             collections: BTreeSet::new(),
             divergent: BTreeSet::new(),
-            records: BTreeMap::new(),
         }
     }
 }
@@ -344,20 +340,11 @@ impl Sides<'_> {
 }
 
 impl CloudPlan {
-    /// Whether the plan deletes unusually much on either side. `moved` names the paths whose
-    /// knowledge only changes its place.
+    /// Whether the plan deletes unusually much on either side.
     #[must_use]
-    pub fn is_mass_delete(
-        &self,
-        local_count: usize,
-        state: &CloudState,
-        moved: &dyn Fn(&str) -> bool,
-    ) -> bool {
+    pub fn is_mass_delete(&self, local_count: usize, state: &CloudState) -> bool {
         let count = |wanted: fn(&CloudStep) -> bool| {
-            self.steps
-                .iter()
-                .filter(|(path, step)| wanted(step) && !moved(path))
-                .count()
+            self.steps.values().filter(|step| wanted(step)).count()
         };
         let cloud_count = state
             .base
@@ -449,12 +436,7 @@ impl CloudState {
     /// Version to ask the cloud from: all changes when a skipped path became visible again.
     #[must_use]
     pub fn pull_from(&self, unobserved: &dyn Fn(&str) -> bool) -> u64 {
-        // A state from before the records were kept needs them once.
-        let unread = self
-            .collections
-            .iter()
-            .any(|collection| !self.records.contains_key(collection));
-        if unread || self.deferred.iter().any(|path| !unobserved(path)) {
+        if self.deferred.iter().any(|path| !unobserved(path)) {
             0
         } else {
             self.last_version

@@ -318,7 +318,7 @@ pub(crate) fn bundle(
     }
 }
 
-/// How a session outside an autonomous loop resumes after `wait-reset` (OV170-167, plan
+/// How a session resumes after `wait-reset` (OV170-167, plan
 /// test 22). Only the official paths: Claude continues at the next wake-up of an open `/loop`
 /// or scheduled task, else reports the reset time and ends its turn; Codex and other hosts are
 /// only told. Never a polling wake-up, a non-interactive Claude call or screen control.
