@@ -408,11 +408,15 @@
     },
     {
       "path": ".agents/directives/references/planning-contract.md",
-      "text": "they need not reload this authoring guide on each step."
+      "text": "authority already granted, and actions needing separate approval."
     },
     {
       "path": ".agents/directives/references/planning-contract.md",
-      "text": "authority already granted, and actions needing separate approval."
+      "text": "precedents and ask the maintainer with one page: the simplest working method, its problems, at"
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "rules; ask again. Collect other findings and fix them once, in this version."
     },
     {
       "path": ".agents/directives/references/planning-contract.md",
