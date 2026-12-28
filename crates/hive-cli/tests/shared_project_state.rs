@@ -141,13 +141,13 @@ fn the_remember_command_tells_the_other_computers() {
             .cloned()
     };
     let first = row(&cloud).unwrap();
-    assert!(first.statement.as_ref().unwrap().before);
+    assert!(first.latest().unwrap().1.before);
 
     // The same words again: no file changes, but now it was said by a command.
     assert!(computer.remember("Deploy on Friday").0);
     computer.sync(&mut cloud);
     let again = row(&cloud).unwrap();
-    assert!(!again.statement.as_ref().unwrap().before && !again.former.is_empty());
+    assert!(!again.latest().unwrap().1.before && !again.former.is_empty());
 
     assert!(computer.remember("Deploy on Monday").0);
     computer.sync(&mut cloud);

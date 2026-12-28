@@ -371,10 +371,12 @@ fn version<T: Serialize>(column: &str, content: &T) -> (String, String) {
 fn tells(row: &Row, fact: &str, event: &Event) -> bool {
     let about = event.fact == fact;
     match &event.did {
-        Did::Say { .. } => about && row.statement.is_some(),
+        Did::Say { .. } => about && !row.statements.is_empty(),
         Did::End { by } => about && row.ended.contains_key(by.as_deref().unwrap_or(FORGOTTEN)),
         Did::Label { name, .. } => about && row.labels.contains_key(*name),
-        Did::Release => (about && row.statement.is_some()) || row.ended.contains_key(&event.fact),
+        Did::Release => {
+            (about && !row.statements.is_empty()) || row.ended.contains_key(&event.fact)
+        }
         _ => false,
     }
 }
@@ -542,6 +544,12 @@ impl Pc {
         if !self.linked {
             return false;
         }
+        let cloud = self.take(world);
+        self.give(world, &cloud, broken)
+    }
+
+    /// The first half of a sync. Returns the cloud as it was.
+    fn take(&mut self, world: &mut World) -> Shared {
         let here = self.files.iter();
         let here = here.filter(|(id, _)| !self.columns.is_private(id));
         let here = here.map(|(_, fact)| fact.clone()).collect::<Vec<_>>();
@@ -573,7 +581,7 @@ impl Pc {
                 let index = world.note(self, &nothing(), did, false);
                 world.events[index].fact.clone_from(&id);
                 world.events[index].text.clone_from(&row.text);
-                let statement = row.statement.as_ref();
+                let statement = row.latest().map(|(_, said)| said);
                 if statement.is_some_and(|said| said.before) && !unsent.contains(&id) {
                     self.note_before(world, &statement.unwrap().fact);
                 }
@@ -584,7 +592,12 @@ impl Pc {
         let told = world.told_by(&self.columns.shared);
         world.past.get_mut(&self.who).unwrap().extend(told);
         self.refresh();
-        let mut send = self.columns.to_send(&cloud);
+        cloud
+    }
+
+    /// The second half; the cloud may have changed since `cloud`.
+    fn give(&mut self, world: &mut World, cloud: &Shared, broken: Option<&mut Dice>) -> bool {
+        let mut send = self.columns.to_send(cloud);
         if let Some(dice) = broken {
             for rows in send.columns.values_mut() {
                 rows.retain(|_, _| dice.percent(50));
@@ -620,7 +633,7 @@ impl Pc {
     fn join(&mut self, world: &mut World, here: &[Fact]) {
         let had = |columns: &Columns, id: &str| {
             let row = columns.shared.row(&columns.own, id);
-            row.and_then(Row::tag).map(str::to_owned)
+            Some(row?.latest()?.0.to_owned())
         };
         let before = here.iter().map(|fact| had(&self.columns, &fact.id()));
         let before = before.collect::<Vec<_>>();
@@ -1020,7 +1033,7 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
         (43..=45, Some(fact)) => pc.erase(world, &fact),
         (46..=47, _) => {
             let private = pc.columns.private.values();
-            let private = private.filter_map(|row| Some(row.statement.as_ref()?.fact.clone()));
+            let private = private.filter_map(|row| Some(row.latest()?.1.fact.clone()));
             let private = private.collect::<Vec<_>>();
             if let Some(fact) = dice.pick(&private) {
                 pc.release(world, &fact);
@@ -1101,6 +1114,17 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
             }
             pc.cloud = newest;
             pc.sync(world, None);
+        }
+        (63..=64, _) if pc.linked => {
+            // Two computers send at once: neither has seen what the other sends.
+            let other = dice.below(pcs.len());
+            let meets = |pc: &Pc| pc.linked && pc.cloud == pcs[at].cloud;
+            if other != at && meets(&pcs[other]) {
+                let clouds = [at, other].map(|pc| pcs[pc].take(world));
+                for (pc, cloud) in [at, other].into_iter().zip(&clouds) {
+                    pcs[pc].give(world, cloud, None);
+                }
+            }
         }
         (63..=67, _) => {
             pc.sync(world, Some(dice));

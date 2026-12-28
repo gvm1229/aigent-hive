@@ -148,28 +148,10 @@ impl Privacy {
         )
     }
 
-    /// `fact` without the notes of a scan that may not leave.
-    fn shareable(&self, mut fact: Fact) -> Fact {
-        if let Some(scan) = &mut fact.scan {
-            for note in [
-                &mut scan.version,
-                &mut scan.source_revision,
-                &mut scan.applicability,
-            ] {
-                if note
-                    .as_ref()
-                    .is_some_and(|note| self.hides(note.as_bytes()))
-                {
-                    *note = None;
-                }
-            }
-        }
-        fact
-    }
-
     /// What a claim tells others, without how far its promotion on this computer is.
     fn comparable(&self, claim: &CanonicalClaim) -> Fact {
-        let mut fact = self.shareable(fact_of(claim));
+        let mut fact = fact_of(claim);
+        fact.hide_notes(&|said| self.hides(said));
         if let Some(scan) = &mut fact.scan {
             scan.global_promotion_candidate = false;
             scan.promotion_status = ScanPromotionStatus::NotCandidate;
@@ -350,6 +332,7 @@ fn record(
             before.extend(new);
         }
         tell(&mut columns, &before, &after, &privacy)?;
+        columns.seal(Some(&unchanged), &|said| privacy.hides(said));
         if columns != unchanged {
             records.extend(state_writes(&collection, &columns)?);
         }
@@ -464,13 +447,11 @@ fn tell_changed(
     Ok(())
 }
 
-/// State what a claim says. Only a fact that stays here tells what would name a folder.
 fn say(columns: &mut Columns, claim: &CanonicalClaim, privacy: &Privacy) -> Result<(), WikiError> {
     let private = privacy.keeps(claim, columns)?;
-    let fact = fact_of(claim);
-    let stays = private || columns.is_private(&fact.id());
-    let fact = if stays { fact } else { privacy.shareable(fact) };
-    columns.say(&fact, private, &mut random).map_err(refused)
+    columns
+        .say(&fact_of(claim), private, &mut random)
+        .map_err(refused)
 }
 
 /// The claim that carries on for `ended`, when it is one of the same project.
@@ -514,13 +495,23 @@ pub fn say_again(user_root: &Path, request: &RememberRequest) -> Result<(), Wiki
         return Ok(());
     };
     let registry = load_registry(&root_path, &root)?.registry;
-    say(&mut columns, claim, &Privacy::new(&root_path, &registry))?;
+    let privacy = Privacy::new(&root_path, &registry);
+    let older = columns.clone();
+    say(&mut columns, claim, &privacy)?;
+    columns.seal(Some(&older), &|said| privacy.hides(said));
     let mut writes = Vec::new();
     if active.is_none() {
         // It was forgotten on another computer, and its file still says so.
         reject_dirty(&root)?;
         let path = Path::new(&claim.locator);
-        writes = claim_writes(collection, &columns, &BTreeMap::new(), &claims, "")?;
+        writes = claim_writes(
+            collection,
+            &columns,
+            &BTreeMap::new(),
+            &claims,
+            &privacy,
+            "",
+        )?;
         writes.retain(|(changed, _)| changed == path);
     }
     commit(&root_path, &root, collection, &columns, writes)
@@ -618,8 +609,17 @@ pub fn link_project(
     let mut columns = Columns::new(heading, &mut random);
     columns.receive(&checked(cloud, &columns, collection)?.0, &[], &mut random);
     let claims = claims_of(&root, collection)?;
-    join(&mut columns, &claims, &Privacy::new(&root_path, &registry))?;
-    let writes = claim_writes(collection, &columns, &BTreeMap::new(), &claims, now)?;
+    let privacy = Privacy::new(&root_path, &registry);
+    join(&mut columns, &claims, &privacy)?;
+    columns.seal(None, &|said| privacy.hides(said));
+    let writes = claim_writes(
+        collection,
+        &columns,
+        &BTreeMap::new(),
+        &claims,
+        &privacy,
+        now,
+    )?;
     commit(&root_path, &root, collection, &columns, writes)
 }
 
@@ -717,8 +717,10 @@ pub fn sync_project_local(
         }
     }
     let (sound, damaged_rows) = checked(cloud, &columns, collection)?;
+    let older = columns.clone();
     let new_column = columns.receive(&sound, &here, &mut random);
-    let writes = claim_writes(collection, &columns, &before, &claims, now)?;
+    columns.seal(Some(&older), &|said| privacy.hides(said));
+    let writes = claim_writes(collection, &columns, &before, &claims, &privacy, now)?;
     let changed = writes.len();
     commit(&root_path, &root, collection, &columns, writes)?;
     let view = columns.view();
@@ -771,37 +773,57 @@ fn is_sound(fact: &str, row: &Row, collection: &str) -> Result<bool, WikiError> 
     if row.schema_version != COLUMN_SCHEMA_VERSION {
         return Ok(false);
     }
-    let said = if let Some(said) = &row.statement {
+    for (tag, said) in &row.statements {
         let said = &said.fact;
-        if said.id() != fact
+        if tag.is_empty()
+            || said.id() != fact
             || text_id(&said.text) != row.text
             || said.text.trim() != said.text
             || said.visibility == RagVisibility::Confidential
         {
             return Ok(false);
         }
-        said.clone()
-    } else {
-        // Any fact will do to check the values.
-        Fact {
-            topic: "project.value".to_owned(),
-            text: "value".to_owned(),
-            kind: ClaimKind::Decision,
-            status: AssertionStatus::Observed,
-            visibility: RagVisibility::ProjectPrivate,
-            scan: None,
+    }
+    // Any fact will do to check the values.
+    let any = Fact {
+        topic: "project.value".to_owned(),
+        text: "value".to_owned(),
+        kind: ClaimKind::Decision,
+        status: AssertionStatus::Observed,
+        visibility: RagVisibility::ProjectPrivate,
+        scan: None,
+    };
+    let facts = row.statements.values().map(|said| &said.fact);
+    for said in facts.chain([&any]) {
+        let shown = Shown {
+            fact: said.clone(),
+            ended_by: None,
+            labels: BTreeMap::new(),
+            unknown_author: false,
+        };
+        if !makes_a_claim(collection, fact, &shown)? {
+            return Ok(false);
         }
-    };
-    let labels = row.labels.iter();
-    let shown = Shown {
-        fact: said,
-        ended_by: None,
-        labels: labels
-            .map(|(name, label)| (name.clone(), label.value.clone()))
-            .collect(),
-        unknown_author: false,
-    };
-    let claim = received(collection, fact, &shown, None, false)?;
+    }
+    for (name, values) in &row.labels {
+        for value in values.set.values() {
+            let shown = Shown {
+                fact: any.clone(),
+                ended_by: None,
+                labels: BTreeMap::from([(name.clone(), value.clone())]),
+                unknown_author: false,
+            };
+            if !makes_a_claim(collection, fact, &shown)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Whether this Hive would store the claim and read the same back.
+fn makes_a_claim(collection: &str, fact: &str, shown: &Shown) -> Result<bool, WikiError> {
+    let claim = received(collection, fact, shown, None, false, &|_| false)?;
     let Ok(text) = render_claim_markdown(&claim) else {
         return Ok(false);
     };
@@ -835,8 +857,10 @@ fn claim_writes(
     columns: &Columns,
     before: &BTreeMap<String, Shown>,
     claims: &Claims,
+    privacy: &Privacy,
     now: &str,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, WikiError> {
+    let hides = |said: &[u8]| privacy.hides(said);
     let view = columns.view();
     let mut by_fact = BTreeMap::<String, Vec<(&PathBuf, &CanonicalClaim)>>::new();
     for (path, claim) in claims {
@@ -866,9 +890,14 @@ fn claim_writes(
                     shown,
                     old,
                     columns.is_private(fact),
+                    &hides,
                 )?);
             } else {
-                next.extend(active.iter().map(|(_, claim)| labelled(claim, shown)));
+                next.extend(
+                    active
+                        .iter()
+                        .map(|(_, claim)| labelled(claim, shown, &hides)),
+                );
             }
         } else {
             next.extend(
@@ -900,7 +929,11 @@ fn claim_writes(
 }
 
 /// `claim` with the values the screen shows.
-fn labelled(claim: &CanonicalClaim, shown: &Shown) -> CanonicalClaim {
+fn labelled(
+    claim: &CanonicalClaim,
+    shown: &Shown,
+    hides: &dyn Fn(&[u8]) -> bool,
+) -> CanonicalClaim {
     let mut next = claim.clone();
     let mut lifetime = next.lifetime.take().unwrap_or_default();
     let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -914,9 +947,15 @@ fn labelled(claim: &CanonicalClaim, shown: &Shown) -> CanonicalClaim {
             // of this one was not sent.
             scan.global_promotion_candidate = here.global_promotion_candidate;
             scan.promotion_status = here.promotion_status;
-            scan.version = scan.version.take().or(here.version);
-            scan.source_revision = scan.source_revision.take().or(here.source_revision);
-            scan.applicability = scan.applicability.take().or(here.applicability);
+            for (note, here) in [
+                (&mut scan.version, here.version),
+                (&mut scan.source_revision, here.source_revision),
+                (&mut scan.applicability, here.applicability),
+            ] {
+                if note.is_none() {
+                    *note = here.filter(|here| hides(here.as_bytes()));
+                }
+            }
         }
     }
     for (name, value) in &shown.labels {
@@ -979,6 +1018,7 @@ fn received(
     shown: &Shown,
     old: Option<&CanonicalClaim>,
     private: bool,
+    hides: &dyn Fn(&[u8]) -> bool,
 ) -> Result<CanonicalClaim, WikiError> {
     let said = &shown.fact;
     let mut claim = if let Some(old) = old {
@@ -1023,7 +1063,7 @@ fn received(
             lifetime: None,
         }
     };
-    claim = labelled(&claim, shown);
+    claim = labelled(&claim, shown, hides);
     Ok(claim)
 }
 

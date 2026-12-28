@@ -775,7 +775,7 @@ fn an_import_is_not_a_command() {
     }
     let rows = cloud.columns.values().flat_map(BTreeMap::values);
     let imported = rows
-        .filter_map(|row| row.statement.as_ref())
+        .filter_map(|row| Some(row.latest()?.1))
         .filter(|said| said.before);
     assert_eq!(imported.count(), 1);
 
@@ -790,6 +790,11 @@ fn an_import_is_not_a_command() {
     let refused = import(&pc, &file).unwrap_err().to_string();
     assert!(refused.contains("connect once first"), "{refused}");
     assert_eq!((pc.state(), pc.claims()), before);
+}
+
+/// The only statement of a row.
+fn one(row: &mut Row) -> &mut crate::project_columns::Statement {
+    row.statements.values_mut().next().unwrap()
 }
 
 #[test]
@@ -809,7 +814,7 @@ fn damaged_rows_stay_out() {
     for rows in bent.columns.values_mut() {
         let row = |id: String, rows: &mut BTreeMap<String, Row>| rows.remove(&id).unwrap();
         let mut other_words = row(named("a.b", "bent"), rows);
-        other_words.statement.as_mut().unwrap().fact.text = "something else".to_owned();
+        one(&mut other_words).fact.text = "something else".to_owned();
         rows.insert(named("a.b", "bent"), other_words);
         rows.get_mut(&named("a.c", "future"))
             .unwrap()
@@ -817,15 +822,14 @@ fn damaged_rows_stay_out() {
         let valued = rows.get_mut(&named("a.d", "valued")).unwrap();
         valued.labels.insert(
             "expires_at".to_owned(),
-            crate::project_columns::Label {
-                value: "never".into(),
-                id: "1".to_owned(),
+            crate::project_columns::Values {
+                set: BTreeMap::from([("1".to_owned(), "never".into())]),
                 saw: BTreeSet::new(),
             },
         );
         let mut secret = rows[&named("a.a", "sound")].clone();
         let token = format!("the token is ghp_{}", "a1B2".repeat(9));
-        let said = &mut secret.statement.as_mut().unwrap().fact;
+        let said = &mut one(&mut secret).fact;
         said.text.clone_from(&token);
         secret.text = text_id(&token);
         rows.insert(named("a.a", &token), secret);
@@ -1270,7 +1274,7 @@ fn the_cloud_cannot_bring_confidential_rows_or_bent_names() {
     pc.sync(&mut cloud);
     let mut bent = cloud.clone();
     for row in bent.columns.values_mut().flat_map(BTreeMap::values_mut) {
-        let said = &mut row.statement.as_mut().unwrap().fact;
+        let said = &mut one(row).fact;
         said.visibility = RagVisibility::Confidential;
     }
     let done = mac.receive(&bent);
@@ -1448,4 +1452,99 @@ fn a_foreign_file_brings_its_values_along() {
     assert_eq!(seen.subject.as_deref(), Some("release"));
     let expires = seen.lifetime.unwrap().expires_at;
     assert_eq!(expires.as_deref(), Some("2027-01-31"));
+}
+
+/// Scan one fact into the project of `computer`.
+fn scan(computer: &Computer, statement: &str, applicability: Option<&str>) {
+    use crate::scan::{ClaimEvidence, ClaimEvidenceKind, ReviewedClaim, ValidatedClaims};
+    let claims = ValidatedClaims {
+        inventory_digest: sha256_digest(format!("{statement}{applicability:?}").as_bytes()),
+        collection_claims: vec![ReviewedClaim {
+            schema_version: crate::scan::SCAN_SCHEMA_VERSION,
+            claim_id: "purpose".to_owned(),
+            kind: crate::scan::ClaimKind::ProjectProfile,
+            statement: statement.to_owned(),
+            version: None,
+            revision: None,
+            applicability: applicability.map(str::to_owned),
+            evidence: vec![ClaimEvidence {
+                locator: "README.md".to_owned(),
+                content_digest: sha256_digest(b"evidence"),
+                kind: ClaimEvidenceKind::Document,
+            }],
+            agent_reviewed: true,
+            global_promotion_candidate: false,
+        }],
+        promotion_candidates: Vec::new(),
+    };
+    let store = computer.store();
+    store
+        .apply_reviewed_claims(&computer.collection, &claims)
+        .unwrap();
+}
+
+#[test]
+fn no_way_out_takes_a_note_about_a_folder_along() {
+    let text = "the project draws maps";
+    let note = format!("only in {SHOP}/maps");
+    let applies = |computer: &Computer| {
+        let scan = computer.active()[0].scan_metadata.clone();
+        scan.unwrap().applicability
+    };
+    // The first connection, when another computer shares the same words.
+    let mut cloud = Shared::default();
+    let mac = Computer::linked('b', &mut cloud);
+    scan(&mac, text, None);
+    mac.sync(&mut cloud);
+    let pc = Computer::new('a');
+    move_project(&pc, SHOP);
+    scan(&pc, text, Some(&note));
+    pc.link(&cloud);
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert!(!serde_json::to_string(&cloud).unwrap().contains(SHOP));
+    assert_eq!([applies(&pc), applies(&mac)], [Some(note.clone()), None]);
+
+    // A mark that is taken away, with and without another computer, and after the note went.
+    for (shared, again) in [(true, false), (false, false), (false, true)] {
+        let (pc, mac, mut cloud) = pair();
+        move_project(&pc, SHOP);
+        let id = {
+            let root = pin_absolute_directory(pc.root.path(), "user root").unwrap();
+            let mut kept = load_columns(&root, &pc.collection).unwrap().unwrap();
+            assert!(kept.view().is_empty());
+            scan(&pc, text, Some(&note));
+            kept = load_columns(&root, &pc.collection).unwrap().unwrap();
+            let id = fact_of(&pc.active()[0]).id();
+            assert!(kept.is_private(&id), "the note keeps the fact here");
+            id
+        };
+        pc.keep_here(text, true).unwrap();
+        if shared {
+            scan(&mac, text, None);
+            sync_all(&[&mac, &pc], &mut cloud);
+        }
+        if again {
+            scan(&pc, text, None);
+        }
+        pc.keep_here(text, false).unwrap();
+        sync_all(&[&pc, &mac], &mut cloud);
+        assert!(!serde_json::to_string(&cloud).unwrap().contains(SHOP));
+        let sent = cloud.columns.values().any(|rows| rows.contains_key(&id));
+        assert_eq!(sent, shared || again);
+    }
+}
+
+#[test]
+fn a_note_taken_away_is_taken_away_everywhere() {
+    let (pc, mac, mut cloud) = pair();
+    scan(&pc, "the project draws maps", Some("on paper"));
+    sync_all(&[&pc, &mac], &mut cloud);
+    let applies = |computer: &Computer| {
+        let scan = computer.active()[0].scan_metadata.clone();
+        scan.unwrap().applicability
+    };
+    assert_eq!(applies(&mac).as_deref(), Some("on paper"));
+    scan(&mac, "the project draws maps", None);
+    sync_all(&[&mac, &pc], &mut cloud);
+    assert_eq!([applies(&pc), applies(&mac)], [None, None]);
 }

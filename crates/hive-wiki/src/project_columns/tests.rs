@@ -696,7 +696,7 @@ fn a_row_keeps_its_form() {
     assert_eq!(serde_json::from_str::<Row>(&text).unwrap(), *row);
     let value = serde_json::to_value(row).unwrap();
     let names = value.as_object().unwrap().keys().collect::<Vec<_>>();
-    let expected = ["ended", "labels", "schema_version", "statement", "text"];
+    let expected = ["ended", "labels", "schema_version", "statements", "text"];
     assert_eq!(names, expected, "empty parts are left out");
     let mut unknown = value;
     unknown["later"] = 1.into();
@@ -926,13 +926,13 @@ fn rows_come_together_in_any_order() {
     for one in [a, b, c] {
         assert!(all.covers(one) && !one.covers(&all));
     }
-    assert_eq!(all.open().count(), 2, "both new statements count");
+    assert_eq!(all.statements.len(), 2, "both new statements count");
     assert_eq!(
-        all.labels[EXPIRES_AT].value,
-        Value::Null,
+        all.labels[EXPIRES_AT].latest(EXPIRES_AT),
+        Some(&Value::Null),
         "no date is the latest"
     );
-    assert_eq!(all.labels["subject"].value, "two");
+    assert_eq!(all.labels["subject"].latest("subject"), Some(&"two".into()));
 }
 
 #[test]
@@ -971,4 +971,60 @@ fn an_older_statement_of_a_copy_stays_ended() {
     desk.label(2, &x(), EXPIRES_AT, "2027-01-01".into());
     desk.sync_all();
     desk.assert_screens(&[&[], &[], &[]]);
+}
+
+#[test]
+fn rows_of_many_copies_come_together_in_any_order() {
+    // Copies of one folder change one row, also after some of them came together.
+    for seed in 0..300_u64 {
+        let mut dice = seed;
+        let mut next = |end: usize| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(dice >> 33).unwrap() % end
+        };
+        let mut desk = Desk::new(1);
+        desk.tags += seed * 50;
+        desk.say(0, &x()).unwrap();
+        desk.sync(0);
+        let own = desk.pcs[0].0.own.clone();
+        let copy = desk.pcs[0].clone();
+        desk.pcs.extend(std::iter::repeat_n(copy, 3));
+        for _ in 0..12 {
+            let pc = next(4);
+            match next(6) {
+                0 | 1 => {
+                    let date = format!("2027-01-{:02}", next(28) + 1);
+                    if desk.current(pc).contains(&x()) {
+                        desk.label(pc, &x(), EXPIRES_AT, date.into());
+                    }
+                }
+                2 => desk.say(pc, &x()).unwrap(),
+                3 => drop(desk.forget(pc, &x())),
+                _ => {
+                    let other = desk.pcs[next(4)].0.shared.clone();
+                    desk.pcs[pc].0.shared.merge(&other);
+                }
+            }
+        }
+        let rows = desk
+            .pcs
+            .iter()
+            .map(|(columns, _)| columns.shared.row(&own, &x().id()).unwrap());
+        let rows = rows.collect::<Vec<_>>();
+        let [a, b, c, d] = rows[..] else { panic!() };
+        let all = a.join(b).join(c).join(d);
+        let others = [
+            d.join(c).join(b).join(a),
+            a.join(&b.join(&c.join(d))),
+            b.join(d).join(&a.join(c)),
+            all.join(b).join(&all),
+        ];
+        for other in others {
+            assert_eq!(other, all, "{seed}");
+        }
+        for one in rows {
+            assert!(all.covers(one), "{seed}");
+            assert!(!one.covers(&all) || *one == all, "{seed}");
+        }
+    }
 }
