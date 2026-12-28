@@ -1,7 +1,55 @@
 //! A bounded, read-only setup view separates saved intent from verified runtime facts.
-use super::{monitor_status, transition, AdapterError, PinnedTarget};
+use super::state::MonitorState;
+use super::{
+    existing_lock, load, monitor_status, transition, AdapterError, Configuration, PinnedTarget,
+    BASE, CONFIG, STATE,
+};
+use hive_core::sha256_digest;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The monitor that runs below `user_root`, when its records prove that it is of this Hive's
+/// version: the saved program is the file the monitor registered, its digest still matches, the
+/// monitor's lock is held and the process that took it recorded this version (OV170-452).
+/// Anything missing, damaged or different proves nothing. Nothing is written.
+pub(crate) fn own_monitor(user_root: &Path) -> Option<hive_wiki::OwnMonitor> {
+    let root = PinnedTarget::open_usage(user_root).ok()?;
+    let config: Configuration = load(&root, CONFIG).ok()??;
+    let state: MonitorState = load(&root, STATE).ok()??;
+    let version = env!("HIVE_PACKAGE_VERSION");
+    if config.schema_version != 1
+        || config.version != version
+        || state.runtime_version.as_deref() != Some(version)
+    {
+        return None;
+    }
+    let pid = state.controller_pid?;
+    // A free lock means that no monitor runs, and the recorded number may be another program's.
+    if !matches!(
+        existing_lock(&root, "controller.lock"),
+        Err(AdapterError::Conflict(_))
+    ) {
+        return None;
+    }
+    let program = format!(
+        "hive-{}-{}.exe",
+        env!("CARGO_PKG_VERSION"),
+        config.executable_digest.get(7..23)?
+    );
+    let saved: PathBuf = root
+        .requested_path()
+        .join(BASE)
+        .join("bin")
+        .join(&program)
+        .components()
+        .collect();
+    if config.executable.file_name()?.to_str()? != program
+        || sha256_digest(&std::fs::read(saved).ok()?) != config.executable_digest
+    {
+        return None;
+    }
+    Some(hive_wiki::OwnMonitor { pid, program })
+}
 
 pub(crate) fn setup_status(user_root: &Path) -> Value {
     inspect(user_root).unwrap_or_else(|error| {
