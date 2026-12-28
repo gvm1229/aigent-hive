@@ -1,5 +1,6 @@
-//! OV170-450 with the real program: a setup and an install put deleted Hive files back, name
-//! them, and keep what the user changed. The host programs are the update matrix's stand-ins.
+//! OV170-450 with the real program: a setup, an install and an update put deleted Hive files back
+//! and name them, keep what the user changed, and a check names what is deleted. The host
+//! programs are the update matrix's stand-ins.
 
 mod support;
 
@@ -101,6 +102,29 @@ impl Home {
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
     }
 
+    /// The plugin copy the app loads. Antigravity's is written by the install; the stand-ins of
+    /// Claude Code and Codex keep none, so it is made here the way those apps do.
+    fn app_copy(&self) -> String {
+        if self.host == "antigravity" {
+            return ".gemini/config/plugins/aigent-hive".to_owned();
+        }
+        let source = self.root.join(format!(
+            ".hive/marketplaces/{}/plugins/aigent-hive",
+            self.host
+        ));
+        let manifest = fs::read(source.join(".claude-plugin/plugin.json")).unwrap();
+        let version = serde_json::from_slice::<Value>(&manifest).unwrap()["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let copy = format!(
+            ".{}/plugins/cache/aigent-hive/aigent-hive/{version}",
+            self.host
+        );
+        copy_tree(&source, &self.root.join(&copy));
+        copy
+    }
+
     fn skill(&self, name: &str) -> String {
         format!(
             ".hive/marketplaces/{}/plugins/aigent-hive/skills/{name}/SKILL.md",
@@ -113,6 +137,19 @@ impl Home {
         let bytes = fs::read(&path).unwrap_or_else(|_| panic!("{}: {relative}", self.host));
         fs::remove_file(path).unwrap();
         bytes
+    }
+}
+
+fn copy_tree(source: &Path, target: &Path) {
+    fs::create_dir_all(target).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = target.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
     }
 }
 
@@ -205,6 +242,108 @@ fn a_setup_keeps_a_changed_skill_while_it_puts_a_deleted_one_back() {
             "{host}: {result}"
         );
         assert_eq!(fs::read(&changed).unwrap(), mine, "{host}");
+    }
+}
+
+/// The step `hive update` leaves to the new program, after an older or newer one installed it.
+#[test]
+fn an_update_names_every_deleted_file_it_puts_back() {
+    for host in HOSTS {
+        let home = Home::new(host);
+        let guidance = match host {
+            "claude" => ".claude/CLAUDE.md",
+            "codex" => ".codex/AGENTS.md",
+            _ => ".gemini/GEMINI.md",
+        };
+        let guide = ".hive/guides/discord-usage-notifications.html";
+        let skill = home.skill("advisor");
+        let mut deleted = vec![DIRECTIVE, guidance, guide, skill.as_str()];
+        deleted.sort_unstable();
+        for relative in &deleted {
+            home.delete(relative);
+        }
+        let update = [
+            "__complete-user-update",
+            "--user-root",
+            home.root.to_str().unwrap(),
+            "--interaction",
+            "non-interactive",
+            "--protocol",
+            "1",
+        ]
+        .map(str::to_owned);
+        let output = home.run(&update);
+        let result: Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+        assert_eq!(result["exit_code"], 0, "{host}: {result}");
+        assert_eq!(
+            result["data"]["restored_files"]["files"],
+            json!(deleted),
+            "{host}: {result}"
+        );
+        let note = result["data"]["restored_files"]["note"].as_str().unwrap();
+        assert!(
+            result["message"].as_str().unwrap().contains(note),
+            "{host}: {result}"
+        );
+    }
+}
+
+#[test]
+fn a_check_names_every_deleted_file_and_the_command_that_puts_it_back() {
+    for host in HOSTS {
+        let home = Home::new(host);
+        let copy = home.app_copy();
+        let check =
+            ["install", "--scope", "user", "--hosts", host, "--validate"].map(str::to_owned);
+        let healthy = home.json(&check);
+        assert_eq!(healthy["exit_code"], 0, "{host}: {healthy}");
+
+        let in_copy = format!("{copy}/skills/advisor/SKILL.md");
+        let source = home.skill("wrap-up");
+        for deleted in [
+            vec![in_copy.as_str()],
+            vec![DIRECTIVE, source.as_str(), in_copy.as_str()],
+        ] {
+            let mut deleted = deleted;
+            deleted.sort_unstable();
+            let bytes = deleted
+                .iter()
+                .map(|relative| home.delete(relative))
+                .collect::<Vec<_>>();
+            let result = home.json(&check);
+            assert_eq!(result["exit_code"], 5, "{host}: {result}");
+            assert_eq!(
+                result["data"]["missing_files"],
+                json!(deleted),
+                "{host}: {result}"
+            );
+            let message = result["message"].as_str().unwrap();
+            for relative in &deleted {
+                assert!(message.contains(relative), "{host}: {message}");
+                assert!(!home.root.join(relative).exists(), "{host}: a check wrote");
+            }
+            let command = format!("hive install --scope user --hosts {host} --apply");
+            assert!(
+                result["next_action"]
+                    .as_str()
+                    .is_some_and(|next| next.ends_with(&command)),
+                "{host}: {result}"
+            );
+            for (relative, bytes) in deleted.iter().zip(bytes) {
+                fs::write(home.root.join(relative), bytes).unwrap();
+            }
+        }
+        // The named command puts Hive's own files back. Only the real Claude Code and Codex
+        // copy the plugin again, so their copy is not part of this step.
+        home.delete(&source);
+        if host == "antigravity" {
+            home.delete(&in_copy);
+        }
+        let repaired = home.json(&home.install());
+        assert_eq!(repaired["exit_code"], 0, "{host}: {repaired}");
+        let checked = home.json(&check);
+        assert_eq!(checked["exit_code"], 0, "{host}: {checked}");
     }
 }
 

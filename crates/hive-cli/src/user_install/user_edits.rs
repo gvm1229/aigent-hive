@@ -1085,6 +1085,55 @@ thread_local! {
     static MISSING: RefCell<Option<Missing>> = const { RefCell::new(None) };
 }
 
+/// Only presence is looked at: a file Hive cannot read or write again is still named.
+fn is_gone(root: &Dir, path: &str) -> bool {
+    matches!(root.symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The deleted files of the setup's own record, such as the user directive.
+fn setup_files_gone(root: &Dir) -> BTreeSet<String> {
+    crate::user_setup::restorable_projection_paths(root)
+        .into_iter()
+        .filter(|path| is_gone(root, path))
+        .collect()
+}
+
+/// The deleted files of one host's install record: Hive's own files, the files it wrote once
+/// such as guides and the guidance file, and the files of the copy the app loads. `None`: Hive
+/// has no record for the host. Reads only.
+fn gone_of(root: &Dir, host: UserHost) -> Option<Vec<String>> {
+    let manifest = super::read_installed_manifest(root, &manifest_relative(host), host).ok()??;
+    let mut gone = manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.ownership != "shared-migration-state")
+        .map(|entry| entry.path.clone())
+        .filter(|path| is_gone(root, path))
+        .collect::<Vec<_>>();
+    gone.extend(
+        host_copies::files_in_app_copy(root, &manifest)
+            .into_iter()
+            .filter(|path| is_gone(root, path)),
+    );
+    Some(gone)
+}
+
+/// Every Hive file that is deleted, for the checked hosts. Reads only (OV170-450).
+pub(super) fn deleted_files(root: &Dir, hosts: &[UserHost]) -> BTreeSet<String> {
+    let mut files = BTreeSet::new();
+    let mut installed = false;
+    for host in hosts {
+        if let Some(gone) = gone_of(root, *host) {
+            installed = true;
+            files.extend(gone);
+        }
+    }
+    if installed {
+        files.extend(setup_files_gone(root));
+    }
+    files
+}
+
 /// Remember which files of the install records are not on disk, before a command that puts them
 /// back. Only the first call of a command looks. A host whose plugin copy Hive itself set aside
 /// is left out: nothing was deleted there.
@@ -1096,13 +1145,7 @@ pub(super) fn note_missing(user_root: &Path) {
         return;
     };
     let set_aside = super::pending_host::pending(user_root);
-    // Only presence is looked at: a file Hive cannot read or write again is still named.
-    let gone = |path: &String| matches!(root.symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
-    // The setup's own files, such as the user directive, are in a record of their own.
-    let mut files = crate::user_setup::restorable_projection_paths(&root)
-        .into_iter()
-        .filter(gone)
-        .collect::<BTreeSet<_>>();
+    let mut files = setup_files_gone(&root);
     let mut hosts = Vec::new();
     for host in HOSTS {
         if set_aside
@@ -1111,21 +1154,10 @@ pub(super) fn note_missing(user_root: &Path) {
         {
             continue;
         }
-        let manifest = super::read_installed_manifest(&root, &manifest_relative(host), host);
-        let Ok(Some(manifest)) = manifest else {
-            continue;
-        };
-        hosts.push(host.as_str());
-        files.extend(
-            manifest
-                .entries
-                .iter()
-                .filter(|entry| {
-                    is_managed_ownership(&entry.ownership) && hive_exclusive_entry(host, entry)
-                })
-                .map(|entry| entry.path.clone())
-                .filter(gone),
-        );
+        if let Some(gone) = gone_of(&root, host) {
+            hosts.push(host.as_str());
+            files.extend(gone);
+        }
     }
     MISSING.set(Some(Missing {
         user_root: user_root.to_path_buf(),
@@ -1134,10 +1166,20 @@ pub(super) fn note_missing(user_root: &Path) {
     }));
 }
 
+/// The first five names for one sentence, then how many more.
+pub(super) fn file_list(files: &[String], korean: bool) -> String {
+    const SHOWN: usize = 5;
+    let named = files[..files.len().min(SHOWN)].join(", ");
+    match (files.len().saturating_sub(SHOWN), korean) {
+        (0, _) => named,
+        (more, true) => format!("{named} 외 {more}개"),
+        (more, false) => format!("{named} and {more} more"),
+    }
+}
+
 /// Name the missing files that are back when the command reports (OV170-425). A command that
 /// failed with some still gone says which command puts them back (OV170-450).
 pub(crate) fn attach_restored(result: &mut ActionResult) {
-    const SHOWN: usize = 5;
     let Some(missing) = MISSING.take() else {
         return;
     };
@@ -1164,15 +1206,12 @@ pub(crate) fn attach_restored(result: &mut ActionResult) {
     if restored.is_empty() {
         return;
     }
-    let named = restored[..restored.len().min(SHOWN)].join(", ");
+    let named = file_list(&restored, korean);
     let count = restored.len();
-    let note = match (korean, count.saturating_sub(SHOWN)) {
-        (true, 0) => format!("없던 Hive 파일 {count}개를 다시 만듦: {named}."),
-        (true, more) => format!("없던 Hive 파일 {count}개를 다시 만듦: {named} 외 {more}개."),
-        (false, 0) => format!("Put back {count} missing Hive file(s): {named}."),
-        (false, more) => {
-            format!("Put back {count} missing Hive file(s): {named} and {more} more.")
-        }
+    let note = if korean {
+        format!("없던 Hive 파일 {count}개를 다시 만듦: {named}.")
+    } else {
+        format!("Put back {count} missing Hive file(s): {named}.")
     };
     if !result.message.ends_with(['.', '!', '?']) {
         result.message.push('.');
