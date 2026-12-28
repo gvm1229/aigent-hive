@@ -812,6 +812,12 @@ impl SettingsState {
         serde_json::from_value(value).ok()
     }
 
+    /// Whether the cloud copy holds a value of this setting, from this or another computer.
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.document()
+            .is_some_and(|document| document.settings.contains_key(key))
+    }
+
     /// Take the document out of what the cloud sent. Returns its version when there was one.
     pub(super) fn receive(&mut self, pulled: &mut Vec<CloudItem>) -> Option<u64> {
         self.reread = false;

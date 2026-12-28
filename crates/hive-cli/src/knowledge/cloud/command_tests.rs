@@ -26,7 +26,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub(super) const TODAY: &str = "2026-12-25";
-const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n";
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\nwork_style: entrust\n";
 /// Parts of every secret the made-up services hand out.
 const SECRETS: [&str; 4] = ["owner-secret", "sb_secret_", "Hv7-", "computer-secret"];
 

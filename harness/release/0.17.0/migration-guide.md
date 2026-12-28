@@ -365,6 +365,20 @@ check in order.
   keep it, or an exception this time.
 - Agent action: apply the rule, also while you finish this update.
 
+### 3.20 One question about the work style (OV170-437)
+
+- What changed: the setup has a work style (`entrust`, `together` or `short`). Whoever updates and
+  has not chosen one is asked. Without an answer Hive works as before and asks again later.
+- Automatic: `hive update` in the user's terminal asks at its very end. A run without a terminal
+  does not ask; the next session asks instead.
+- Agent action: in that session, run `hive setup feature claim --id work-style --output json`. Only
+  when `data.question_required` is true, ask `data.question` once with the app's question tool and
+  run only the `command` of the answer. Never answer for the user. The question about a cloud copy
+  (3.15) comes after this one.
+- Before a downgrade below 0.17.0 test build 40: restore the backed-up
+  `~/.hive/config/user-feature-answers.yml` and `user-setup.yml`. Older releases refuse
+  `schema_version: 3` of the first and `work_style` in the second.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.
