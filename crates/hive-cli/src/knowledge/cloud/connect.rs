@@ -118,11 +118,10 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
     if options.join && draft.merge.is_none() {
         let target = draft.project.clone().unwrap_or_default();
         let place = CloudWikiPreferences { provider, target };
-        let Counts {
-            global, projects, ..
-        } = counts(job)?;
-        if global + projects > 0 && job.records.state(&place).base.is_empty() {
-            return Err(join::ask_merge(job, provider, global + projects));
+        // Project knowledge stays here, so there is nothing to combine for it.
+        let Counts { global, .. } = counts(job)?;
+        if global > 0 && job.records.state(&place).base.is_empty() {
+            return Err(join::ask_merge(job, provider, global));
         }
     }
     check_key_store(job, &mut draft)?;
@@ -564,6 +563,8 @@ fn counts(job: &Job<'_>) -> Result<Counts, WikiError> {
         .iter()
         .filter(|item| item.path.contains("/Claims/") || item.path.contains("/Wiki/"))
     {
+        // Only shared knowledge is in the uploads. If `is_shared_collection` ever lets
+        // another collection through, this count and its words must change with it.
         counts.global += 1;
         let head = upload.content.strip_prefix("---").unwrap_or_default();
         let head = head.split("\n---").next().unwrap_or_default();
@@ -730,10 +731,11 @@ fn confirmation_text(
     });
     if let Some(contents) = contents {
         let facts = join::describe(job, contents);
+        // The database counts project data sent earlier too; this computer never takes it.
         lines.push(if ko {
-            format!("- 받을 지식: {facts}")
+            format!("- 받을 지식: {facts}(전에 올라간 프로젝트 자료 포함, 실제로 받는 것은 전역 지식만)")
         } else {
-            format!("- Knowledge to receive: {facts}")
+            format!("- Knowledge to receive: {facts} (counts project data sent earlier; only global knowledge is received)")
         });
     }
     let joining = job.join;

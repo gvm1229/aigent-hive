@@ -98,6 +98,14 @@ pub struct CloudConflict {
     pub cloud: CloudItem,
 }
 
+/// Whether a saved conflict is only a received mark that waits for the fact that replaces the
+/// marked one. Nothing is asked about it. It reuses a kind that never occurs for a claim, so
+/// an older Hive still reads the state.
+#[must_use]
+pub fn is_held_mark(path: &str, conflict: &CloudConflict) -> bool {
+    conflict.kind == CloudConflictKind::SuppressedPage && path.contains("/Claims/")
+}
+
 /// Saved sync state of one computer. It is disposable: without it the next sync compares all.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +258,8 @@ pub fn plan_cloud(input: &CloudPlanInput<'_>) -> CloudPlan {
         .keys()
         .chain(input.state.base.keys())
         .chain(cloud.keys())
+        // A held path this run cannot look at must still get its step, or the answer is lost.
+        .chain(input.state.held.iter())
         .cloned()
         .collect::<BTreeSet<_>>();
     let steps = paths
@@ -390,13 +400,7 @@ impl CloudPlan {
         let mut next = CloudState {
             last_version: self.last_version,
             conflicts: BTreeMap::new(),
-            // Projects are no part of the comparison, so their saved answers stay as they are.
-            held: state
-                .held
-                .iter()
-                .filter(|path| !is_shared_path(path))
-                .cloned()
-                .collect(),
+            held: BTreeSet::new(),
             deferred: BTreeSet::new(),
             ..state.clone()
         };

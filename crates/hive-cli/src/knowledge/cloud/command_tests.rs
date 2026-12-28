@@ -1438,7 +1438,107 @@ fn connect_says_projects_stay_here() {
         assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
         let status = computer.run("status");
         assert!(status.message.contains(lines[2]), "{}", status.message);
+        // It is information, not a problem of the last sync.
+        for label in ["Problem of the last sync", "마지막 동기화의 문제"] {
+            assert!(!status.message.contains(label), "{}", status.message);
+        }
+        let data = status.data.unwrap();
+        assert_eq!(data["problems"], serde_json::json!([]));
+        assert_eq!(data["information"], serde_json::json!([lines[2]]));
     }
+}
+
+#[test]
+fn joining_with_only_project_knowledge_asks_nothing_about_combining() {
+    let mut first = Computer::new();
+    first.connect("neon");
+    let mut second = Computer::new().sign_in_like(&first);
+    project_knowledge(&second, 2);
+    let global = second.root.path().join(".hive/knowledge/Claims/user-root");
+    fs::remove_file(global.join(&second.claims()[0])).unwrap();
+    hive_wiki::store::RagStore::open(second.root.path())
+        .unwrap()
+        .rebuild()
+        .unwrap();
+    let screen = second.run("join neon");
+    assert_eq!(screen.code, "hive.cloud-confirmation-needed");
+    assert!(
+        screen
+            .message
+            .contains("(counts project data sent earlier; only global knowledge is received)"),
+        "{}",
+        screen.message
+    );
+    let done = second.choose(&screen, 0);
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+}
+
+#[test]
+fn status_counts_the_marks_that_wait() {
+    use hive_wiki::cloud_sync::{CloudConflict, CloudConflictKind, CloudItem};
+
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let quiet = computer.run("status");
+    assert!(
+        !quiet.message.contains("Marks of moved"),
+        "{}",
+        quiet.message
+    );
+    // The global fact moved into a project: its mark stays here.
+    let moved = project_knowledge(&computer, 1);
+    let name = computer.claims()[0].clone();
+    let locator = format!(".hive/knowledge/Claims/user-root/{name}");
+    let file = computer.root.path().join(&locator);
+    let text = fs::read_to_string(&file).unwrap();
+    let mut claim = hive_wiki::rag::parse_claim_markdown(&locator, &text).unwrap();
+    let new_id = moved[0].rsplit('/').next().unwrap().trim_end_matches(".md");
+    claim.lifetime = Some(hive_wiki::rag::ClaimLifetime {
+        deprecated: Some(hive_wiki::rag::ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "moved".to_owned(),
+            replaced_by: Some(new_id.to_owned()),
+        }),
+        ..hive_wiki::rag::ClaimLifetime::default()
+    });
+    fs::write(
+        &file,
+        hive_wiki::rag::render_claim_markdown(&claim).unwrap(),
+    )
+    .unwrap();
+    let cloud = computer.cloud().unwrap();
+    let records = computer.records();
+    let mut state = records.state(&cloud);
+    let path = format!(
+        ".hive/portable/collections/user-root/Claims/claim-{}.md",
+        "f".repeat(64)
+    );
+    state.conflicts.insert(
+        path.clone(),
+        CloudConflict {
+            kind: CloudConflictKind::SuppressedPage,
+            cloud: CloudItem {
+                path,
+                collection_id: "user-root".to_owned(),
+                content: String::new(),
+                sha256: hive_core::sha256_digest(b""),
+                version: 1,
+                deleted: true,
+            },
+        },
+    );
+    records.save_state(&cloud, &state).unwrap();
+
+    let status = computer.run("status");
+    for line in [
+        "- Marks of moved knowledge not sent: 1. Your other computers still have that knowledge",
+        "- Marks of moved knowledge waiting here: 1. They apply when the new knowledge arrives",
+    ] {
+        assert!(status.message.contains(line), "{}", status.message);
+    }
+    let data = status.data.unwrap();
+    assert_eq!(data["moved_marks_kept_from_cloud"], 1);
+    assert_eq!(data["moved_marks_waiting_here"], 1);
 }
 
 #[test]

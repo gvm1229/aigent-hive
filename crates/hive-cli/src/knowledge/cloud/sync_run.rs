@@ -20,7 +20,9 @@ use hive_wiki::bundle_store::cloud_apply::{
     cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
     CloudSyncRequest,
 };
-use hive_wiki::cloud_sync::{is_shared_path, CloudDecision, CloudItem, CloudPolicy, CloudState};
+use hive_wiki::cloud_sync::{
+    is_held_mark, is_shared_path, CloudDecision, CloudItem, CloudPolicy, CloudState,
+};
 use hive_wiki::WikiError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -91,6 +93,14 @@ pub(super) fn sync(
 
 /// Changes here that the cloud does not have, compared without a connection.
 pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usize, WikiError> {
+    preview(job, cloud).map(|outcome| outcome.uploads.len())
+}
+
+/// What the next sync would do with what is here, compared without a connection.
+pub(super) fn preview(
+    job: &Job<'_>,
+    cloud: &CloudWikiPreferences,
+) -> Result<CloudSyncOutcome, WikiError> {
     let state = job.records.state(cloud);
     let request = CloudSyncRequest {
         state: &state,
@@ -102,7 +112,6 @@ pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usiz
         },
     };
     sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)
-        .map(|outcome| outcome.uploads.len())
 }
 
 #[allow(clippy::too_many_lines)] // One run from the plan check to the list of computers.
@@ -237,8 +246,11 @@ fn sync_once(
     }
     let may_send = room.uploads_allowed();
     settings::exchange(job, store.as_mut(), cloud, shared, may_send, &mut report)?;
-    let conflicts = state.conflicts.keys().filter(|path| is_shared_path(path));
-    report.conflicts = conflicts.cloned().collect();
+    let conflicts = state
+        .conflicts
+        .iter()
+        .filter(|(path, conflict)| is_shared_path(path) && !is_held_mark(path, conflict));
+    report.conflicts = conflicts.map(|(path, _)| path.clone()).collect();
     if projects_kept_here > 0 {
         let count = projects_kept_here;
         let text = if job.language == InterfaceLanguage::Ko {
@@ -248,7 +260,7 @@ fn sync_once(
         };
         report
             .problems
-            .push(("hive.cloud-projects-stay-here", text));
+            .push((super::auto::PROJECTS_STAY_HERE, text));
     }
     note_local_only(job, connection, &state, options, &mut report)?;
     connection.waiting = report.waiting;

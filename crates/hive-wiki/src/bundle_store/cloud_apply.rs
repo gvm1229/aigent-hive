@@ -29,7 +29,9 @@ use crate::collection::{
     CollectionRecord, CollectionRegistry, CollectionState, USER_ROOT_COLLECTION_ID,
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
-use crate::rag::{claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim};
+use crate::rag::{
+    claim_digest, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
+};
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
 use cap_std::fs::Dir;
@@ -107,6 +109,8 @@ pub struct CloudSyncOutcome {
     pub without_folder: usize,
     /// Facts and pages of projects, which stay on this computer.
     pub projects_kept_here: usize,
+    /// Marks of moved or replaced facts that stay here until the replacement can go up too.
+    pub marks_held_back: usize,
     /// The run stopped before any change because it would delete unusually much.
     pub mass_delete: bool,
     /// Whether canonical files changed.
@@ -210,8 +214,30 @@ pub fn sync_cloud_local(
         .collect::<Vec<_>>();
     let refused = refused_items(&files, &records.registry)?;
 
+    let moved = local
+        .files
+        .keys()
+        .filter(|path| !is_shared_path(path))
+        .filter_map(|path| claim_id(path))
+        .collect::<BTreeSet<_>>();
+    // A global fact whose file moved into a project here under its ID: its absence says
+    // nothing, unless the cloud brings something about it or a question is open.
+    let moved_away = |path: &str| {
+        claim_id(path).is_some_and(|id| moved.contains(id))
+            && !local.files.contains_key(path)
+            && !request.state.conflicts.contains_key(path)
+            // This computer reads its own uploads again; only a newer version says something.
+            && files.iter().filter(|item| item.path == path).all(|item| {
+                request
+                    .state
+                    .base
+                    .get(path)
+                    .is_some_and(|agreed| item.version <= agreed.version)
+            })
+    };
     let unobserved = |path: &str| {
         !is_shared_path(path)
+            || moved_away(path)
             || portable_parts(path).is_none_or(|(collection, leaf)| {
                 records.divergent.contains(collection)
                     || local.withheld.contains(path)
@@ -268,6 +294,7 @@ pub fn sync_cloud_local(
                     && portable_parts(path).is_some_and(|(_, leaf)| leaf != "suppression.yml")
             })
             .count(),
+        marks_held_back: 0,
         mass_delete: false,
         canonical_mutation: false,
     };
@@ -284,6 +311,7 @@ pub fn sync_cloud_local(
         }
     }
     changes.stop_duplicate_claims(&mut plan, &local);
+    changes.hold_marks(&mut plan, &local, request, &refused);
     let targets = Targets::new(&records.registry, roots);
     let writes = changes.writes(&mut plan, &targets, &local)?;
     outcome.state = plan.next_state(request.state);
@@ -308,11 +336,7 @@ pub fn sync_cloud_local(
         .count();
     outcome.uploads = records.uploads;
     outcome.uploads.extend(changes.uploads());
-    // The last gate: whatever an earlier step added, only shared paths leave this computer.
-    outcome
-        .uploads
-        .retain(|upload| is_shared_path(&upload.path));
-    hold_back_replaced(&mut outcome.uploads, request.state, &plan, &local);
+    outcome.marks_held_back = gate_uploads(&mut outcome.uploads, request.state, &plan, &local);
     for (path, change) in &changes.0 {
         match &change.write {
             Some(bytes) if bytes.is_empty() => outcome.deleted.push(path.clone()),
@@ -367,6 +391,72 @@ fn is_left_alone(path: &str) -> bool {
     path.starts_with(".hive/portable/") && !is_shared_path(path)
 }
 
+fn local_files(local: &LocalFiles) -> impl Iterator<Item = (&str, &[u8])> {
+    local
+        .files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+}
+
+/// The claim of a portable claim path, when its content reads as one.
+fn claim_of(path: &str, bytes: &[u8]) -> Option<CanonicalClaim> {
+    let (collection, "Claims") = portable_parts(path)? else {
+        return None;
+    };
+    let name = path.rsplit('/').next()?;
+    checked_portable_claim(collection, name, bytes).ok()
+}
+
+/// Claims by ID; a later entry replaces an earlier one.
+fn claims_by_id<'a>(
+    files: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> BTreeMap<String, CanonicalClaim> {
+    files
+        .filter_map(|(path, bytes)| Some((claim_id(path)?.to_owned(), claim_of(path, bytes)?)))
+        .collect()
+}
+
+/// Whether the chain of replacements that starts at `first` leads to a fact that `arrived`
+/// accepts. A claim that is not here is followed through the claims that supersede it.
+fn chain_reaches(
+    first: &str,
+    claims: &BTreeMap<String, CanonicalClaim>,
+    arrived: impl Fn(&str) -> bool,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut next = vec![first.to_owned()];
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if arrived(&id) {
+            return true;
+        }
+        match claims.get(&id) {
+            Some(claim) => next.extend(replaced_by(claim).map(str::to_owned)),
+            None => next.extend(
+                claims
+                    .values()
+                    .filter(|claim| claim.supersedes.contains(&id))
+                    .map(|claim| claim.claim_id.clone()),
+            ),
+        }
+    }
+    false
+}
+
+/// The last gate before anything leaves this computer, whatever an earlier step added: only
+/// shared paths, and no mark without its replacement. Returns how many marks stay here.
+fn gate_uploads(
+    uploads: &mut Vec<CloudUpload>,
+    state: &CloudState,
+    plan: &CloudPlan,
+    local: &LocalFiles,
+) -> usize {
+    uploads.retain(|upload| is_shared_path(&upload.path));
+    hold_back_replaced(uploads, state, plan, local)
+}
+
 /// Send no mark that retires a fact unless the fact that replaces it reaches the other computers
 /// too, and send replacements first, so a run that breaks off leaves a current answer there.
 fn hold_back_replaced(
@@ -374,37 +464,24 @@ fn hold_back_replaced(
     state: &CloudState,
     plan: &CloudPlan,
     local: &LocalFiles,
-) {
-    let mut claims = BTreeMap::new();
-    // Claims that live here in a collection that is not shared.
-    let mut kept_here = BTreeSet::new();
+) -> usize {
     let sent = uploads
         .iter()
         .map(|upload| (upload.path.as_str(), upload.content.as_bytes()));
-    let here = local
+    let claims = claims_by_id(local_files(local).chain(sent));
+    // Claims that live here in a collection that is not shared.
+    let kept_here = local
         .files
-        .iter()
-        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
-    for (path, bytes) in here.chain(sent) {
-        let Some((collection, "Claims")) = portable_parts(path) else {
-            continue;
-        };
-        let Some(id) = claim_id(path) else {
-            continue;
-        };
-        if !is_shared_path(path) {
-            kept_here.insert(id.to_owned());
-        }
-        let name = path.rsplit('/').next().unwrap_or(path);
-        if let Ok(claim) = checked_portable_claim(collection, name, bytes) {
-            claims.insert(id.to_owned(), claim);
-        }
-    }
+        .keys()
+        .filter(|path| !is_shared_path(path))
+        .filter_map(|path| claim_id(path))
+        .collect::<BTreeSet<_>>();
     // The same fact moved into a project under its ID: deleting it in the cloud would take it
     // away from the other computers.
     uploads.retain(|upload| {
         !upload.deleted || claim_id(&upload.path).is_none_or(|id| !kept_here.contains(id))
     });
+    let mut held = 0;
     loop {
         let going: BTreeSet<_> = uploads.iter().map(|upload| upload.path.clone()).collect();
         // Claims the other computers have or get now; a deletion marker counts as a record.
@@ -415,41 +492,19 @@ fn hold_back_replaced(
             .filter(|path| is_shared_path(path))
             .filter_map(|path| claim_id(path))
             .collect();
-        let reaches = |first: &str| {
-            let mut seen = BTreeSet::new();
-            let mut next = vec![first.to_owned()];
-            while let Some(id) = next.pop() {
-                if !seen.insert(id.clone()) {
-                    continue;
-                }
-                if arrives.contains(id.as_str()) {
-                    return true;
-                }
-                match claims.get(&id) {
-                    Some(claim) => next.extend(replaced_by(claim).map(str::to_owned)),
-                    None => next.extend(
-                        claims
-                            .values()
-                            .filter(|claim| claim.supersedes.contains(&id))
-                            .map(|claim| claim.claim_id.clone()),
-                    ),
-                }
-            }
-            false
-        };
         let before = uploads.len();
         // One at a time would be the same; a removal is seen by the next round.
         uploads.retain(|upload| {
             upload.deleted
                 || claim_id(&upload.path)
-                    .filter(|_| is_shared_path(&upload.path))
                     .and_then(|id| claims.get(id))
                     .and_then(replaced_by)
-                    .is_none_or(reaches)
+                    .is_none_or(|next| chain_reaches(next, &claims, |id| arrives.contains(id)))
         });
         if uploads.len() == before {
             break;
         }
+        held += before - uploads.len();
     }
     let depth = |upload: &CloudUpload| {
         let mut seen = BTreeSet::new();
@@ -466,6 +521,7 @@ fn hold_back_replaced(
         seen.len().saturating_sub(1)
     };
     uploads.sort_by_cached_key(depth);
+    held
 }
 
 /// The claim that took over from a retired one.
@@ -1063,6 +1119,68 @@ impl Changes {
             .collect::<Vec<_>>();
         for path in duplicates {
             self.conflict(plan, &path, CloudConflictKind::ClaimElsewhere);
+        }
+    }
+
+    /// A received mark that says another fact took over would make the fact disappear here
+    /// when that other fact is nowhere to be had. It waits, saved with the state, until the
+    /// replacement arrives; nothing is written or sent for it meanwhile. An answer of the user
+    /// is not held.
+    fn hold_marks(
+        &mut self,
+        plan: &mut CloudPlan,
+        local: &LocalFiles,
+        request: &CloudSyncRequest<'_>,
+        refused: &BTreeSet<String>,
+    ) {
+        let incoming = plan
+            .cloud
+            .values()
+            .filter(|item| !item.deleted && is_shared_path(&item.path))
+            .filter(|item| !refused.contains(&item.path))
+            .map(|item| (item.path.as_str(), item.content.as_bytes()));
+        let claims = claims_by_id(local_files(local).chain(incoming));
+        // What this computer has, in any collection, and what both sides agreed on.
+        let known = local
+            .files
+            .keys()
+            .chain(&local.withheld)
+            .chain(&local.left_out)
+            .chain(
+                request
+                    .state
+                    .base
+                    .keys()
+                    .chain(plan.cloud.keys())
+                    .filter(|path| is_shared_path(path) && !refused.contains(*path)),
+            )
+            .filter_map(|path| claim_id(path))
+            .collect::<BTreeSet<_>>();
+        let arrived = |id: &str| {
+            claims
+                .get(id)
+                .map_or_else(|| known.contains(id), |claim| replaced_by(claim).is_none())
+        };
+        let held = self
+            .0
+            .iter()
+            .filter(|(path, _)| is_shared_path(path) && !request.decisions.contains_key(*path))
+            .filter(|(path, change)| {
+                let write = change.write.as_deref().filter(|bytes| !bytes.is_empty());
+                let (Some(mine), Some(write)) = (local.files.get(*path), write) else {
+                    return false;
+                };
+                let active = claim_of(path, mine).is_some_and(|claim| !is_retired(&claim));
+                active
+                    && claim_of(path, write).is_some_and(|claim| {
+                        replaced_by(&claim)
+                            .is_some_and(|next| !chain_reaches(next, &claims, arrived))
+                    })
+            })
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>();
+        for path in held {
+            self.conflict(plan, &path, CloudConflictKind::SuppressedPage);
         }
     }
 

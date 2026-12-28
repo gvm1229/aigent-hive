@@ -12,7 +12,7 @@ use super::{
     checked_portable_claim, checked_portable_page, parse_portable_payload_path, rag_error,
 };
 use crate::cloud_sync::{
-    is_shared_path, CloudConflict, CloudConflictKind, CloudDecision, CloudState,
+    is_held_mark, is_shared_path, CloudConflict, CloudConflictKind, CloudDecision, CloudState,
 };
 use crate::rag::{plan_remember, AssertionStatus, CanonicalClaim, RememberRequest};
 use crate::store::RagStore;
@@ -104,7 +104,7 @@ pub fn cloud_questions(
         state
             .conflicts
             .iter()
-            .filter(|(path, _)| is_shared_path(path))
+            .filter(|(path, conflict)| is_shared_path(path) && !is_held_mark(path, conflict))
     };
     let mut questions = Vec::new();
     let mut asked = BTreeSet::new();

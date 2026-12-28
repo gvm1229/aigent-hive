@@ -164,7 +164,7 @@ hive setup --join neon
 Keep your Hive knowledge on this computer and in the Neon your other computer already uses, together? Nothing is received or sent before you confirm.
 - Place: the existing project `hive-knowledge` in the organization Home
 - Price: the free plan is confirmed
-- Knowledge to receive: last sync 2026-12-25, 1 pieces of knowledge
+- Knowledge to receive: last sync 2026-12-25, 1 pieces of knowledge (counts project data sent earlier; only global knowledge is received)
 …
 1. Connect (recommended)
    hive setup --join neon --confirm <code>

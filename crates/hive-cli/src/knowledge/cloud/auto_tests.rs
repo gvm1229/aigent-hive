@@ -300,3 +300,19 @@ fn both_facts_can_stay_and_each_gets_its_own_key() {
     assert_eq!(first.claims(), second.claims());
     assert_eq!(first.run("conflicts").code, "hive.cloud-no-conflicts");
 }
+
+#[test]
+fn project_knowledge_staying_here_is_told_once_across_failed_days() {
+    use super::auto::{note_problems, PROJECTS_STAY_HERE};
+
+    let mut auto = super::record::Auto::default();
+    let stays = [(PROJECTS_STAY_HERE, "stays".to_owned())];
+    let failed = [("hive.cloud-local-problem", "failed".to_owned())];
+    note_problems(&mut auto, &stays, "2026-12-25");
+    auto.problems.get_mut(PROJECTS_STAY_HERE).unwrap().told_on = Some("2026-12-25".to_owned());
+    for day in ["2026-12-27", "2026-12-28"] {
+        note_problems(&mut auto, &failed, day);
+    }
+    note_problems(&mut auto, &stays, "2026-12-29");
+    assert!(!auto.problems[PROJECTS_STAY_HERE].is_new());
+}
