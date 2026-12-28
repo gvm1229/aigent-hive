@@ -26,6 +26,19 @@ below must be concrete. Length and step count are not quality measures.
 - Shape execution to the [token budget](token-budget.md): batched merges, delegation only on
   non-overlapping files within the `orchestrator` slot cap, summary-first check reading.
 
+## Simplest design first
+
+Maintainer rule, 2026-12-28, after project knowledge sharing grew through four designs:
+
+- **Ask before a large feature is designed in full.** Large: more than one product PR, or new
+  synced or stored data. Look for precedents, then put one page to the maintainer: the simplest
+  method that works, its problems, and at most two alternatives with size and time. Write the
+  detailed plan after the answer; other work goes on meanwhile.
+- **Two reviews with a high finding stop the design.** Do not add rules for a third round. Ask
+  again with one page: what keeps failing, and the smaller version without that part.
+- A high finding is lost data, leaked data, or a broken promise to the user. Record every other
+  finding for a later version; it starts no new design round.
+
 ## Each implementation step
 
 Use this compact record; omit fields only with a clear not-applicable reason:
