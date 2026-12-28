@@ -30,7 +30,7 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval.
 - Only while `autonomous-workflow` is also active, answer them yourself by its three classes;
   otherwise the default applies. What it keeps for the user waits for the end of the stage unless it
-  blocks all later work. Log each answer: worker and task, question, options, choice, reason.
+  blocks all later work or the user tells you to ask or show the open questions. Log each answer: worker and task, question, options, choice, reason.
   Workers report choices and postponed questions; show both once at the end.
 - Steps only the user can do (a login, a key, a check on another computer or app): never write that
   guide here; it clutters this chat and your updates push it out of sight. Keep one session titled

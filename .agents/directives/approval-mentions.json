@@ -560,6 +560,10 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "request check above, and a user who asks for the open questions (rule 4)."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
       "text": "\"(Recommended)\", can be undone and is not approval-required, it is a decision, not a question:"
     },
     {
@@ -577,6 +581,14 @@
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
       "text": "instead. It sends a serious blocker there at once and never asks the user itself. Never end with"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "- **\"Ask me the questions\": ask at once**, through the question tool, every question open at that"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "With no open question, say so in one line and go on. A question answered this way is not asked"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -677,6 +689,10 @@
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
       "text": "Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval."
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "blocks all later work or the user tells you to ask or show the open questions. Log each answer: worker and task, question, options, choice, reason."
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

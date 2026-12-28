@@ -47,8 +47,8 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
      security, an irreversible step or an approval-required action. Take a safe provisional path if
      one exists, and keep doing everything that does not depend on the answer.
    - **A serious blocker: ask now.** Only a blocker that stops all later work counts. The question
-     tool halts the whole session until the user answers, so mid-stage call it only for this and the
-     request check above.
+     tool halts the whole session until the user answers, so mid-stage call it only for this, the
+     request check above, and a user who asks for the open questions (rule 4).
 
    **Check yourself right before every question.** If one option is clear enough to mark
    "(Recommended)", can be undone and is not approval-required, it is a decision, not a question:
@@ -72,6 +72,19 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    instead. It sends a serious blocker there at once and never asks the user itself. Never end with
    steps for the user to run that you could run or that a guard refused: only their own credentials,
    login or 2FA, or a physical action or GUI you cannot drive are theirs.
+
+   **The user can open the questions earlier.** A user who is back while you still work may want to
+   answer now. Only their own explicit words count, not a remark, a greeting or a question about
+   progress:
+   - **"Ask me the questions": ask at once**, through the question tool, every question open at that
+     moment, workers' questions too. Do not finish the current step first; background work goes on.
+     Log the answers, start what they unblock, and go on alone as before.
+   - **"Show me the questions": only list them**, each with its options, your recommendation and what
+     waits for it. Do not call the question tool, wait for an answer or stop working. An answer they
+     write anyway counts.
+
+   With no open question, say so in one line and go on. A question answered this way is not asked
+   again at the end.
 5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude
    Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`. A question
    written as closing text, or placed only in a host's end-of-turn summary box or buttons, does not

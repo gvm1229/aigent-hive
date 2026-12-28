@@ -38,7 +38,7 @@
 
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
-| [0.17.0-trusted-workflow.md](../plans/active/0.17.0-trusted-workflow.md) | `OV170-417,431–440` | 믿고 맡기기 |
+| [0.17.0-trusted-workflow.md](../plans/active/0.17.0-trusted-workflow.md) | `OV170-417,431–440,460` | 믿고 맡기기 |
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027,053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019,064,270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023,367` | 자율 진행·정리 Skill·브라우저 |
