@@ -58,7 +58,7 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   worker session; it blocks where nobody looks. Send the question, options and own pick to the
   commander (message, else report) and continue on a safe provisional path.
 - Every brief also carries the wake rule: never end a turn while CI or another long job runs unless
-  a background command that blocks until the job ends is armed. On wake it fixes failures in a new
+  a background command that blocks until the job ends is armed. Background jobs have a [time limit](references/worker-sessions.md#long-background-jobs). On wake it fixes failures in a new
   commit, reruns jobs cancelled for lack of capacity, rearms, then runs `hive run auto-handoff save
   --target <worktree> --task <id> --pull-request <number> --next <step>` and reports once.
 - Every brief also carries the no-delegation rule: it does all it can; its report lists no commands
@@ -114,7 +114,7 @@ runs per task (`claim --retry`), then record it blocked. [Details, retry rules](
 progress report too. You decide shared document edits (plans, state, facts); one documentation worker writes
 them, PR by PR. Feature PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
-`hive msg flow` owns its workers and steps: open no slot for them. No provider API calls or credentials. No
-Hive envelope, receipt or exactly-once claim.
+`hive msg flow` owns its workers and steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
+After 3 compactions [hand command over](references/worker-sessions.md#handing-over-command) unasked, at a calm point, to a new independent session, never a side session of yours.
 Approval-gated steps stay gated and yours: a relayed approval only informs a worker. Before calling a source or
 capability missing, check host tools (deferred too), CLI help, hook and status-line fields and docs; name them.
