@@ -1,16 +1,26 @@
-"""Fixed orders the random runs rarely reach."""
-import sys; import importlib; sys.argv = ['x', '0', '0'] + sys.argv[1:]
+"""Orders a reviewer found against the earlier rules, one by one. Usage: fixed.py [defect]"""
+import sys; D = sys.argv[1:]; sys.argv = ['x', '0', '0'] + D
 import model as m
-def pair(): m.PC.ids = 0; return m.Cloud(), m.PC('P'), m.PC('P')
-# 1. a restatement in a new cloud must survive an ending written before it
-c, a, b = pair(); a.say('x'); a.sync(c); b.sync(c)
-for i in range(9): a.say('fill%d' % i); a.sync(c); a.end('fill%d' % i, 'forgot'); a.sync(c)
-for i in range(9): c.erased['fill%d' % i] = c.next(); [c.rows.pop(k) for k in list(c.rows) if k[2] == 'fill%d' % i]; a.mine.pop('fill%d' % i, None)
-a.sync(c); b.sync(c); a.end('x', 'forgot'); a.sync(c); n = m.Cloud(); tr = m.replay(c, n)
-for q in (a, b): q.seen = tr(q.seen); [x.update(seen=tr(x['seen'])) for x in q.mine.values()]
-b.sync(n); b.say('x'); b.sync(n); a.sync(n); print('new cloud:', a.local.get('x'), b.local.get('x'), 'want on on')
-# 2. an answer kept on this computer never hides the other computer's answer there
-c, a, b = pair(); b.say('x'); b.sync(c); a.sync(c); a.say('mine', keep=True); a.end('x', 'mine'); a.sync(c); b.sync(c)
-print('kept answer:', a.local, b.local, 'rows naming it:', [k for k, r in c.rows.items() if r['off'] == 'mine' or k[2] == 'mine'])
-# 3. the ending must vanish with the fact that replaced it
-c, a, b = pair(); a.say('x'); a.sync(c); b.sync(c); b.say('y'); b.end('x', 'y'); b.sync(c); a.sync(c); print('before:', a.local); b.leave(c, 'app-2'); a.sync(c); print('apart:', a.local, b.local)
+def two(a='P', b='P'): m.PC.n = 0; return m.Cloud(), m.PC(a), m.PC(b)
+def on(p): return sorted(m.text(f) for f, s in p.local.items() if s == 'on')
+def check(name, got, want): print('ok  ' if got == want else 'FAIL', name, got if got != want else '')
+x = 'a/x'
+c, pc, mac = two(); pc.say(x); pc.sync(c); mac.sync(c); mac.end(x, 'forgot'); pc.say(x); pc.sync(c); mac.sync(c); pc.sync(c)
+check('forgotten offline, said again elsewhere first', (on(pc), on(mac)), (['x'], ['x']))
+c, pc, mac = two(); pc.say('d/fri'); pc.say('o/old'); pc.sync(c); mac.sync(c); mac.say('d/mon'); mac.end('d/fri', 'd/mon'); mac.end('o/old', 'forgot'); mac.sync(c); pc.sync(c); mac.move(c, 'shop'); pc.move(c, 'shop'); mac.sync(c)
+check('both computers take the new name', (on(pc), on(mac)), (['mon'], ['mon']))
+c, pc, mac = two(); pc.say(x); pc.sync(c); mac.sync(c); mac.end(x, 'forgot'); n = m.Cloud(); n.rows = {k: dict(v) for k, v in c.rows.items()}; n.gone = dict(c.gone); pc.sync(n); pc.say(x); pc.sync(n); mac.sync(n); pc.sync(n)
+check('late to another cloud', (on(pc), on(mac)), (['x'], ['x']))
+c, pc, mac = two(); pc.say(x); pc.sync(c); mac.sync(c); mac.end(x, 'forgot'); mac.sync(c); pc.sync(c); old = m.PC('P'); old.say(x, before=True); old.sync(c); pc.sync(c)
+check('files of an old backup do not undo a forgetting', (on(pc), on(old)), ([], []))
+c, pc, mac = two(); pc.say(x); pc.sync(c); mac.sync(c); c.gone['x'] = 1; pc.gone['x'] = 1; pc.show(); pc.sync(c); old = m.PC('P'); old.say(x, before=True); old.sync(c); mac.sync(c); pc.sync(c)
+check('files of an old backup do not undo an erasure', (on(pc), on(mac), on(old), len(c.rows)), ([], [], [], 0))
+pc.say(x); pc.sync(c); mac.sync(c); check('said again right after erasing', (on(pc), on(mac)), (['x'], ['x']))
+c, pc, mac = two(); pc.say(x); pc.sync(c); mac.sync(c); mac.end(x, 'forgot'); mac.sync(c); pc.mine[x]['dirty'] = True; pc.sync(c); mac.sync(c)
+check('the same row sent twice', (on(pc), on(mac)), ([], []))
+c, pc, mac = two('P', 'Q'); pc.say('a/shop1'); pc.say('a/shop2'); mac.say('a/diary1'); pc.sync(c); mac.sync(c); pc.sync(c); c.gone['diary1'] = 5; pc.gone['diary1'] = 5; pc.sync(c); mac.say('a/diary2'); mac.sync(c); mac.move(c, 'diary'); pc.sync(c)
+check('erased by the other side, then taken apart', (on(pc), on(mac)), (['shop1', 'shop2'], ['diary2']))
+c, pc, mac = two('P', 'Q'); pc.say('a/shop'); pc.sync(c); mac.say('a/diary'); mac.sync(c); mac.end('a/shop', 'a/diary'); mac.sync(c); pc.sync(c); mid = on(pc); mac.move(c, 'diary'); pc.sync(c)
+check('what the other project ended is back', (mid, on(pc), on(mac)), (['diary'], ['shop'], ['diary']))
+c, pc, mac = two(); pc.say(x); pc.say('b/x'); pc.sync(c); mac.sync(c); c.gone['x'] = 1; mac.gone['x'] = 1; mac.sync(c); pc.sync(c)
+check('the same text under two topics is erased', (on(pc), on(mac), len(c.rows)), ([], [], 0))
