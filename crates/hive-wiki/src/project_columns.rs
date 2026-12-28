@@ -111,14 +111,41 @@ pub struct Label {
     pub saw: BTreeSet<String>,
 }
 
+impl Label {
+    fn covers(&self, older: &Self) -> bool {
+        self.id == older.id || self.saw.contains(&older.id)
+    }
+
+    /// Which of two values set apart counts (rule 10): the later date, else the larger number.
+    fn rank(&self, name: &str) -> (Option<(bool, &str)>, &str) {
+        // No date is later than every date; ISO dates compare as text.
+        let date =
+            (name == EXPIRES_AT).then(|| (self.value.is_null(), self.value.as_str().unwrap_or("")));
+        (date, &self.id)
+    }
+
+    fn join(&self, other: &Self, name: &str) -> Self {
+        let first = if self.covers(other) || other.covers(self) {
+            self.covers(other)
+        } else {
+            self.rank(name) > other.rank(name)
+        };
+        let (one, two) = if first { (self, other) } else { (other, self) };
+        let mut label = one.clone();
+        label.saw.extend(two.saw.iter().cloned());
+        if two.id != one.id {
+            label.saw.insert(two.id.clone());
+        }
+        label
+    }
+}
+
 /// Everything one computer has to say about one fact.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
     /// Contract version.
     pub schema_version: u32,
-    /// How often its writer changed it (rule 2).
-    pub n: u64,
     /// [`text_id`] of the fact, also when only another computer said it.
     pub text: String,
     /// Absent when this computer only ended or labelled what another one said.
@@ -127,6 +154,9 @@ pub struct Row {
     /// Tags of the older statements of this computer.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub former: BTreeSet<String>,
+    /// Tags of statements by another copy of the folder that count beside `statement` (rule 2).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub also: BTreeSet<String>,
     /// By reason, [`FORGOTTEN`] or the fact that replaces this one: the tags it ended (rule 5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ended: BTreeMap<String, BTreeSet<String>>,
@@ -142,10 +172,10 @@ impl Row {
     fn new(text: &str) -> Self {
         Self {
             schema_version: COLUMN_SCHEMA_VERSION,
-            n: 0,
             text: text.to_owned(),
             statement: None,
             former: BTreeSet::new(),
+            also: BTreeSet::new(),
             ended: BTreeMap::new(),
             labels: BTreeMap::new(),
             knows: BTreeSet::new(),
@@ -156,24 +186,74 @@ impl Row {
         self.statement.as_ref().map(|said| said.tag.as_str())
     }
 
+    /// The statements that count, in one row more than one only after [`Self::join`].
+    fn open(&self) -> impl Iterator<Item = &str> {
+        self.tag()
+            .into_iter()
+            .chain(self.also.iter().map(String::as_str))
+    }
+
     /// Whether this copy holds everything `other` tells. Commands only ever add to a row, so of two
     /// copies by one writer the later holds the earlier. When neither does, two folders wrote it.
-    // The latest statement brings the older ones along, so `former` needs no look of its own.
     fn covers(&self, other: &Self) -> bool {
-        let later =
-            |label: &Label, older: &Label| label.id == older.id || label.saw.contains(&older.id);
-        other
-            .tag()
-            .is_none_or(|tag| self.tag() == Some(tag) || self.former.contains(tag))
-            && other.knows.is_subset(&self.knows)
+        if self.knows != other.knows {
+            // The writer that knew an erasure started anew; what the other holds is erased.
+            return other.knows.is_subset(&self.knows);
+        }
+        let known = |tag: &str| self.former.contains(tag) || self.open().any(|open| open == tag);
+        other.open().all(known)
             && other.ended.iter().all(|(by, tags)| {
                 let known = self.ended.get(by);
                 known.is_some_and(|known| tags.is_subset(known))
             })
             && other.labels.iter().all(|(name, older)| {
                 let label = self.labels.get(name);
-                label.is_some_and(|label| later(label, older))
+                label.is_some_and(|label| label.covers(older))
             })
+    }
+
+    /// Rule 2: one row that tells what both copies tell, the same on every computer. Two copies of
+    /// one folder can write the same row; choosing one of them would lose what the other said.
+    fn join(&self, other: &Self) -> Self {
+        if self.covers(other) {
+            return self.clone();
+        }
+        if other.covers(self) {
+            return other.clone();
+        }
+        let mut row = self.clone();
+        row.knows = self.knows.intersection(&other.knows).cloned().collect();
+        row.former.extend(other.former.iter().cloned());
+        let statements = [&self.statement, &other.statement];
+        let mut latest = statements.into_iter().flatten().collect::<Vec<_>>();
+        latest.retain(|said| !row.former.contains(&said.tag));
+        latest.sort_by_key(|said| (!said.before, &said.tag));
+        row.statement = latest.pop().cloned();
+        for said in latest {
+            // What was only here before the first connection ends with any ending anyway.
+            let side = if said.before {
+                &mut row.former
+            } else {
+                &mut row.also
+            };
+            side.insert(said.tag.clone());
+        }
+        row.also.extend(other.also.iter().cloned());
+        let (former, tag) = (&row.former, row.statement.as_ref().map(|said| &said.tag));
+        row.also
+            .retain(|open| !former.contains(open) && Some(open) != tag);
+        for (by, tags) in &other.ended {
+            let known = row.ended.entry(by.clone()).or_default();
+            known.extend(tags.iter().cloned());
+        }
+        for (name, label) in &other.labels {
+            let joined = match row.labels.get(name) {
+                Some(known) => known.join(label, name),
+                None => label.clone(),
+            };
+            row.labels.insert(name.clone(), joined);
+        }
+        row
     }
 
     fn is_empty(&self) -> bool {
@@ -184,6 +264,7 @@ impl Row {
         if let Some(older) = self.statement.replace(statement) {
             self.former.insert(older.tag);
         }
+        self.former.append(&mut self.also);
     }
 }
 
@@ -214,19 +295,12 @@ impl Heading {
     fn covers(&self, other: &Self) -> bool {
         self.id == other.id || self.saw.contains(&other.id)
     }
-}
 
-/// Rule 2: of two copies the one changed more often counts, then the content decides, so every
-/// computer picks the same.
-fn newer<T: Serialize + PartialEq>(left: (u64, &T), right: (u64, &T)) -> bool {
-    if left.0 != right.0 {
-        return left.0 > right.0;
+    /// Rule 2: a name has to be one of the two. The one changed more often counts, then the number
+    /// of the change decides, so every computer picks the same.
+    fn newer(&self, other: &Self) -> bool {
+        (self.n, &self.id) > (other.n, &other.id)
     }
-    let content = |value: &T| {
-        let bytes = serde_json::to_vec(value).unwrap_or_default();
-        hive_core::sha256_digest(&bytes)
-    };
-    left.1 != right.1 && content(left.1) > content(right.1)
 }
 
 /// Rows of one column by fact.
@@ -264,7 +338,13 @@ impl Shared {
         let news = other.missing_in(self);
         self.headings.extend(news.headings);
         for (column, rows) in news.columns {
-            self.columns.entry(column).or_default().extend(rows);
+            let known = self.columns.entry(column).or_default();
+            for (fact, row) in rows {
+                let row = known
+                    .get(&fact)
+                    .map_or(row.clone(), |known| known.join(&row));
+                known.insert(fact, row);
+            }
         }
         for (text, marks) in news.marks {
             self.marks.entry(text).or_default().extend(marks);
@@ -277,7 +357,7 @@ impl Shared {
         let mut missing = Self::default();
         for (column, heading) in &self.headings {
             let known = other.headings.get(column);
-            if known.is_none_or(|known| newer((heading.n, heading), (known.n, known))) {
+            if known.is_none_or(|known| heading.newer(known)) {
                 missing.headings.insert(column.clone(), heading.clone());
             }
         }
@@ -287,7 +367,7 @@ impl Shared {
                 .filter(|(_, row)| self.is_alive(row) && other.is_alive(row))
                 .filter(|(fact, row)| {
                     let known = other.row(column, fact);
-                    known.is_none_or(|known| newer((row.n, *row), (known.n, known)))
+                    known.is_none_or(|known| !known.covers(row))
                 })
                 .map(|(fact, row)| (fact.clone(), row.clone()))
                 .collect::<Column>();
@@ -610,8 +690,9 @@ impl Columns {
                 .collect::<BTreeSet<_>>();
             let open = rows
                 .iter()
-                .filter_map(|(_, row)| row.statement.as_ref())
-                .any(|said| !said.before && !tags.contains(said.tag.as_str()));
+                .filter(|(_, row)| row.statement.as_ref().is_some_and(|said| !said.before))
+                .flat_map(|(_, row)| row.open())
+                .any(|tag| !tags.contains(tag));
             if !valid.is_empty() && !open {
                 let by = valid.iter().map(|(by, _)| by.as_str()).collect();
                 reasons.insert(fact, by);
@@ -634,11 +715,7 @@ impl Columns {
     fn tags(&self, fact: &str) -> BTreeSet<String> {
         self.rows()
             .filter(|(_, other, _)| *other == fact)
-            .flat_map(|(_, _, row)| {
-                row.tag()
-                    .into_iter()
-                    .chain(row.former.iter().map(String::as_str))
-            })
+            .flat_map(|(_, _, row)| row.open().chain(row.former.iter().map(String::as_str)))
             .map(str::to_owned)
             .collect()
     }
@@ -655,7 +732,6 @@ impl Columns {
         let row = column
             .entry(fact.to_owned())
             .or_insert_with(|| Row::new(text));
-        row.n += 1;
         row.knows = knows;
         row
     }
@@ -773,7 +849,6 @@ impl Columns {
                 let public = column
                     .entry(other.clone())
                     .or_insert_with(|| Row::new(&row.text));
-                public.n += 1;
                 public.knows.extend(row.knows.iter().cloned());
                 for (by, tags) in goes {
                     public.ended.entry(by).or_default().extend(tags);
@@ -783,7 +858,13 @@ impl Columns {
                     if let Some(statement) = row.statement.take() {
                         public.say(statement);
                     }
-                    public.labels.append(&mut row.labels);
+                    for (name, label) in std::mem::take(&mut row.labels) {
+                        let label = match public.labels.get(&name) {
+                            Some(known) => known.join(&label, &name),
+                            None => label,
+                        };
+                        public.labels.insert(name, label);
+                    }
                 }
                 self.unsent.insert(other.clone());
             }
@@ -852,13 +933,13 @@ impl Columns {
         let heading = || {
             let theirs = cloud.headings.get(&self.own)?;
             let known = self.shared.headings.get(&self.own)?;
-            Some(!known.covers(theirs) || newer((theirs.n, theirs), (known.n, known)))
+            // A name that only the other copy changed is taken over, or the folder would lose
+            // everything that went along with the name.
+            Some(!known.covers(theirs) && !theirs.covers(known))
         };
         let foreign = |(fact, row): (&String, &Row)| {
             let known = self.shared.row(&self.own, fact);
-            self.shared.is_alive(row)
-                && known
-                    .is_none_or(|known| !known.covers(row) || newer((row.n, row), (known.n, known)))
+            self.shared.is_alive(row) && known.is_none_or(|known| !known.covers(row))
         };
         let rows = cloud.columns.get(&self.own);
         heading().unwrap_or(false) || rows.into_iter().flatten().any(foreign)
@@ -868,7 +949,12 @@ impl Columns {
     /// column stays as the cloud has it.
     fn take_new_column(&mut self, cloud: &Shared, split: bool, random: Random<'_>) {
         let older = std::mem::replace(&mut self.own, random());
-        if let Some(heading) = self.shared.headings.get(&older).cloned() {
+        let theirs = cloud.headings.get(&older);
+        if let Some(heading) = self.shared.headings.get(&older) {
+            let heading = theirs
+                .filter(|theirs| theirs.covers(heading))
+                .unwrap_or(heading)
+                .clone();
             let heading = Heading {
                 n: 1,
                 id: random(),
@@ -877,7 +963,7 @@ impl Columns {
             };
             self.shared.headings.insert(self.own.clone(), heading);
         }
-        if let Some(heading) = cloud.headings.get(&older) {
+        if let Some(heading) = theirs {
             self.shared.headings.insert(older.clone(), heading.clone());
         }
         let mut moved = Column::new();
@@ -887,13 +973,7 @@ impl Columns {
                 let there = cloud.row(&older, fact);
                 let goes = there.map_or(unsent.contains(fact), |there| !there.covers(row));
                 if goes {
-                    moved.insert(
-                        fact.clone(),
-                        Row {
-                            n: 1,
-                            ..row.clone()
-                        },
-                    );
+                    moved.insert(fact.clone(), row.clone());
                 }
                 !goes
             });
@@ -927,8 +1007,9 @@ impl Columns {
             ..
         } = self;
         unsent.retain(|fact| {
-            let row = shared.row(own, fact);
-            row.is_some() && row != sent.row(own, fact)
+            let there = sent.row(own, fact);
+            let waits = |row: &Row| there.is_none_or(|there| !there.covers(row));
+            shared.row(own, fact).is_some_and(waits)
         });
     }
 
@@ -1072,12 +1153,7 @@ fn shown(
             let unseen = labels
                 .iter()
                 .filter(|label| !labels.iter().any(|other| other.saw.contains(&label.id)));
-            let label = unseen.max_by_key(|label| {
-                // No date is later than every date; ISO dates compare as text.
-                let date = (name == EXPIRES_AT)
-                    .then(|| (label.value.is_null(), label.value.as_str().unwrap_or("")));
-                (date, &label.id)
-            })?;
+            let label = unseen.max_by_key(|label| label.rank(name))?;
             Some((name.to_owned(), label.value.clone()))
         })
         .collect();
