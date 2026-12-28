@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 mod abandon;
 mod history;
+pub(crate) use history::{preflight, take_unread};
 mod monitor_review;
 mod questions;
 mod state_io;

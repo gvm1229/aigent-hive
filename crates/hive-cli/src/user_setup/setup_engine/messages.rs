@@ -1,4 +1,5 @@
 //! Localize user guidance without translating or discarding technical diagnostics.
+use crate::user_install::backup::skipped;
 use crate::{
     usage_monitor::refusal,
     user_install::setup_lock,
@@ -98,6 +99,14 @@ pub(in crate::user_setup) fn failure(
         } else {
             format!("Waited for another Hive command{holder} that is installing, but it did not finish. Nothing was changed. Run this command again when it has finished.")
         };
+        result.data = Some(
+            json!({"interface_language":language,"diagnostic":{"original_message":error.message()}}),
+        );
+        return result;
+    }
+    if let Some(path) = skipped::denied_path(error.message()) {
+        result.message =
+            skipped::stopped_line(&path, error.message(), language == InterfaceLanguage::Ko);
         result.data = Some(
             json!({"interface_language":language,"diagnostic":{"original_message":error.message()}}),
         );
