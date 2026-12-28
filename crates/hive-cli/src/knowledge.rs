@@ -9525,6 +9525,94 @@ mod tests {
             .expect("valid store");
     }
 
+    /// OV170-453: global and project knowledge, through `knowledge remember` itself.
+    #[test]
+    fn a_fact_said_again_after_its_replacement_file_is_deleted_is_current_again() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let project = consumer_project();
+        let target = project.path().to_str().expect("UTF-8 fixture");
+        let old = "Reports use a dark theme.";
+        let new = "Reports use a light theme.";
+        for scope in [
+            vec!["--scope", "global"],
+            vec!["--scope", "project", "--target", target],
+        ] {
+            let say = |fact: &str| {
+                run_remember(&statement(
+                    root,
+                    fact,
+                    "report-theme",
+                    "design/report",
+                    &scope,
+                ))
+            };
+            say(old).expect("first fact");
+            say(new).expect("changed fact");
+            let collection = if scope[1] == "global" {
+                USER_ROOT_COLLECTION_ID.to_owned()
+            } else {
+                project_collection_id(root, project.path())
+            };
+            let files = collection_claim_files(root, &collection);
+            let newer = files
+                .iter()
+                .find(|path| fs::read_to_string(path).expect("claim").contains(new))
+                .expect("newer file");
+            fs::remove_file(newer).expect("delete the newer file");
+
+            let again = say(old).expect("the earlier fact returns");
+            let notice = ko_notice(&again);
+            assert!(notice.contains("파일이 없어져"), "{notice}");
+            let data = again.data.expect("data");
+            assert!(
+                data["facts"][0]["missing_replacement"].is_string(),
+                "{data}"
+            );
+            assert_eq!(
+                say(old).expect("restated").data.expect("data")["facts"][0]["disposition"],
+                "noop"
+            );
+            assert_eq!(collection_claim_files(root, &collection).len(), 1);
+            let found = run_retrieve(
+                &[
+                    "--user-root",
+                    &root.to_string_lossy(),
+                    "--target",
+                    target,
+                    "--scope",
+                    "auto",
+                    "--query",
+                    "report theme",
+                    "--output",
+                    "json",
+                ]
+                .map(str::to_owned),
+            )
+            .expect("retrieve")
+            .data
+            .expect("data");
+            let dark = found["hits"]
+                .as_array()
+                .expect("hits")
+                .iter()
+                .filter(|hit| {
+                    hit["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("dark theme"))
+                })
+                .count();
+            // The global copy of the first round is also visible from the project.
+            assert_eq!(dark, if scope[1] == "global" { 1 } else { 2 }, "{found}");
+        }
+        RagStore::open(root)
+            .expect("store")
+            .validate_current()
+            .expect("valid store");
+    }
+
     #[test]
     fn batch_remember_replaces_changed_facts_and_keeps_the_rest() {
         let user = temp_root();

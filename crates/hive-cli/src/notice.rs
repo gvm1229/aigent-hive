@@ -288,6 +288,8 @@ fn planned(value: &Value) -> bool {
         || value["data"]["mode"] == "dry-run"
 }
 
+const MISSING_REPLACEMENT: &str = "missing-replacement";
+
 fn knowledge_items(data: &Value) -> Vec<Item> {
     data["facts"]
         .as_array()
@@ -326,7 +328,10 @@ fn knowledge_items(data: &Value) -> Vec<Item> {
             Item {
                 target,
                 outcome,
-                reason: None,
+                // The earlier answer is current again because the newer file is gone.
+                reason: fact["missing_replacement"]
+                    .is_string()
+                    .then(|| MISSING_REPLACEMENT.to_owned()),
                 secret: fact["visibility"] == "confidential",
                 group: fact["scope"].as_str().map(str::to_owned),
             }
@@ -1014,6 +1019,12 @@ fn push_items(out: &mut String, items: &[Item], action: &str, ko: bool, limit: u
         };
         out.push_str("\n- ");
         out.push_str(&target);
+        if item.reason.as_deref() == Some(MISSING_REPLACEMENT) {
+            out.push_str(pick((
+                " (바꾼 새 지식의 파일이 없어져 이 지식을 다시 현재 답으로 되살림)",
+                " (the file of the newer fact is missing, so this fact is current again)",
+            )));
+        }
         let mark = match item.outcome {
             Outcome::Skipped => Some(pick(("건너뜀", "skipped"))),
             Outcome::Failed => Some(pick(("실패", "failed"))),
