@@ -87,7 +87,7 @@ pub(crate) fn fetch_https(url: &str, maximum: usize) -> Result<Vec<u8>, String> 
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments == ["--check", "--help"] {
-        print!("{UPDATE_CHECK_USAGE}");
+        out!("{UPDATE_CHECK_USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = parse_arguments(arguments).and_then(|arguments| {

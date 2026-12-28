@@ -382,7 +382,7 @@ pub(crate) fn after_command(arguments: &[String]) {
         return;
     };
     if let Some(line) = next_run_notice(&user_root, korean_display(&user_root)) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 

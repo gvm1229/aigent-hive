@@ -91,7 +91,7 @@ impl From<&PackPointer> for PackPointerSnapshot {
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || arguments.iter().any(|argument| argument == "--help") {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

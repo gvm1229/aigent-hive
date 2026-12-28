@@ -370,7 +370,7 @@ struct NpmManifest {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments == ["--help"] {
-        print!("{UPDATE_USAGE}");
+        out!("{UPDATE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let json_output = arguments
@@ -463,7 +463,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             return output::error(json_output, error);
         }
     }
-    let mut output = io::stderr().lock();
+    let mut output = crate::console::stderr();
     let refresher = LiveProjectionRefresher::new(interactive);
     let mut core_update = output::CoreUpdate::default();
     let outcome = if arguments.confirm {
@@ -563,7 +563,7 @@ fn supply_resume(
 /// One line on stderr for state that the pre-handoff stage skipped (U1). JSON output on
 /// stdout is unchanged.
 fn pre_handoff_notice(what: &str, detail: &str) {
-    eprintln!("hive update: {what}; the update continues: {detail}");
+    errln!("hive update: {what}; the update continues: {detail}");
 }
 
 /// Finish an earlier Windows direct replacement: remove the retired image and its record. A

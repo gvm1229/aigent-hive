@@ -83,13 +83,13 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
                     Some("claude") => host = ReminderHost::Claude,
                     Some("antigravity") => host = ReminderHost::Antigravity,
                     _ => {
-                        eprintln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
+                        errln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
                         return ExitCode::from(2);
                     }
                 }
             }
             _ => {
-                eprintln!(
+                errln!(
                     "usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json"
                 );
                 return ExitCode::from(2);
@@ -98,7 +98,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         index += 1;
     }
     if !stdin_json {
-        eprintln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
+        errln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
         return ExitCode::from(2);
     }
     // The off switch covers the rule reminders; the optimization notice below is separate.
@@ -110,7 +110,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         .is_err()
     {
         if host == ReminderHost::Antigravity {
-            println!("{{}}");
+            outln!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -128,7 +128,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
                 .then(|| rule_reminder_with_pins(&input, language, &rules))
                 .flatten()
             {
-                println!("{output}");
+                outln!("{output}");
                 if matched {
                     if let Some(root) = root {
                         count_pinned_match(&root);
@@ -143,7 +143,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
                 .then(|| antigravity_question_reminder(&input, language, &rules))
                 .flatten()
             {
-                println!("{output}");
+                outln!("{output}");
                 if matched {
                     if let Some(root) = root {
                         count_pinned_match(&root);
@@ -156,12 +156,12 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
                 if let Some(output) =
                     antigravity_startup_notice(language, optimize, update.as_deref())
                 {
-                    println!("{output}");
+                    outln!("{output}");
                 } else {
-                    println!("{{}}");
+                    outln!("{{}}");
                 }
             } else {
-                println!("{{}}");
+                outln!("{{}}");
             }
         }
     }
@@ -177,7 +177,7 @@ fn claude_startup(root: &Path, input: &str, language: ReminderLanguage, off: boo
     // OV170-103: once per session, the update an older updater left unfinished.
     let update = update_notice(root, language);
     if let Some(output) = startup_notice(input, language, memory, optimize, update.as_deref()) {
-        println!("{output}");
+        outln!("{output}");
         if memory {
             // The notice is shown once; setup and `status` keep the question available.
             crate::user_setup::claude_memory::mark_announced(root);

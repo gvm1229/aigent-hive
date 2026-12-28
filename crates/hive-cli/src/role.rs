@@ -78,11 +78,11 @@ struct HandoffArguments {
 
 pub(crate) fn run_role(arguments: &[String]) -> ExitCode {
     if arguments == ["validate", "--help"] {
-        print!("{VALIDATE_USAGE}");
+        out!("{VALIDATE_USAGE}");
         return ExitCode::SUCCESS;
     }
     if arguments == ["handoff", "--help"] {
-        print!("{HANDOFF_USAGE}");
+        out!("{HANDOFF_USAGE}");
         return ExitCode::SUCCESS;
     }
     let (action, result) = match arguments.first().map(String::as_str) {

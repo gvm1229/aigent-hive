@@ -116,7 +116,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     let result = match action {
         "hook" => return hook(rest),
         "--help" | "" => {
-            print!("{USAGE}");
+            out!("{USAGE}");
             return ExitCode::SUCCESS;
         }
         "save" => save(rest),
@@ -172,9 +172,9 @@ fn hook(arguments: &[String]) -> ExitCode {
     };
     let output = hook_output(&arguments);
     match (output, arguments.host) {
-        (Some(output), _) => println!("{output}"),
+        (Some(output), _) => outln!("{output}"),
         // Antigravity always expects one JSON object.
-        (None, Host::Antigravity) => println!("{{}}"),
+        (None, Host::Antigravity) => outln!("{{}}"),
         (None, _) => {}
     }
     ExitCode::SUCCESS

@@ -302,7 +302,7 @@ fn execute(arguments: &Arguments) -> ActionResult {
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.iter().any(|argument| argument == "--help") {
-        print!("{USAGE}");
+        out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let shown = match parse(arguments) {
@@ -322,7 +322,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     // Text output is the guide itself, so an agent can read it without a JSON parser.
     if shown.code == "hive.migration-guide-not-needed" {
-        println!("{}.", shown.message);
+        outln!("{}.", shown.message);
         return ExitCode::SUCCESS;
     }
     if shown
@@ -330,9 +330,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .as_ref()
         .is_some_and(|data| data["route"]["supported"] == false)
     {
-        println!("Note: {}.\n", shown.message);
+        outln!("Note: {}.\n", shown.message);
     }
-    print!("{GUIDE}");
+    out!("{GUIDE}");
     ExitCode::SUCCESS
 }
 
@@ -345,7 +345,7 @@ fn print_old_formats(shown: &ActionResult) {
         .cloned()
         .unwrap_or_default();
     if files.is_empty() {
-        println!(
+        outln!(
             "{}",
             if ko {
                 "옛 형식으로 남은 사용자 자료 파일 없음"
@@ -355,7 +355,7 @@ fn print_old_formats(shown: &ActionResult) {
         );
         return;
     }
-    println!(
+    outln!(
         "{}",
         if ko {
             "옛 형식으로 남은 사용자 자료 파일(Hive는 그대로 읽음, 바꾸기는 선택):"
@@ -364,14 +364,14 @@ fn print_old_formats(shown: &ActionResult) {
         }
     );
     for file in &files {
-        println!(
+        outln!(
             "- {} (schema_version {} -> {})",
             file["path"].as_str().unwrap_or_default(),
             file["schema_version"],
             file["current_schema_version"]
         );
     }
-    println!(
+    outln!(
         "\n{}\n",
         if ko {
             "현재 형식으로 바꾸려면 아래 프롬프트를 AI 에이전트에 입력:"
@@ -379,7 +379,7 @@ fn print_old_formats(shown: &ActionResult) {
             "To move them to the current format, give this prompt to an AI agent:"
         }
     );
-    print!(
+    out!(
         "{}",
         data.and_then(|data| data["agent_prompt"].as_str())
             .unwrap_or_default()

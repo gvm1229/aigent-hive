@@ -1005,7 +1005,7 @@ fn emit(result: &SessionResult) {
     if crate::human_output::emit_if_human(result) {
         return;
     }
-    println!("{}", serde_json::to_string(result).unwrap_or_else(|_| "{\"schema_version\":1,\"action\":\"CoordinateSession\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}".to_owned()));
+    outln!("{}", serde_json::to_string(result).unwrap_or_else(|_| "{\"schema_version\":1,\"action\":\"CoordinateSession\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}".to_owned()));
     if result.exit_code != 0 {
         crate::human_output::diagnostic(&result.message);
     }

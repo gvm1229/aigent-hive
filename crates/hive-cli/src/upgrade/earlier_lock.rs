@@ -10,7 +10,7 @@ pub(crate) fn wait_for(arguments: &[String]) {
     }
     if !is_host_hook(arguments) {
         hive_wiki::wait_for_earlier_hive(|longest| {
-            eprintln!(
+            errln!(
                 "{}",
                 waiting_line(
                     longest.as_secs() + 1,

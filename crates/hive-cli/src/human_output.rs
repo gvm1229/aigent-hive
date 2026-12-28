@@ -76,7 +76,7 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         let options = options.borrow();
         if options.json { return false; }
         let Ok(value) = serde_json::to_value(result) else {
-            println!("{}", choose(options.language,
+            outln!("{}", choose(options.language,
                 "결과를 표시하지 못했습니다. 같은 명령을 --output json으로 다시 실행해 원인을 확인하세요.",
                 "Could not display the result. Run the command with --output json to inspect the cause."));
             return true;
@@ -85,26 +85,26 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         crate::notice::decorate(&mut value, &options.family);
         let korean = options.language == InterfaceLanguage::Ko;
         let text = render(&value, options.language, &options.family);
-        println!("{text}");
+        outln!("{text}");
         if let Some(line) = crate::knowledge::left_out::human_line(&value["data"], korean)
             .filter(|line| !text.contains(line.as_str()))
         {
-            println!("\n{line}");
+            outln!("\n{line}");
         }
         if let Some(line) = crate::knowledge::index_state::human_line(
             &value["data"],
             options.language == InterfaceLanguage::Ko,
         ) {
-            println!("\n{line}");
+            outln!("\n{line}");
         }
         if let Some(not_refreshed) = crate::unwritable::take() {
-            println!("\n{}", crate::unwritable::human_line(&not_refreshed, korean));
+            outln!("\n{}", crate::unwritable::human_line(&not_refreshed, korean));
         }
         // What Hades removed on its own before this command (self-cleanup).
         if let Some(text) = crate::cleanup::take_automatic().and_then(|outcome| {
             crate::cleanup::notice_text(&outcome, options.language == InterfaceLanguage::Ko)
         }) {
-            println!("\n{text}");
+            outln!("\n{text}");
         }
         true
     })
@@ -1086,7 +1086,7 @@ fn scalar(value: &Value, language: InterfaceLanguage) -> String {
 pub(crate) fn diagnostic(message: &str) {
     OPTIONS.with(|options| {
         if options.borrow().json {
-            eprintln!("error: {message}");
+            errln!("error: {message}");
         }
     });
 }
@@ -1110,7 +1110,7 @@ pub(crate) fn guidance(lines: &[String]) {
     OPTIONS.with(|options| {
         if !options.borrow().json {
             for line in lines {
-                println!("{line}");
+                outln!("{line}");
             }
         }
     });
@@ -1144,7 +1144,7 @@ pub(crate) fn emit_version(text: &str) {
         } else {
             text.to_owned()
         };
-        println!("{display}");
+        outln!("{display}");
     });
 }
 

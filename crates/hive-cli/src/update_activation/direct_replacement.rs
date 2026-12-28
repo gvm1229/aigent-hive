@@ -87,7 +87,7 @@ pub(crate) fn run_scope(arguments: &[String]) -> ExitCode {
         .and_then(|_| prefix_identity(Path::new(&arguments[1])));
     match outcome {
         Ok(identity) => {
-            println!("{}", json!({"prefix_identity":identity}));
+            outln!("{}", json!({"prefix_identity":identity}));
             ExitCode::SUCCESS
         }
         Err(_) => ExitCode::from(2),
@@ -311,7 +311,7 @@ fn authenticate_snapshot(root: &Dir, record: &Record) -> Result<(), String> {
 /// The cleanup a handoff deferred (see `defer_after_handoff`) is done now: say so.
 fn report_swept(removed: &[PathBuf]) {
     if removed.iter().any(|path| path.starts_with("bin")) {
-        eprintln!("Old program image cleanup finished (deferred from the previous update).");
+        errln!("Old program image cleanup finished (deferred from the previous update).");
     }
 }
 

@@ -391,7 +391,7 @@ pub(crate) fn quiesce_for_uninstall(
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.is_empty() || args == ["--help"] {
-        print!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
+        out!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
