@@ -33,6 +33,8 @@ pub(super) fn watch(user_root: &Path) -> Watch {
     let (stop, stopped) = mpsc::channel::<()>();
     let user_root: PathBuf = user_root.to_path_buf();
     thread::spawn(move || loop {
+        // Notices an app's hook could not send, such as one without the bot token (OV170-445).
+        tools::send_pending(&user_root, now());
         check(&user_root, now(), tools::notify_stored);
         tools::notify_passed_resets(&user_root, now());
         match stopped.recv_timeout(Duration::from_secs(WATCH_SECONDS)) {

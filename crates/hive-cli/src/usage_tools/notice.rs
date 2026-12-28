@@ -10,6 +10,9 @@
 //! Only measured values are announced: a missing or old value, or a monitor error, never is.
 //! The claim is written before the send, so two writers never both send. The record outlives the
 //! monitor, and fields of a later build are ignored instead of discarding the record.
+//! A notice that did not reach Discord waits in the record (OV170-445): an app's hook may have no
+//! bot token while the monitor has one. Whoever takes it next removes it before sending, and it is
+//! dropped once its value is too old to be news.
 use super::reading::{
     self, follows, refilled, same_period, Limit, LimitReading, ToolReading, NEW_PERIOD_SECONDS,
 };
@@ -26,6 +29,20 @@ const MAX_STATE_BYTES: usize = 16 * 1024;
 const MAX_PERIODS: usize = 8;
 /// A value older than this names its measuring time in the notice.
 const NAME_TIME_AFTER_SECONDS: u64 = 5 * 60;
+/// Unsent notices kept per tool, so the record stays within [`MAX_STATE_BYTES`].
+const MAX_PENDING: usize = 3;
+/// A refused or lost delivery is not tried again sooner than this.
+const RETRY_AFTER_SECONDS: u64 = 60;
+
+/// A notice that did not reach Discord yet.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(super) struct Pending {
+    pub(super) text: String,
+    /// From this time on it is old news and is dropped.
+    pub(super) expires_at: u64,
+    #[serde(default)]
+    pub(super) not_before: u64,
+}
 
 /// The last value seen for one limit.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -54,6 +71,8 @@ pub(super) struct ToolNoticeState {
     /// Limits whose passed reset time was announced; the new value is not news any more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) reset_told: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pending: Vec<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) outcome: Option<String>,
 }
@@ -304,8 +323,9 @@ fn claim<T>(
         let mut bytes = serde_json::to_vec(&state).ok()?;
         bytes.push(b'\n');
         match root.publish_runtime(&path, &snapshot, &bytes) {
-            Ok(_) => return due,
-            Err(crate::run::AdapterError::Conflict(_)) => {}
+            Ok(true) => return due,
+            // `false`: another process wrote these very bytes first, so the claim is its own.
+            Ok(false) | Err(crate::run::AdapterError::Conflict(_)) => {}
             Err(_) => return None,
         }
     }
@@ -341,12 +361,13 @@ pub(crate) fn record_with<S>(
     user_root: &Path,
     stored: &ToolReading,
     now: u64,
-    send: S,
+    mut send: S,
 ) -> Option<NotificationOutcome>
 where
     S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
 {
     let (config, tool) = selected(user_root, &stored.tool)?;
+    send_pending_with(user_root, now, &mut send);
     let kept = super::with_omitted_crossings(&config, user_root, stored, now);
     let _ = reading::write(user_root, &kept, now);
     // A newer value of another session is stored: this one is no news (OV170-332).
@@ -367,11 +388,24 @@ fn selected(user_root: &Path, tool: &str) -> Option<(UserSetupConfig, SelectedHo
         .then_some((config, tool))
 }
 
+/// A notice about a value measured at `measured_at`: news as long as that value is.
+fn news_until(text: String, measured_at: u64, now: u64) -> Pending {
+    Pending {
+        text,
+        expires_at: measured_at
+            .min(now)
+            .saturating_add(reading::STALE_AFTER_SECONDS),
+        not_before: 0,
+    }
+}
+
+/// Send each notice and keep the ones that did not arrive for a later try.
 fn post<S>(
     config: &UserSetupConfig,
     user_root: &Path,
     tool: SelectedHost,
-    texts: &[String],
+    notices: Vec<Pending>,
+    now: u64,
     mut send: S,
 ) -> Option<NotificationOutcome>
 where
@@ -379,12 +413,69 @@ where
 {
     let discord = &config.usage_monitor.discord;
     let channel = discord.channel_for(crate::user_setup::DiscordCategory::UsageMonitor);
-    let outcome = texts
-        .iter()
-        .map(|text| send(discord.enabled, channel, text))
-        .last()?;
+    let mut unsent = Vec::new();
+    let mut last = None;
+    for mut notice in notices {
+        let outcome = send(discord.enabled, channel, &notice.text);
+        last = Some(outcome);
+        notice.not_before = match outcome {
+            // Another process of this user may have the token.
+            NotificationOutcome::MissingBotToken | NotificationOutcome::InvalidBotToken => 0,
+            NotificationOutcome::DeliveryFailed => now.saturating_add(RETRY_AFTER_SECONDS),
+            // Sent, or Discord notices are not set up: nothing waits.
+            NotificationOutcome::Sent
+            | NotificationOutcome::Disabled
+            | NotificationOutcome::ChannelNotConfigured
+            | NotificationOutcome::InvalidChannelId => continue,
+        };
+        unsent.push(notice);
+    }
+    if !unsent.is_empty() {
+        let _ = claim(user_root, tool, |entry| {
+            entry.pending.extend(unsent.iter().cloned());
+            let extra = entry.pending.len().saturating_sub(MAX_PENDING);
+            entry.pending.drain(..extra);
+            Some(())
+        });
+    }
+    let outcome = last?;
     record_outcome(user_root, tool, outcome);
     Some(outcome)
+}
+
+/// Send the notices that wait from an earlier try, taking each one before it is sent.
+pub(crate) fn send_pending_with<S>(user_root: &Path, now: u64, mut send: S)
+where
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
+{
+    let Some(config) = load_config(user_root) else {
+        return;
+    };
+    if !config.usage_monitor.projection_enabled() {
+        return;
+    }
+    for tool in TOOLS {
+        if !config.selected_hosts.contains(&tool) {
+            continue;
+        }
+        let due = claim(user_root, tool, |entry| {
+            entry.pending.retain(|notice| notice.expires_at > now);
+            let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut entry.pending)
+                .into_iter()
+                .partition(|notice| notice.not_before <= now);
+            entry.pending = later;
+            Some(due).filter(|due| !due.is_empty())
+        });
+        if let Some(due) = due {
+            post(&config, user_root, tool, due, now, &mut send);
+        }
+    }
+}
+
+pub(crate) fn send_pending(user_root: &Path, now: u64) {
+    if !crate::display_options::quiet() {
+        send_pending_with(user_root, now, production_send);
+    }
 }
 
 fn notify_from_config<S>(
@@ -414,8 +505,29 @@ where
         korean,
     )
     .map(|advice| advice.short());
-    let texts = messages(tool, &news, &floors, stored, now, korean, advice);
-    post(config, user_root, tool, &texts, send)
+    // A floor notice is also old news once a limit it names was reset.
+    let period_end = news
+        .low
+        .iter()
+        .filter_map(|crossing| stored.limit(crossing.limit))
+        .map(|current| current.resets_at_unix_seconds)
+        .filter(|at| *at != 0)
+        .min();
+    let has_reset = !news.reset.is_empty();
+    let notices = messages(tool, &news, &floors, stored, now, korean, advice)
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let mut notice = news_until(text, stored.observed_at_unix_seconds, now);
+            // The reset text comes first; every other text names a reached floor.
+            if !(has_reset && index == 0) {
+                notice.expires_at =
+                    period_end.map_or(notice.expires_at, |end| notice.expires_at.min(end));
+            }
+            notice
+        })
+        .collect();
+    post(config, user_root, tool, notices, now, send)
 }
 
 /// Judge a value that is already stored, without writing it again (OV170-251). It shares the
@@ -465,7 +577,8 @@ where
         });
         if let Some(windows) = due {
             let text = text::reset_time_passed(tool.as_str(), &windows, korean(&config));
-            post(&config, user_root, tool, &[text], &mut send);
+            let notice = news_until(text, now, now);
+            post(&config, user_root, tool, vec![notice], now, &mut send);
         }
     }
 }
