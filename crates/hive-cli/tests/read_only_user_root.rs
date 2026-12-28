@@ -257,6 +257,66 @@ fn every_registry_command_is_classified() {
     assert!(gone.is_empty(), "not in the registry: {gone:?}");
 }
 
+/// OV170-449: Codex's Windows sandbox may list the user folder but not open it the usual way, and
+/// may not write there either. Reading commands answer as on an ordinary folder.
+#[cfg(windows)]
+#[test]
+fn every_read_command_answers_on_a_user_root_that_only_lists() {
+    let computer = Computer::new();
+    let ordinary: Vec<_> = READS.iter().map(|(line, _)| computer.run(line)).collect();
+    let Some(denied) = computer.deny() else {
+        return;
+    };
+    let restricted = deny::ListOnly::new(&computer.path("home"));
+    let mut wrong = Vec::new();
+    for ((line, _), (exit, value)) in READS.iter().zip(&ordinary) {
+        let (refused_exit, refused) = computer.run(line);
+        if (refused_exit, code(&refused)) != (*exit, code(value)) {
+            wrong.push(format!(
+                "{line}: {exit:?} {} became {refused_exit:?} {refused}",
+                code(value)
+            ));
+        }
+    }
+    let output = computer
+        .command("session id --host codex")
+        .output()
+        .expect("run Hive");
+    let notices = String::from_utf8_lossy(&output.stderr);
+    drop(restricted);
+    drop(denied);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(notices.is_empty(), "{notices}");
+}
+
+/// The narrower open never follows a user folder that is a link.
+#[cfg(windows)]
+#[test]
+fn a_linked_user_root_stays_refused() {
+    let computer = Computer::new();
+    let junction = computer.path("linked-home");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(computer.path("home"))
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("mklink runs");
+    assert!(made.success(), "mklink /J");
+    let line = "knowledge retrieve --target {p} --query pnpm --user-root {linked}";
+    let refused = |computer: &Computer| {
+        let (exit, value) =
+            computer.run(&line.replace("{linked}", &junction.display().to_string()));
+        assert_ne!(exit, Some(0), "{value}");
+        assert!(value.to_string().contains("no-follow"), "{value}");
+    };
+    refused(&computer);
+    let restricted = deny::ListOnly::new(&computer.path("home"));
+    refused(&computer);
+    drop(restricted);
+    std::fs::remove_dir(&junction).expect("remove the junction only");
+}
+
 struct Computer {
     folder: tempfile::TempDir,
 }
@@ -296,6 +356,18 @@ impl Computer {
     }
 
     fn run(&self, line: &str) -> (Option<i32>, Value) {
+        let mut command = self.command(line);
+        if !line.starts_with("check-target") {
+            command.args(["--output", "json"]);
+        }
+        let output = command.output().expect("run Hive");
+        (
+            output.status.code(),
+            serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
+        )
+    }
+
+    fn command(&self, line: &str) -> std::process::Command {
         let text = |name| self.path(name).display().to_string();
         let arguments = line.replace("{s}", SESSION);
         let mut command = support::hive();
@@ -309,14 +381,7 @@ impl Computer {
                     .replace("{r}", &text("shop"))
                     .replace("{e}", &text("empty"))
             }));
-        if !line.starts_with("check-target") {
-            command.args(["--output", "json"]);
-        }
-        let output = command.output().expect("run Hive");
-        (
-            output.status.code(),
-            serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
-        )
+        command
     }
 
     fn ok(&self, line: &str) {

@@ -340,12 +340,13 @@ fn open_custom(path: &Path, create: bool) -> Result<Option<Dir>, InstallError> {
             path.display()
         )));
     };
-    let parent = Dir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-        InstallError::Conflict(format!(
+    let parent =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+            InstallError::Conflict(format!(
             "cannot open the folder that holds the backup folder {}; nothing was changed: {error}",
             path.display()
         ))
-    })?;
+        })?;
     parent.open_dir_nofollow(name).map(Some).map_err(|error| {
         InstallError::Conflict(format!(
             "the backup folder {} must be a folder, not a link; nothing was changed: {error}",

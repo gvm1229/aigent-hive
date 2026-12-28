@@ -1,5 +1,7 @@
 //! A folder this process may read but not write, as in a host sandbox (OV170-396).
 
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// Refuses every write below the folder until it is dropped.
@@ -63,5 +65,66 @@ fn set(folder: &Path, deny: bool) {
     }
     if deny {
         change(folder, 0o555);
+    }
+}
+
+/// A folder this process may list but not open the usual way, as a Windows sandbox grants the
+/// user folder (OV170-449). Its permissions, extended attributes and traversal are refused; what
+/// lies below is untouched.
+#[cfg(windows)]
+#[allow(dead_code)] // other targets include this file without using it
+pub struct ListOnly(PathBuf);
+
+#[cfg(windows)]
+#[allow(dead_code)]
+impl ListOnly {
+    pub fn new(folder: &Path) -> Self {
+        let user = std::process::Command::new("whoami")
+            .output()
+            .expect("whoami runs");
+        let user = String::from_utf8_lossy(&user.stdout).trim().to_owned();
+        // S-1-3-4 is "owner rights": without it the owner keeps reading the permissions.
+        let status = std::process::Command::new("icacls")
+            .arg(folder)
+            .args(["/deny", "*S-1-3-4:(RC,REA,X)"])
+            .arg(format!("{user}:(RC,REA,X)"))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("icacls runs");
+        let restricted = Self(folder.to_owned());
+        assert!(status.success(), "icacls /deny");
+        // The rights `std` and `cap-std` ask for to read a folder.
+        assert!(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(0x0200_0000)
+                .open(folder)
+                .is_err(),
+            "the folder still opens the usual way"
+        );
+        restricted
+    }
+}
+
+/// `icacls` must read the permissions it changes, which is what is refused here, so the list is
+/// written without being read.
+#[cfg(windows)]
+impl Drop for ListOnly {
+    fn drop(&mut self) {
+        const SCRIPT: &str = r#"
+Add-Type -Namespace Hive -Name Acl -MemberDefinition '[System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern bool SetFileSecurityW(string name, uint info, byte[] descriptor);'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$list = New-Object Security.AccessControl.RawSecurityDescriptor("D:(A;OICI;FA;;;$sid)(A;OICI;FA;;;SY)")
+$bytes = New-Object byte[] $list.BinaryLength
+$list.GetBinaryForm($bytes, 0)
+if (-not [Hive.Acl]::SetFileSecurityW($env:HIVE_TEST_FOLDER, 4, $bytes)) { exit 1 }
+"#;
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+            .env("HIVE_TEST_FOLDER", &self.0)
+            .status();
+        if !status.is_ok_and(|status| status.success()) {
+            eprintln!("could not restore the permissions of {}", self.0.display());
+        }
     }
 }
