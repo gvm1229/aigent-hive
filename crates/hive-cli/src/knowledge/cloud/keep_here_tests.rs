@@ -145,11 +145,10 @@ fn keeping_the_shown_knowledge_marks_it() {
     assert_eq!(kept.code, "hive.cloud-synced", "{}", kept.message);
     assert!(two.marked(SECRET));
     assert_eq!(kept.data.unwrap()["kept_here"], 1);
-    two.forget_last_sync();
     two.run("sync --local-only upload");
+    two.run("sync");
     assert!(!two.requests().contains(SECRET));
     // Removing the mark ends the answer, so the next sync sends it.
-    two.run("sync --local-only keep");
     assert_eq!(two.keep_here(SECRET, "no").exit_code, 0);
     two.run("sync");
     assert!(two.requests().contains(SECRET));
