@@ -182,8 +182,10 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
-    // Removed options that are parsed only to refuse them with the fixed token name.
-    (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
+    // Removed options that are parsed only to refuse them with the fixed token name. The other two
+    // are arguments of git (discord/ask.rs).
+    (&["discord.rs", "discord"], &["discord"],
+     &["--token-env", "--webhook-env", "--git-common-dir", "--path-format=absolute"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),

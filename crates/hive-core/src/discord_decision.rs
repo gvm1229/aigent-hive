@@ -1,20 +1,31 @@
-//! Discord decision questions answered by one reaction on their own message (OV170-005,
-//! OV170-432): the token and id checks, the saved no-reply settings, the question record and how
-//! an answer is judged.
+//! Discord questions answered by one reaction on their own message (OV170-005, OV170-417): the
+//! token and id checks, the saved no-reply settings, the question record, its two messages and
+//! how an answer is judged.
 //!
 //! Each question is one message. Every option is one reaction emoji on that message. Only a
 //! reaction by an allowed user on that exact message counts; channel messages are never read.
 //! After the first valid answer the record is final and later reactions are ignored. With no
-//! valid reaction by the deadline, the record's no-reply action applies.
+//! valid reaction by the deadline, the saved no-reply mode applies.
+//!
+//! A record belongs to the computer that asked. Several computers may share one bot, one channel
+//! and one person: each reads only the message its own record names, and a record with another
+//! computer's mark is refused.
+//!
+//! An answer picks one option. It never approves a step that needs the user's approval.
 //!
 //! Pure data and decisions only: no I/O, no network, no host process and no provider call. The
-//! bot token stays in its environment variable; it is never part of a record.
+//! bot token stays in its environment variable and the channel id in the user's settings; neither
+//! is ever part of a record.
 
-use crate::decision::MAX_OPTION_CHARS;
+use crate::decision::discord_excerpt;
 use serde::{Deserialize, Serialize};
 
-/// Current decision-request record schema version.
-pub const DECISION_RECORD_SCHEMA_VERSION: u32 = 1;
+/// Current question record schema version.
+pub const QUESTION_RECORD_SCHEMA_VERSION: u32 = 1;
+/// Longest question and option label. A longer one is refused, never cut: a cut question could
+/// lose the part that matters.
+pub const MAX_QUESTION_CHARS: usize = 700;
+pub const MAX_LABEL_CHARS: usize = 80;
 /// Shortest and longest time a request waits for its reaction.
 pub const MIN_DECISION_TIMEOUT_SECONDS: u64 = 60;
 pub const MAX_DECISION_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -22,9 +33,10 @@ pub const MAX_DECISION_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 pub const DEFAULT_DECISION_TIMEOUT_SECONDS: u64 = 30 * 60;
 /// Most user ids whose reactions may answer.
 pub const MAX_ALLOWED_USERS: usize = 8;
-/// Reaction emojis for an approve/reject request without its own labels.
+/// The reaction that registers the person who answers (`hive discord register`).
 pub const APPROVE_EMOJI: &str = "\u{2705}";
-pub const REJECT_EMOJI: &str = "\u{274c}";
+/// Fewest options of a question.
+pub const MIN_REACTION_OPTIONS: usize = 2;
 /// Most labelled options one request may offer: one keycap each, 1️⃣ to 🔟.
 pub const MAX_REACTION_OPTIONS: usize = 10;
 /// Keycap numbers 1–10 for labelled options, in order.
@@ -41,34 +53,12 @@ const KEYCAPS: [&str; MAX_REACTION_OPTIONS] = [
     "\u{1f51f}",
 ];
 
-/// What the asker does when no valid reaction arrives in time.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TimeoutAction {
-    /// Keep working on items that do not depend on this decision.
-    #[default]
-    IndependentWork,
-    /// Stop until a person decides.
-    Pause,
-}
-
-impl TimeoutAction {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::IndependentWork => "independent-work",
-            Self::Pause => "pause",
-        }
-    }
-}
-
 /// What the user chose in setup for decision questions that get no answer in time (OV170-075).
 /// Saved as `usage_monitor.discord.no_reply_mode`; absent means [`NoReplyMode::Auto`].
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NoReplyMode {
-    /// The AI agent that asks decides per question: `pause` for important or irreversible
-    /// decisions, `independent-work` otherwise.
+    /// Other work goes on; the agent stops only when everything left depends on the answer.
     #[default]
     Auto,
     /// Every request pauses: all work holds until the answer arrives.
@@ -113,35 +103,37 @@ pub fn plausible_bot_token(value: &str) -> bool {
         })
 }
 
-/// Check a decision point's own option labels; an empty list means yes/no (✅·❌). Two to ten
-/// labels get 1️⃣–🔟; more than ten are refused, so no request ever needs a free-text reply.
+/// Check a question's option labels: two to ten, one keycap reaction each, so no question ever
+/// needs a free-text reply.
 ///
 /// # Errors
 ///
-/// Returns why the labels are refused.
-pub fn validate_point_options(labels: &[String]) -> Result<(), String> {
-    if labels.is_empty() {
-        return Ok(());
-    }
-    if !(2..=MAX_REACTION_OPTIONS).contains(&labels.len()) {
+/// Returns why the labels are refused. It never repeats a label.
+pub fn validate_labels(labels: &[String]) -> Result<(), String> {
+    if !(MIN_REACTION_OPTIONS..=MAX_REACTION_OPTIONS).contains(&labels.len()) {
         return Err(format!(
-            "a decision point needs 2 to {MAX_REACTION_OPTIONS} options (one keycap reaction each); got {}",
+            "a question needs {MIN_REACTION_OPTIONS} to {MAX_REACTION_OPTIONS} options; got {}",
             labels.len()
         ));
     }
     for (index, label) in labels.iter().enumerate() {
         let count = label.chars().count();
         if count == 0
-            || count > MAX_OPTION_CHARS
+            || count > MAX_LABEL_CHARS
             || label.trim() != label
-            || label.chars().any(|c| c.is_control() || c == '`')
+            || label.chars().any(char::is_control)
         {
             return Err(format!(
-                "option labels must be 1 to {MAX_OPTION_CHARS} characters on one line, without surrounding spaces or backticks"
+                "option {} must be 1 to {MAX_LABEL_CHARS} characters on one line, without surrounding spaces",
+                index + 1
             ));
         }
-        if labels[..index].contains(label) {
-            return Err(format!("duplicate option label: {label}"));
+        if let Some(first) = labels[..index].iter().position(|other| other == label) {
+            return Err(format!(
+                "options {} and {} are the same",
+                first + 1,
+                index + 1
+            ));
         }
     }
     Ok(())
@@ -155,22 +147,9 @@ pub struct ReactionOption {
     pub emoji: String,
 }
 
-/// Reaction options for a decision point, in the order the bot pre-attaches them: ✅ then ❌
-/// without labels, 1️⃣…🔟 with labels.
+/// The options in the order the bot adds their reactions: 1️⃣ to 🔟.
 #[must_use]
 pub fn reaction_options(labels: &[String]) -> Vec<ReactionOption> {
-    if labels.is_empty() {
-        return vec![
-            ReactionOption {
-                label: "approve".into(),
-                emoji: APPROVE_EMOJI.into(),
-            },
-            ReactionOption {
-                label: "reject".into(),
-                emoji: REJECT_EMOJI.into(),
-            },
-        ];
-    }
     labels
         .iter()
         .zip(KEYCAPS)
@@ -181,167 +160,240 @@ pub fn reaction_options(labels: &[String]) -> Vec<ReactionOption> {
         .collect()
 }
 
-/// Lifecycle of one decision request.
+/// Where the answer came from.
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnsweredBy {
+    /// An allowed person's reaction on the question's message.
+    Discord,
+    /// The person answered in the AI agent session.
+    Session,
+}
+
+/// Lifecycle of one question.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "state")]
-pub enum RequestState {
-    /// Posted; waiting for one valid reaction.
+pub enum QuestionState {
+    /// Posted; waiting for one valid reaction or a session answer.
     Waiting,
-    /// The first valid reaction answered it. Final.
+    /// The first valid answer. Final.
     Answered {
         label: String,
         emoji: String,
-        user_id: String,
-        answered_at: u64,
+        by: AnsweredBy,
+        at: u64,
     },
-    /// No valid reaction by the deadline; the no-reply path applied. Final.
-    TimedOut { action: TimeoutAction, at: u64 },
+    /// No valid reaction by the deadline. Discord no longer answers it; the session still may.
+    TimedOut { at: u64 },
+    /// Withdrawn by the session that asked. Final.
+    Cancelled { at: u64 },
 }
 
-/// The answer a person gave in the AI agent session after the request timed out and paused the
-/// work (OV170-075). Discord reactions after the deadline stay ignored.
+/// One question: which message it is and which computer asked it.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SessionAnswer {
-    pub label: String,
-    pub emoji: String,
-    pub answered_at: u64,
-}
-
-/// Durable binding of one Discord message to one decision of the work that asked.
-#[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionRecord {
+pub struct QuestionRecord {
     pub schema_version: u32,
-    /// The work that asked.
-    pub loop_id: String,
-    pub decision_id: String,
-    pub channel_id: String,
-    pub message_id: String,
+    /// Random, so two computers never share one.
+    pub question_id: String,
+    /// The random mark of the computer (its Hive user folder) that asked.
+    pub computer_id: String,
+    /// Names shown to the person who answers.
+    pub computer: String,
+    pub project: String,
+    pub question: String,
     pub options: Vec<ReactionOption>,
-    pub allowed_user_ids: Vec<String>,
+    /// The one message whose reactions are read. Empty until Discord accepted the message.
+    pub message_id: String,
+    /// [`channel_mark`] of the channel; the id itself stays in the settings.
+    pub channel_mark: String,
     pub asked_at: u64,
     pub deadline: u64,
-    pub on_timeout: TimeoutAction,
-    pub state: RequestState,
-    /// Reactions the bot placed; a missing one does not stop a person from adding it.
-    pub reactions_added: u32,
-    /// Whether the message now shows the final answer or the timeout.
-    #[serde(default)]
-    pub message_edited: bool,
-    /// The saved no-reply mode this request was asked under (OV170-075). Absent in records
-    /// from before the setting, which read as `auto`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_reply_mode: Option<NoReplyMode>,
-    /// The session answer that resumed the work paused by this request (OV170-075).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_answer: Option<SessionAnswer>,
+    pub no_reply_mode: NoReplyMode,
+    pub state: QuestionState,
+    /// Whether the message shows the state above.
+    pub message_closed: bool,
 }
 
-impl DecisionRecord {
-    /// Whether the record still accepts an answer.
+/// Tells whether a saved channel is the one a question was posted in, without storing its id.
+#[must_use]
+pub fn channel_mark(question_id: &str, channel_id: &str) -> String {
+    crate::sha256_digest(format!("{question_id}:{channel_id}").as_bytes())
+}
+
+impl QuestionRecord {
+    /// Whether a reaction may still answer.
     #[must_use]
     pub const fn waiting(&self) -> bool {
-        matches!(self.state, RequestState::Waiting)
+        matches!(self.state, QuestionState::Waiting)
     }
 
-    /// Whether all work holds while this request waits (OV170-075): every waiting request whose
-    /// no-reply action is `pause`. Holding ends when the answer arrives or the deadline passes.
-    #[must_use]
-    pub const fn holds_work(&self) -> bool {
-        self.waiting() && matches!(self.on_timeout, TimeoutAction::Pause)
-    }
-
-    /// The option a session answer names, by its label or its emoji.
+    /// The option a session answer names: its label, its emoji or its number.
     #[must_use]
     pub fn option_for(&self, choice: &str) -> Option<&ReactionOption> {
         let choice = choice.trim();
         self.options
             .iter()
             .find(|option| option.label == choice || option.emoji == choice)
+            .or_else(|| {
+                let number: usize = choice.parse().ok()?;
+                self.options.get(number.checked_sub(1)?)
+            })
     }
-}
 
-/// What one poll of the message's reactions means.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub enum PollOutcome {
-    /// The record is already final; nothing is read or changed.
-    Final,
-    /// No valid reaction yet and the deadline has not passed.
-    NoAnswer,
-    /// The first option observed with an allowed reaction answers.
-    Answered { index: usize, user_id: String },
-    /// The deadline passed without a single valid reaction.
-    TimedOut,
-}
-
-/// Decide one poll. `reactions` lists, in the order they were read (the options' order), the
-/// user ids that reacted with each option emoji on this record's own message; the caller has
-/// already removed the bot's own id. Emojis that are not options and users that are not allowed
-/// are ignored. The first option observed with an allowed reaction wins: Discord gives no
-/// reaction time, so inside one poll that is the first in option order, and across polls the
-/// earlier poll's answer is already final. A valid reaction seen at the first poll after the
-/// deadline still answers.
-#[must_use]
-pub fn evaluate(
-    record: &DecisionRecord,
-    reactions: &[(String, Vec<String>)],
-    now: u64,
-) -> PollOutcome {
-    if !record.waiting() {
-        return PollOutcome::Final;
+    /// Move to `next` when the rules allow it: a waiting question takes any end, and one that
+    /// timed out still takes the session's answer. Everything else stays as it is, so the first
+    /// answer wins. Returns whether the state changed.
+    pub fn settle(&mut self, next: QuestionState) -> bool {
+        let allowed = match (&self.state, &next) {
+            (_, QuestionState::Waiting) => false,
+            (QuestionState::Waiting, _) => true,
+            (QuestionState::TimedOut { .. }, QuestionState::Answered { by, .. }) => {
+                *by == AnsweredBy::Session
+            }
+            _ => false,
+        };
+        if allowed {
+            self.state = next;
+            self.message_closed = false;
+        }
+        allowed
     }
-    for (emoji, users) in reactions {
-        let Some(index) = record
+
+    /// The option answered by the people who pressed `emoji` on this question's own message, or
+    /// `None` when nobody among them is allowed to answer. The caller has already removed the
+    /// bot's own id from `allowed`.
+    #[must_use]
+    pub fn answer_from(
+        &self,
+        emoji: &str,
+        users: &[String],
+        allowed: &[String],
+    ) -> Option<&ReactionOption> {
+        if !self.waiting() || !users.iter().any(|user| allowed.contains(user)) {
+            return None;
+        }
+        self.options.iter().find(|option| option.emoji == emoji)
+    }
+
+    /// The lines that tell one computer's question from another's.
+    fn source_lines(&self, korean: bool) -> String {
+        let (computer, project, id) = if korean {
+            ("컴퓨터", "프로젝트", "질문 번호")
+        } else {
+            ("Computer", "Project", "Question ID")
+        };
+        format!(
+            "💻 {computer}  {}\n📁 {project}  {}\n🆔 {id}  {}",
+            discord_excerpt(&self.computer, NAME_CHARS),
+            discord_excerpt(&self.project, NAME_CHARS),
+            self.question_id
+        )
+    }
+
+    fn question_text(&self) -> String {
+        discord_excerpt(&self.question, MAX_QUESTION_CHARS)
+    }
+
+    /// Text of the question message, without the separator line every Hive message starts with.
+    #[must_use]
+    pub fn request_content(&self, korean: bool) -> String {
+        let options = self
             .options
             .iter()
-            .position(|option| option.emoji == *emoji)
-        else {
-            continue;
-        };
-        if let Some(user) = users
-            .iter()
-            .find(|user| record.allowed_user_ids.contains(user))
-        {
-            return PollOutcome::Answered {
-                index,
-                user_id: user.clone(),
-            };
+            .map(|option| {
+                format!(
+                    "{} {}",
+                    option.emoji,
+                    discord_excerpt(&option.label, MAX_LABEL_CHARS)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (question, source) = (self.question_text(), self.source_lines(korean));
+        let deadline = self.deadline;
+        let no_reply = no_reply_text(self.no_reply_mode, korean);
+        if korean {
+            format!(
+                "❓ **Aigent Hive 질문**\n\n💬 {question}\n\n{options}\n\n👆 아래 번호 하나를 눌러 답하기\n🚫 채널에 쓴 글은 답으로 읽지 않음\n⚠️ 이 답은 승인이 아님. 정식판 출시처럼 승인이 필요한 일은 세션에서 따로 승인\n\n⏳ 답할 수 있는 시각  <t:{deadline}:f>까지\n💤 답이 없으면  {no_reply}\n\n{source}"
+            )
+        } else {
+            format!(
+                "❓ **Aigent Hive question**\n\n💬 {question}\n\n{options}\n\n👆 Tap one number below to answer\n🚫 Channel messages are not read as answers\n⚠️ This answer is not an approval. A step that needs one, such as a stable release, is approved in the session\n\n⏳ Answer by  <t:{deadline}:f>\n💤 With no answer  {no_reply}\n\n{source}"
+            )
         }
     }
-    if now >= record.deadline {
-        PollOutcome::TimedOut
-    } else {
-        PollOutcome::NoAnswer
+
+    /// Text that replaces the question once it is closed; `None` while it waits.
+    #[must_use]
+    pub fn closed_content(&self, korean: bool) -> Option<String> {
+        let (title, fact) = match &self.state {
+            QuestionState::Waiting => return None,
+            QuestionState::Answered {
+                label, emoji, by, ..
+            } => (
+                match (by, korean) {
+                    (AnsweredBy::Discord, true) => "✅ **답 받음**",
+                    (AnsweredBy::Discord, false) => "✅ **Answered**",
+                    (AnsweredBy::Session, true) => "✅ **세션에서 답함**",
+                    (AnsweredBy::Session, false) => "✅ **Answered in the session**",
+                },
+                format!("{emoji} {}", discord_excerpt(label, MAX_LABEL_CHARS)),
+            ),
+            QuestionState::TimedOut { .. } => (
+                if korean {
+                    "⏱️ **시간 안에 답 없음**"
+                } else {
+                    "⏱️ **No answer in time**"
+                },
+                format!(
+                    "💤 {}\n👉 {}",
+                    no_reply_text(self.no_reply_mode, korean),
+                    if korean {
+                        "답은 이제 AI 에이전트 세션에서"
+                    } else {
+                        "Answer in the AI agent session from now on"
+                    }
+                ),
+            ),
+            QuestionState::Cancelled { .. } => (
+                if korean {
+                    "🚫 **질문 취소**"
+                } else {
+                    "🚫 **Question withdrawn**"
+                },
+                if korean {
+                    "🙅 답할 필요 없음"
+                } else {
+                    "🙅 No answer needed"
+                }
+                .to_owned(),
+            ),
+        };
+        let ignored = if korean {
+            "🔒 이후 누른 번호는 무시"
+        } else {
+            "🔒 Later taps are ignored"
+        };
+        Some(format!(
+            "{title}\n\n{fact}\n{ignored}\n\n💬 {}\n\n{}",
+            self.question_text(),
+            self.source_lines(korean)
+        ))
     }
 }
 
-/// Apply a poll outcome. Only `Answered` and `TimedOut` change a waiting record.
-pub fn settle(record: &mut DecisionRecord, outcome: &PollOutcome, now: u64) -> bool {
-    if !record.waiting() {
-        return false;
-    }
-    match outcome {
-        PollOutcome::Answered { index, user_id } => {
-            let Some(option) = record.options.get(*index) else {
-                return false;
-            };
-            record.state = RequestState::Answered {
-                label: option.label.clone(),
-                emoji: option.emoji.clone(),
-                user_id: user_id.clone(),
-                answered_at: now,
-            };
-            true
-        }
-        PollOutcome::TimedOut => {
-            record.state = RequestState::TimedOut {
-                action: record.on_timeout,
-                at: now,
-            };
-            true
-        }
-        _ => false,
+/// Longest computer and project name shown.
+const NAME_CHARS: usize = 60;
+
+const fn no_reply_text(mode: NoReplyMode, korean: bool) -> &'static str {
+    match (mode, korean) {
+        (NoReplyMode::Auto, true) => "다른 일은 계속, 남은 일이 모두 막히면 멈춤",
+        (NoReplyMode::Auto, false) => "other work goes on, and stops once all of it is blocked",
+        (NoReplyMode::Manual, true) => "세션에서 답할 때까지 모든 작업 멈춤",
+        (NoReplyMode::Manual, false) => "all work stops until you answer in the session",
+        (NoReplyMode::Independent, true) => "답이 필요 없는 일은 계속",
+        (NoReplyMode::Independent, false) => "work that does not need the answer goes on",
     }
 }
 
@@ -352,116 +404,131 @@ mod tests {
     const USER: &str = "111111111111111111";
     const OTHER: &str = "222222222222222222";
 
-    fn record() -> DecisionRecord {
-        DecisionRecord {
-            schema_version: DECISION_RECORD_SCHEMA_VERSION,
-            loop_id: "site".into(),
-            decision_id: "publish".into(),
-            channel_id: "333333333333333333".into(),
+    fn labels(count: usize) -> Vec<String> {
+        (1..=count).map(|n| format!("option {n}")).collect()
+    }
+
+    fn record() -> QuestionRecord {
+        QuestionRecord {
+            schema_version: QUESTION_RECORD_SCHEMA_VERSION,
+            question_id: "q-0123456789abcdef".into(),
+            computer_id: "c-1".into(),
+            computer: "STUDY-PC".into(),
+            project: "aigent-hive".into(),
+            question: "어느 색을 쓸까요?".into(),
+            options: reaction_options(&["파랑".into(), "초록".into()]),
             message_id: "444444444444444444".into(),
-            options: reaction_options(&[]),
-            allowed_user_ids: vec![USER.into()],
+            channel_mark: channel_mark("q-0123456789abcdef", "333333333333333333"),
             asked_at: 100,
             deadline: 1900,
-            on_timeout: TimeoutAction::IndependentWork,
-            state: RequestState::Waiting,
-            reactions_added: 2,
-            message_edited: false,
-            no_reply_mode: None,
-            session_answer: None,
+            no_reply_mode: NoReplyMode::Auto,
+            state: QuestionState::Waiting,
+            message_closed: false,
         }
     }
 
-    fn react(emoji: &str, users: &[&str]) -> (String, Vec<String>) {
-        (
-            emoji.to_owned(),
-            users.iter().map(|user| (*user).to_owned()).collect(),
-        )
+    fn answered(label: &str, by: AnsweredBy) -> QuestionState {
+        QuestionState::Answered {
+            label: label.into(),
+            emoji: "x".into(),
+            by,
+            at: 200,
+        }
     }
 
     #[test]
-    fn only_allowed_reactions_on_option_emojis_answer() {
-        let record = record();
-        assert_eq!(
-            evaluate(&record, &[react(APPROVE_EMOJI, &[OTHER])], 200),
-            PollOutcome::NoAnswer
-        );
-        assert_eq!(
-            evaluate(&record, &[react("👍", &[USER])], 200),
-            PollOutcome::NoAnswer
-        );
-        assert_eq!(
-            evaluate(&record, &[react(REJECT_EMOJI, &[OTHER, USER])], 200),
-            PollOutcome::Answered {
-                index: 1,
-                user_id: USER.into()
-            }
-        );
-        assert_eq!(
-            evaluate(
-                &record,
-                &[react(APPROVE_EMOJI, &[USER]), react(REJECT_EMOJI, &[USER])],
-                200
-            ),
-            PollOutcome::Answered {
-                index: 0,
-                user_id: USER.into()
-            }
-        );
-    }
-
-    #[test]
-    fn deadline_times_out_and_a_final_record_ignores_everything() {
+    fn only_an_allowed_person_on_an_option_emoji_answers() {
         let mut record = record();
-        assert_eq!(evaluate(&record, &[], 1900), PollOutcome::TimedOut);
-        // A valid reaction seen at the first poll after the deadline still answers.
-        assert!(matches!(
-            evaluate(&record, &[react(APPROVE_EMOJI, &[USER])], 5000),
-            PollOutcome::Answered { index: 0, .. }
-        ));
-        let outcome = evaluate(&record, &[react(APPROVE_EMOJI, &[USER])], 300);
-        assert!(settle(&mut record, &outcome, 300));
+        let allowed = [USER.to_owned()];
+        let first = record.options[0].emoji.clone();
+        let both = [OTHER.to_owned(), USER.to_owned()];
+        assert!(record.answer_from(&first, &both[..1], &allowed).is_none());
+        assert!(record.answer_from("👍", &both, &allowed).is_none());
         assert_eq!(
-            evaluate(&record, &[react(REJECT_EMOJI, &[USER])], 400),
-            PollOutcome::Final
+            record.answer_from(&first, &both, &allowed).unwrap().label,
+            "파랑"
         );
-        assert!(!settle(&mut record, &PollOutcome::TimedOut, 4000));
-        assert!(
-            matches!(&record.state, RequestState::Answered { label, .. } if label == "approve")
-        );
+        assert!(record.settle(answered("초록", AnsweredBy::Discord)));
+        assert!(record.answer_from(&first, &both, &allowed).is_none());
     }
 
     #[test]
-    fn pause_requests_hold_work_only_while_waiting_and_session_choices_match_labels_or_emojis() {
+    fn the_first_answer_wins_and_only_a_timeout_still_takes_the_session_answer() {
+        let mut first = record();
+        assert!(first.settle(answered("파랑", AnsweredBy::Discord)));
+        for late in [
+            answered("초록", AnsweredBy::Session),
+            answered("초록", AnsweredBy::Discord),
+            QuestionState::TimedOut { at: 9 },
+            QuestionState::Cancelled { at: 9 },
+            QuestionState::Waiting,
+        ] {
+            assert!(!first.settle(late));
+        }
+        assert_eq!(first.state, answered("파랑", AnsweredBy::Discord));
+
+        let mut late = record();
+        assert!(late.settle(QuestionState::TimedOut { at: 1900 }));
+        assert!(!late.settle(answered("파랑", AnsweredBy::Discord)));
+        assert!(!late.settle(QuestionState::Cancelled { at: 1901 }));
+        late.message_closed = true;
+        assert!(late.settle(answered("파랑", AnsweredBy::Session)));
+        assert!(!late.message_closed, "the message must show the new state");
+    }
+
+    #[test]
+    fn a_session_choice_is_a_label_an_emoji_or_a_number() {
         let mut record = record();
-        assert!(!record.holds_work());
-        record.on_timeout = TimeoutAction::Pause;
-        assert!(record.holds_work());
-        assert_eq!(record.option_for("approve").unwrap().emoji, APPROVE_EMOJI);
-        assert_eq!(record.option_for(REJECT_EMOJI).unwrap().label, "reject");
-        assert!(record.option_for("maybe").is_none());
-        settle(&mut record, &PollOutcome::TimedOut, 2000);
-        assert!(!record.holds_work());
-        // Old records without the new fields read and write unchanged.
-        let json = serde_json::to_string(&record).unwrap();
-        assert!(!json.contains("no_reply_mode") && !json.contains("session_answer"));
+        for choice in ["초록", " 초록 ", "2", "2\u{fe0f}\u{20e3}"] {
+            assert_eq!(record.option_for(choice).unwrap().label, "초록", "{choice}");
+        }
+        for choice in ["0", "3", "빨강", "", "-1"] {
+            assert!(record.option_for(choice).is_none(), "{choice}");
+        }
+        // A label that is itself a number means that label.
+        record.options = reaction_options(&["2".into(), "1".into()]);
+        assert_eq!(record.option_for("2").unwrap().emoji, "1\u{fe0f}\u{20e3}");
     }
 
     #[test]
-    fn labels_use_keycaps() {
-        let yes_no = reaction_options(&[]);
-        assert_eq!(
-            yes_no.iter().map(|o| o.emoji.as_str()).collect::<Vec<_>>(),
-            [APPROVE_EMOJI, REJECT_EMOJI]
-        );
-        let options = reaction_options(&["small".into(), "medium".into(), "large".into()]);
-        assert_eq!(options[2].emoji, "3\u{fe0f}\u{20e3}");
-        assert!(validate_point_options(&["only".into()]).is_err());
-        let ten: Vec<String> = (1..=10).map(|n| format!("option {n}")).collect();
-        assert!(validate_point_options(&ten).is_ok());
-        assert_eq!(reaction_options(&ten)[9].emoji, "\u{1f51f}");
-        let eleven: Vec<String> = (1..=11).map(|n| format!("option {n}")).collect();
-        assert!(validate_point_options(&eleven).is_err());
+    fn messages_name_the_computer_and_project_and_say_an_answer_is_no_approval() {
+        let mut record = record();
+        for (korean, approval) in [(true, "승인이 아님"), (false, "not an approval")] {
+            let text = record.request_content(korean);
+            for part in ["STUDY-PC", "aigent-hive", "q-0123456789abcdef", approval] {
+                assert!(text.contains(part), "{part}: {text}");
+            }
+            assert!(!text.contains("333333333333333333"), "{text}");
+            assert!(record.closed_content(korean).is_none());
+        }
+        record.question = "@everyone **bold** `x` https://a.b".into();
+        let text = record.request_content(true);
+        assert!(!text.contains("@everyone") && !text.contains("**bold**"));
+        for state in [
+            answered("파랑", AnsweredBy::Discord),
+            answered("파랑", AnsweredBy::Session),
+            QuestionState::TimedOut { at: 1 },
+            QuestionState::Cancelled { at: 1 },
+        ] {
+            record.state = state;
+            for korean in [true, false] {
+                let text = record.closed_content(korean).unwrap();
+                assert!(text.contains("🔒") && text.contains("STUDY"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn labels_use_keycaps_and_refusals_never_repeat_them() {
+        assert!(validate_labels(&labels(1)).is_err());
+        assert!(validate_labels(&labels(10)).is_ok());
+        assert_eq!(reaction_options(&labels(10))[9].emoji, "\u{1f51f}");
+        assert!(validate_labels(&labels(11)).is_err());
+        for bad in ["", " a", "a\nb", &"가".repeat(81)] {
+            assert!(validate_labels(&["ok".into(), bad.to_owned()]).is_err());
+        }
+        let twice = validate_labels(&["same".into(), "same".into()]).unwrap_err();
+        assert!(!twice.contains("same,") && twice.contains("1 and 2"));
     }
 
     #[test]

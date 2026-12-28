@@ -659,9 +659,10 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive hook --help"]),
     command("policy", Group::Advanced, "정책 평가·hook 설정", "Evaluate policy or configure hooks",
         &["evaluate", "hook", "hooks"], POLICY_OPTIONS, &["hive policy --help"]),
-    command("discord", Group::Advanced, "Discord 알림 시험·수신·답변자 등록", "Test or receive Discord notices, register answerer",
-        &["inbound", "test", "bot-check", "register"], &["--category", "--channel-id", "--fields", "--host", "--language", "--timeout", "--user-root"],
-        &["hive discord --help"]),
+    command("discord", Group::Advanced, "Discord 질문·알림 시험·답변자 등록", "Ask on Discord, test notices, register answerer",
+        &["ask", "wait", "answer", "inbound", "test", "bot-check", "register"],
+        &["--cancel", "--category", "--channel-id", "--choice", "--fields", "--host", "--id", "--language", "--option", "--question", "--timeout", "--user-root"],
+        &["hive discord ask --help"]),
 ];
 
 pub(crate) fn find(name: &str) -> Option<&'static Command> {

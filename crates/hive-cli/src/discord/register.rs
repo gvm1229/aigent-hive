@@ -128,14 +128,6 @@ pub(crate) fn result_content(user_id: Option<&str>, korean: bool) -> String {
     }
 }
 
-/// A failure that may pass on the next poll.
-const fn transient(error: BotError) -> bool {
-    matches!(
-        error,
-        BotError::Unavailable | BotError::Rejected(429 | 500..=599)
-    )
-}
-
 /// Post the message, add ✅, wait for the first person who is not the bot, then edit the
 /// message. `sleep` waits between polls; tests pass a function that only records the wait, so
 /// the elapsed time is the sum of the waits and never reads a clock.
@@ -167,7 +159,7 @@ pub(crate) fn register<B: DiscordBot>(
                     break Some(user);
                 }
             }
-            Err(error) if transient(error) => {}
+            Err(error) if error.transient() => {}
             Err(error) => return Err(RegisterError::Bot(error)),
         }
         if waited >= request.timeout {

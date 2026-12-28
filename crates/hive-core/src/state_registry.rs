@@ -457,6 +457,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         RetainDays(7),
         "worker start counts",
     ),
+    // Questions asked on Discord (OV170-417) and this computer's random mark. The longest wait is
+    // one day. A lost mark only means that open questions are answered in the session.
+    derived(
+        ".hive/runtime/discord-questions/",
+        StartEmpty,
+        RetainDays(7),
+        "Discord questions",
+    ),
     // Discord slot dashboard (OV170-169): the message ID, owning generation, edit sequence and
     // last state. Display only; a damaged file starts empty and the next edit posts a new message.
     derived(
@@ -662,6 +670,14 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         "",
         RetainDays(7),
         "worker start counts",
+    ),
+    // Only the question records (`q-…`); the computer's mark stays.
+    target(
+        Base::HiveRoot,
+        ".hive/runtime/discord-questions",
+        "q-",
+        RetainDays(7),
+        "Discord question",
     ),
     target(
         Base::HiveRoot,
