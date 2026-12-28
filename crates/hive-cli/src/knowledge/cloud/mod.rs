@@ -19,9 +19,6 @@
 //! `join` finds the copy of another computer, `computers` shows, adds and removes the computers
 //! that share it, and `local_only` asks about knowledge the others do not have (OV170-281).
 //! `settings` shares the settings that follow the user, after the user agreed (OV170-283).
-//!
-//! `project_identity` reads what identifies a project folder and `same_project` connects it with
-//! the same project of another computer, or asks (OV170-411).
 
 mod auto;
 mod command;
@@ -37,10 +34,8 @@ mod mongodb_access;
 mod mongodb_program;
 mod neon;
 mod official_cli;
-mod project_identity;
 mod questions;
 mod record;
-mod same_project;
 mod settings;
 mod store;
 mod supabase;
@@ -54,7 +49,6 @@ pub(crate) use command::{
     save_join_answer, setup_offer,
 };
 pub(crate) use cost::CloudProvider;
-pub(crate) use project_identity::evidence as project_evidence;
 pub(crate) use record::JoinAnswer;
 
 #[cfg(test)]

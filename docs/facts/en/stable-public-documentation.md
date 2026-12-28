@@ -9,12 +9,12 @@ summary: "A manifest and release gates keep ordinary user documentation on the c
 tags: [documentation, release, stable]
 aliases: ["public stable docs"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:47f42c3f6ffa17deff78a646d1610a6a117622bf20a468e86860d59f23e8e431"
-  - "repo:.github/workflows/release.yml#sha256:2ca38d9eac4b31b8d8f58ecac5db27700d7eb78f3d87c1375f4a45f9c07ac156"
-  - "repo:README.md#sha256:1e9669bc1cddf0ebbe5d87072a24d7f571ad76701617f79de4b65e669a73c89a"
+  - "repo:.github/workflows/release-publish.yml#sha256:cfd15747e28c3cb09394c61d079d363a45f6a0d43a6fbeb68a04c3717c00fc04"
+  - "repo:.github/workflows/release.yml#sha256:a9c1a8818c89eb9f2f9829ed5273644d7167c0c256e0df77ff645743e75214d5"
+  - "repo:README.md#sha256:6bc3dc594e92ac62b817eae9a19bea6b52038c1729a41986cb382a1fb55add97"
   - "repo:docs/public-stable-release.json#sha256:45913c2779432631e5873c9f9f221c76673fea90a878a05cb5fee827aaf46474"
   - "repo:scripts/check-public-stable-docs.py#sha256:1b0ff65b6c7b7d37fd45554d2465885515ab5f9f06c6f3f46a0c08b99d5a89f9"
-  - "repo:tests/conformance/release/test_release_notes.py#sha256:8adcec35619f4e934ca20bc314da6dd34f5d1babdb983122fff430284cf28e8d"
+  - "repo:tests/conformance/release/test_release_notes.py#sha256:d7afdeee682d9a2ca15244b7feca90e399d0131c5980a163de5244190580b20e"
 links: [product-purpose, release-verification]
 reviewed_revision: "git:c5b13bc26c4b2485dcad7509bc8590f97d0831fe"
 status: active

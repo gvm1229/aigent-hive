@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_historical_base#sha256:f862afeb71965129d43dce64e232d528ab8182b0e84992675dbaa9bbdd515fa0"
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:render_override_ledger#sha256:174a52fcec6ce9c1427219913d93acada22a950b2c1fe8bf567bd1b1c17fe715"
   - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:d50849b30d05a4e931b3ffc9cf946cbc1a38969099758d72ace241f3a16e48f9"
-  - "repo:crates/hive-render/src/lib.rs#fn:frozen_project_base_0_8_or_0_9#sha256:8129a22287a7f87eba344bca5985d6e26e94f6f15d9a25396695d0a06617bddd"
+  - "repo:crates/hive-render/src/lib.rs#fn:frozen_project_base_0_8_or_0_9#sha256:e1ede807fe0ba4aa2f73407875489cc206a522748b3e0559f31fec3be8e48df6"
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:requires_full_historical_project_base#sha256:cf5ea83a2a4e060cbc21da4aa7615940a0828e9c588511f157bff8921777a278"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"

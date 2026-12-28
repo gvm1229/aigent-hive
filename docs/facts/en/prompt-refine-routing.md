@@ -9,7 +9,7 @@ summary: "Explicit prompt authoring requires execution approval; ambiguous work 
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:de09f363a4c16c429ae7689f8e1a280045ddf3c30e8c1d2e10227be7c796581d"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:531030171abb0156b3360a2850d3a648e2c8182db95587e6be4cf541d0a5dabc"
   - "repo:crates/hive-projection/src/lib.rs#sha256:b507a71b1f600ff3caeedd641efd263101de3084c853724dd213a6a9a557147b"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475"
 links: [orchestration-ownership, skill-routing]
@@ -19,12 +19,12 @@ status: active
 
 # Prompt Refine Approval Routing
 
-Explicit prompt authoring uses `refine-only`. Delivering the prompt completes that writing task;
-`awaiting-approval` refers only to later execution. A local hash of the authored text is allowed,
-but project inspection, writes, memory capture, and task execution remain outside refinement.
-Explicit same-request run intent or later exact approval authorizes execution.
+Explicit prompt authoring uses `refine-only`; delivering the prompt completes it.
+`awaiting-approval` refers only to later execution. A local hash of the text is allowed; project
+inspection, writes, memory capture and task execution are not. Run intent in the same request or a
+later exact approval authorizes execution.
 
-Ambiguous ordinary work keeps `RunWork` and the host-native route, not automatic Skill
-activation. The user guidance intake check (OV170-076 S20) asks only about a doubtful or
-unclear meaning and replaces the earlier optional refinement suggestion; once the meaning is
-clear, only actions marked as needing approval are asked. No prompt-classifier hook is introduced.
+Ambiguous ordinary work keeps `RunWork` and the host route, without automatic Skill activation.
+The intake check (OV170-076 S20) asks about a doubtful or unclear meaning and, from 0.17.0, before
+a change that seems to reverse an earlier user decision. Then only actions marked as needing
+approval are asked. No prompt-classifier hook exists.

@@ -9,7 +9,7 @@ summary: "Fable 검토 요청의 관리자 원문 인용과 소유자 판단, �
 tags: [directives, review]
 aliases: []
 sources:
-  - "repo:.agents/directives/references/agent-delegation.md#sha256:10b0cb87d7fcf4e153226a4cbc477fa9d9435726ae7ec235267f71c5315af349"
+  - "repo:.agents/directives/references/agent-delegation.md#sha256:a78897c4ba69ce3f29253a9c4348233d05cf00fcf7b72e3b1e4ac4af14141a88"
 links: [agent-directive-ownership]
 reviewed_revision: "git:23107415bcc1287ae88d92fdee2d303e732ef0a6"
 status: active

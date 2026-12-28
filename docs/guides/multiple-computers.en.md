@@ -223,12 +223,6 @@ The answer applies to every connected computer.
 4. Decide later (nothing changes now)
 ```
 
-### The same project on several computers
-
-- Hive recognizes clones of the same Git repository, also in folders with another place or name, and shares their knowledge. This starts after every computer has the updated Hive and synced once
-- When it is not certain, as with a fork, a copy, a repository with a new address or a folder without Git, Hive asks once whether it is the same project. Until the answer, the knowledge stays apart
-- The repository address is neither stored nor sent. Hive compares fingerprints only
-
 ## Match the settings
 
 - Shared: language, about you, persona, Skills, usage thresholds, Discord channel numbers and a few more

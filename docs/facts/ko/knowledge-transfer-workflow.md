@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_transfer_import#sha256:4a4b4e799f74136fea7f60cf6f1a7c95ae62976c0367a9ec3065e9b1ab78e362"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_transfer_merge#sha256:2404d2e1cd65fcd86f2fdab0ee526dfdc18274b00030099472a30ca9b6345fbc"
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
-  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:168ca2bcdd24c489beb2466e19a0cdb6f16549c9a91b172c276911fa9790af54"
+  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:9caeb544495784b119ca6e6e166f694bf639a1c033612a847576d644e20df584"
   - "repo:docs/guides/knowledge-transfer.md#sha256:fddc8a5fe9061be13edb3258b3b33c2c52f0d47f53d526d7cbfc9ae86bbe180d"
   - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:6006ff557c811d20f8e75031ebe841dab377620ea9dea61d141e850ab3837a0d"
 links: [global-knowledge-bundle-transfer, knowledge-storage]

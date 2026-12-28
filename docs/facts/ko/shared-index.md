@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge.rs#fn:acquire_shared_operation_lock#sha256:852f903002eadea5dcd0c10f454dea7400353b9a4e7573cb6bfc637887a1e01b"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:finish_shared_mutation#sha256:501232d67d2a1d04fc0910e97ea4ea6e4c0b68ff73b9ea857834f4f6512706e3"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_ingest#sha256:071ca05fb4411b19b32520c6bd34003cd5e73df30ec1081e60c1398b5d9d280a"
-  - "repo:crates/hive-wiki/src/lib.rs#sha256:a0fbd2416ab653bee4223b4d23d866d0f3f2962f46c166fa08b416e320d39697"
+  - "repo:crates/hive-wiki/src/lib.rs#sha256:dcb1353833b00a77be3b782a15916bc1f0c2d662f2e942c99b3c89415270cd66"
   - "repo:crates/hive-wiki/src/store.rs#fn:acquire_shared_operation_lock#sha256:71046b60f6753bb233c2935c10984843a505fe9e8c2abad6d9bf42705760cd23"
   - "repo:crates/hive-wiki/src/store.rs#fn:publish_rebuild_locked#sha256:328b1fa51acdc728434a872bd937e267b78a59cc18bc59bc5b3780ce42f56512"
   - "repo:crates/hive-wiki/src/store.rs#fn:rebuild#sha256:db8a6db53148b22baa91f8122285118975d1d50ce74e2017a6d4dcf595b0017c"

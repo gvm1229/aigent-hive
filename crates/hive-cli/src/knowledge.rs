@@ -5,7 +5,7 @@ use remember::run_remember;
 mod cloud;
 pub(crate) use cloud::{
     compare_again as cloud_compare_again, copy_possible as cloud_copy_possible,
-    human as cloud_human, join_answer, pending_join, project_evidence, save_join_answer,
+    human as cloud_human, join_answer, pending_join, save_join_answer,
     session_start as cloud_session_start, setup_offer as cloud_offer, CloudProvider, JoinAnswer,
 };
 mod host_memory;

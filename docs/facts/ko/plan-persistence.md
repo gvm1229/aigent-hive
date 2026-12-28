@@ -10,7 +10,7 @@ tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
   - "repo:.agents/directives/04-documentation-state.md#sha256:798e2138c299eab89cc2b4ad34b64c3873cc46da336ef8404488dd88d146e9b7"
-  - "repo:.agents/directives/references/planning-contract.md#sha256:8eb39afed11ed33ae1e72aaa94b1c3daceed53d92defa438e999187af00571ea"
+  - "repo:.agents/directives/references/planning-contract.md#sha256:a344f2802af429cba6983e98149fd84e9902eae6b28248db01ff5bf399aba2b4"
   - "repo:docs/plans/README.md#sha256:92ade385fccf02a8a30cc13030131f65488bc06b1d503195f9c1cf4559817faf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [automated-user-handoff, source-development]

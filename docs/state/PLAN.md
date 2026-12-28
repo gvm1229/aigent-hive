@@ -1,19 +1,19 @@
 # Aigent Hive 활성 계획
 
-> Revision: 543
+> Revision: 544
 > 기준일: 2026-12-28
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
 > 공개 시험: `0.17.0-test.38`(Windows PC 설치 완료, 맥은 `0.17.0-test.37`)
-> 다음 공개 시험: `0.17.0-test.39`(결함 수정과 `hive loop` 삭제) → 40번(믿고 맡기기) → 41번(최종 후보)
+> 다음 공개 시험: `0.17.0-test.39`(결함 수정, `hive loop` 삭제, 마무리 알림) → 40번(믿고 맡기기) → 41번(최종 후보)
 > 정식판 목표: 2027-01-02(한국 시각). 품질 우선, 승인은 별도
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
 
-- [믿고 맡기기](../plans/active/0.17.0-trusted-workflow.md): 앱 기능 우선, 작업 방식 설정, `hive loop` 삭제. 지킬 약속은 [목표 문서](../architecture/trusted-workflow.md)(2026-12-28 문구 승인)
-- [자율 루프](../plans/active/0.17.0-autonomous-loop.md): 삭제 예정인 루프의 기록과 0.16.0에서 넘어온 항목
+- [믿고 맡기기](../plans/active/0.17.0-trusted-workflow.md): 앱 기능 우선, 작업 방식 설정, 루프 삭제. 지킬 약속은 [목표 문서](../architecture/trusted-workflow.md)(2026-12-28 문구 승인)
+- [자율 루프](../plans/active/0.17.0-autonomous-loop.md): 삭제한 루프의 기록과 이월 항목
 - [하위 기능 역할 재배치](../plans/active/0.17.0-subfunctions-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
 - [자율 진행·정리 Skill·브라우저](../plans/active/0.17.0-skills-browser.md): `autonomous-workflow`, `ai-slop-cleaner`, 브라우저 선택, 상류 원본 동기화
 - [전역 업데이트로 프로젝트 맞추기](../plans/active/0.17.0-project-sync.md): 전역 Hive만 갱신하면 `.hive/`가 있는 프로젝트가 따라옴. Hive 없는 프로젝트는 영원히 수동
@@ -24,7 +24,7 @@
 - [업데이트 경로 감사 결함](../plans/active/0.17.0-update-path-audit.md): 0.8.0–0.16.1 → 0.17.0 정적 감사(#407)에서 검증된 결함 24건, 결함 1–9는 정식판 전 필수
 - [갱신 실패 안내](../plans/active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬, 계획 밖 변경 등록
 - [전역 지식 오염 방지·고정 규칙 전달](../plans/active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 차단, 고정 규칙을 요청마다 전달, 이전 결정을 뒤집기 전 질문
-- [자율 루프 자동 재개와 이름 변경](../plans/active/0.17.0-loop-resume-rename.md): 삭제 예정인 루프의 기록
+- [자율 루프 자동 재개와 이름 변경](../plans/active/0.17.0-loop-resume-rename.md): 삭제한 루프의 기록
 - [orchestrator](../plans/active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill, [소스 Skill과 지침](../plans/active/0.17.0-orchestrator-source.md), [서명된 모델 표](../plans/active/0.17.0-model-table.md), [사용량 모니터 auto 방식](../plans/active/0.17.0-usage-auto.md).
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - 정식판 조건에서 제외(유지관리자 2026-12-26): `OV170-243`, `OV170-270`, `OV170-351`만. 이유: `main` 병합 뒤에만 확인 가능. 0.17.0 정식판 뒤에 완료, 대상 버전 `0.17.1`

@@ -9,7 +9,7 @@ summary: "In-process activation faults are scoped to their owning Rust test thre
 tags: [release, test, update]
 aliases: ["activation fault scope"]
 sources:
-  - "repo:crates/hive-render/src/activation.rs#sha256:33b2d062ff0344069aff6fe9bf682f3fd1f69043903a3a5755649df729d9e18f"
+  - "repo:crates/hive-render/src/activation.rs#sha256:e814e4082bfb462967832bb69ec798c9cc88cb8f2a6502e286af351eea4bdc3e"
   - "repo:crates/hive-render/src/lib.rs#fn:activation_fault_scope_is_limited_to_the_owning_test_thread#sha256:8d70178afcba340e455c1904e3b1cddd8896a7c15034ed2a718d6b748396cb70"
   - "repo:crates/hive-update/src/transaction.rs#sha256:97b476a3b423b5bfa726426f5f6c23a1cb11acec99805b6112c9ab1c56c4dee4"
 links: [test-distribution]

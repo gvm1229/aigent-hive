@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/usage.rs#fn:receive_output#sha256:f3de02e0abfaa155ce8cf85d540362b3981cbc9128d00ea869dda5baf2de618e"
   - "repo:crates/hive-cli/src/usage.rs#fn:spawn_bounded_reader#sha256:2c24ec9a951a6a53845bad20bbf954bd5f32473081898f02ffb83a37e06ae273"
   - "repo:crates/hive-cli/src/user_install.rs#fn:activation_commands#sha256:84fbcfdbc85c8050f753fd7db254192539695333cdfcd021573ddb63bac8a857"
-  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:51568bb91ebd4880baf7aba6c35d08bc80deb8ded93f8ba886c2b997d4a1775f"
+  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:27367d3de7c8840b604d824531e6af11fd815e180db0c9cee377c1a0c346f5ae"
   - "repo:scripts/qualify-claude-user-install.py#sha256:62b3117eee1921473282a8474a7af7af2bd3757cd660789457fa99ba5c4b2e11"
   - "repo:tests/results/legacy/af6a478d5074c2d3a277.md#sha256:ff1b2012dc26150493fa439cf4eab9f546d64549640d94622d9e1ee9704ff9bd"
   - "repo:tests/results/runs/20261001T234717-11673280f355.md#sha256:72fa345ddb6e4feff83592041055cf32edb4a3bd3347cee6a5af5423328ea692"
