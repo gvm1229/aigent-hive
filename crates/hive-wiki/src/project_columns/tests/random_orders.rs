@@ -725,7 +725,14 @@ fn is_free(world: &World, known: &Known, event: &Event, index: usize) -> bool {
         return false;
     };
     let (Did::End { .. }, Some(by)) = (&event.did, by) else {
-        return true;
+        // What was erased here before the release did not leave with it.
+        return !world.events[at].past.range(index..).any(|erased| {
+            let other = &world.events[*erased];
+            other.did == Did::ErasePrivate
+                && other.text == event.text
+                && matches!(event.did, Did::Say { .. } | Did::Label { .. })
+                && world.is_own(other.who, index)
+        });
     };
     let past = &world.events[at].past;
     let erased = past.iter().copied().filter(|other| {

@@ -1065,3 +1065,89 @@ fn copies_that_each_miss_an_erasure_do_not_bring_the_words_back() {
     assert!(!all.is_alive(&one) && !all.is_alive(&two));
     assert!(!all.is_alive(&one.join(&two)), "together they know no more");
 }
+
+#[test]
+fn a_copy_that_knows_an_erasure_wins_whole() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    let own = desk.pcs[0].0.own.clone();
+    let old = desk.pcs[0].0.shared.row(&own, &x().id()).unwrap().clone();
+    let mut new = Row::new(&old.text);
+    new.knows.insert("mark".to_owned());
+    for (one, two) in [(&old, &new), (&new, &old)] {
+        assert_eq!(one.join(two), new, "the erased words are gone");
+    }
+}
+
+#[test]
+fn a_hidden_value_stays_here_unless_it_left_before() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.label(0, &x(), "subject", "a secret".into());
+    let hides = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains("secret");
+    let own = desk.pcs[0].0.own.clone();
+    let left = |columns: &Columns| {
+        let row = columns.shared.row(&own, &x().id()).unwrap();
+        row.labels["subject"].set.len()
+    };
+    let before = desk.pcs[0].0.clone();
+    desk.pcs[0].0.seal(Some(&before), &hides);
+    assert_eq!(left(&desk.pcs[0].0), 1, "cannot be called back");
+    desk.pcs[0].0.seal(None, &hides);
+    assert_eq!(left(&desk.pcs[0].0), 0);
+}
+
+#[test]
+fn an_ending_covers_every_statement_of_joined_copies() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    let own = desk.pcs[0].0.own.clone();
+    let mut other = desk.pcs[0].0.shared.clone();
+    let row = other.columns.get_mut(&own).unwrap().get_mut(&x().id());
+    let statements = &mut row.unwrap().statements;
+    let (_, said) = statements.pop_first().unwrap();
+    statements.insert("other".to_owned(), said);
+    desk.sync(0);
+    desk.clouds[0].merge(&other);
+    desk.sync(1);
+    desk.assert_screens(&[&["x"], &["x"]]);
+    desk.forget(1, &x()).unwrap();
+    desk.assert_screens(&[&["x"], &[]]);
+}
+
+#[test]
+fn what_arrived_before_the_copy_was_lost_is_not_sent_twice() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    // It arrived, but the answer of the cloud did not.
+    desk.send(0);
+    desk.pcs[0].0.lose_copy();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"]]);
+    assert_eq!(desk.rows_in_cloud(0), 1);
+}
+
+#[test]
+fn releasing_adds_to_what_the_own_column_says_already() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.label(0, &x(), "subject", "old".into());
+    let columns = &mut desk.pcs[0].0;
+    let own = columns.own.clone();
+    let public = columns.shared.row(&own, &x().id()).unwrap().clone();
+    let mut private = public.clone();
+    let (_, said) = private.statements.pop_first().unwrap();
+    private.statements.insert("new".to_owned(), said);
+    let saw = BTreeSet::new();
+    let set = BTreeMap::from([("later".to_owned(), "new".into())]);
+    private
+        .labels
+        .insert("subject".to_owned(), Values { set, saw });
+    private.labels.insert("other".to_owned(), Values::default());
+    columns.private.insert(x().id(), private);
+    columns.release(&x().id()).unwrap();
+    let row = columns.shared.row(&own, &x().id()).unwrap();
+    assert!(row.covers(&public), "nothing said before is lost");
+    assert_eq!(row.statements.len(), 1, "the new words replace the old");
+    assert_eq!(row.labels["subject"].latest("subject"), Some(&"new".into()));
+}
