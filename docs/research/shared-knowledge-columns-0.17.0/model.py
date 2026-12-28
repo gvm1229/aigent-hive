@@ -141,8 +141,10 @@ class PC:
         """Needs the network, and leaves nothing pending. A text no other computer has is only deleted here."""
         if not s.linked or f not in s.files or not s.sync() or f not in s.files: return
         if not s.public(f) and D != 'erasing-private-text-sends-its-number':
-            s.w.note(s, 'erase-here', f)
-            for k in [k for k in s.rows_ if k[0] == s.here and text(k[1]) == text(f)]: del s.rows_[k]
+            i = s.w.note(s, 'erase-here', f)
+            for k in [k for k in s.rows_ if k[0] == s.here and text(k[1]) == text(f)]:      # what it ended about the same words stays; that holds no text
+                s.rows_[k].update(tag=None, labels={}, before=False); s.rows_[k]['log'].add(i)
+                if not s.rows_[k]['ended']: del s.rows_[k]
             s.refresh(); return
         i = s.w.note(s, 'erase', f); m = s.number(); s.w.mark[m] = i; s.w.sent_number.add(text(f))
         if D == 'erasure-sent-later': s.pending.append((text(f), m)); return
@@ -254,7 +256,7 @@ def promise(w, p, known, name_of):
         e = w.events[i]
         if e['do'] == 'erase': gone.setdefault(text(e['f']), set()).add(i)
     local = [e for e in ev if e['do'] == 'erase-here' and e['who'] == p.me]
-    fine = lambda e: gone.get(text(e['f']), set()) <= e['past'] and not any(text(x['f']) == text(e['f']) and x['i'] > e['i'] and e['private'] and e['who'] == p.me and not freed(e) for x in local)
+    fine = lambda e: gone.get(text(e['f']), set()) <= e['past'] and not any(text(x['f']) == text(e['f']) and x['i'] > e['i'] and e['do'] != 'end' and e['private'] and e['who'] == p.me and not freed(e) for x in local)
     says, ends, labels = {}, {}, {}
     for e in ev:
         if e['do'] not in ('say', 'end', 'label') or not fine(e): continue

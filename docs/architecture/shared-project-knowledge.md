@@ -92,14 +92,17 @@
 - 줄의 내용
 
   ```json
-  {"schema_version":1,"n":3,"topic":"deploy.day","text":"배포는 금요일","kind":"decision","status":"user-stated",
-   "visibility":"project-private","scan":null,"tag":"9f2c61d07a3be845","former":["2b90..."],"before":false,"knows":[],
-   "ended":{"forgotten":["9f2c61d07a3be845","41d7..."],"<대신한 글의 fact>":["41d7..."]},
-   "labels":{"expires_at":{"value":"2026-12-31","id":"c07e5512aa90f3d4","saw":["7b1e..."]}}}
+  {"schema_version":1,"n":3,"text":"<내용 번호>",
+   "statement":{"tag":"9f2c61d07a3be845","fact":{"topic":"deploy.day","text":"배포는 금요일","kind":"decision",
+                "status":"user-stated","visibility":"project-private"}},
+   "former":["2b90..."],
+   "ended":{"forgotten":["9f2c61d07a3be845","41d7..."],"<대신한 글의 번호>":["41d7..."]},
+   "labels":{"expires_at":{"value":"2026-12-31","id":"c07e5512aa90f3d4","saw":["7b1e..."]}},
+   "knows":[]}
   ```
 
   - `ended`의 이름은 `forgotten`이나 대신한 글의 `fact`. 끝나지 않았으면 `ended` 생략
-  - 남의 글을 끝내기만 한 줄은 `tag`, `topic`, `text`를 생략. 남의 글의 값만 고친 줄도 같으며 `labels`만 보유
+  - 남의 글을 끝내거나 값만 고친 줄은 `statement` 생략. 빈 칸은 모두 생략. 명령 없이 온 글은 `statement`에 `before`
   - `scan`: 훑기 지식의 `scan_metadata`. 파일의 위치는 저장소 안의 상대 경로만 허용하고, 아니면 규칙 13 적용. `validate_claim`이 `scan.` 주제에 이 값을 요구하며 이 PC의 427개 가운데 86개가 해당
   - 폴더 경로와 출처의 위치는 전송 제외. 받은 지식의 `provenance`는 "다른 컴퓨터에서 받음"과 줄의 해시
   - 컴퓨터 안의 지식과의 대응: 같은 글의 지식이 여럿이면 하나라도 현재일 때 현재. `supersedes`가 여럿이면 옛 글마다 끝냄 하나. 훑기의 원본이 사라진 지식과 전역으로 옮긴 지식은 `forgotten`. 주제 이름표나 승격 상태만 바뀐 저장은 적음도 끝냄도 아님
