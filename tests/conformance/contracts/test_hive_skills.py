@@ -65,6 +65,16 @@ ORCHESTRATOR_SINGLE_DIFFERENCE = (
 # A citation of an orchestrator section in orchestrator-cloud: the exact heading in double quotes.
 SECTION_CITATION = re.compile(r'"(\d+\. [^"]+)"')
 
+# OV170-434: the one line that turns on an app's goal mode carries one command, one result and one turn limit.
+GOAL_LINE = re.compile(
+    r"/goal (?P<command>.+) exits 0, or stop after (?:<N>|[1-9]\d*) turns\.(?: (?:<document>|[\w./-]+) describes the work\.)?"
+)
+
+
+def one_condition(line: str) -> bool:
+    match = GOAL_LINE.fullmatch(line)
+    return match is not None and not re.search(r" exits \d|, | and | or ", match["command"])
+
 
 def flat_skill(root: Path, name: str) -> str:
     return " ".join((root / name / "SKILL.md").read_text(encoding="utf-8").split())
@@ -287,6 +297,80 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "When everything passes or only the user can unblock it, end the stage as rule 4 says.",
         ):
             self.assertIn(rule, flat)
+
+    def test_autonomous_workflow_sets_one_end_condition_and_uses_the_goal_mode_of_the_app(self) -> None:
+        """OV170-434: sentences only; what an agent really does is checked by the runs of OV170-439."""
+        roots = (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT)
+        relative = "autonomous-workflow/references/goal-mode.md"
+        details = (SOURCE_SKILL_ROOT / relative).read_bytes()
+        for root in roots:
+            self.assertEqual((root / relative).read_bytes(), details, root)
+        body = (SKILL_ROOT / "autonomous-workflow/SKILL.md").read_text(encoding="utf-8")
+        flat = " ".join(body.split())
+        start = flat.split("## Then set the end condition and goal mode", 1)[1].split("## Rules", 1)[0]
+        rules = flat.split("## Rules", 1)[1].split("## Limits autonomy does not remove", 1)[0]
+        reference = " ".join(details.decode("utf-8").split())
+        for text, rule in (
+            # The end condition.
+            (start, "Before the first change, write one line: **one check command, its expected result and a turn "
+                    "limit** (default 20)."),
+            (start, "Join several checks into one command; no wide condition"),
+            (start, "If no check fits, propose a small one first."),
+            (start, "[details](references/goal-mode.md)); without one, these rules alone apply"),
+            # Each app.
+            (start, "**Codex:** call `create_goal` yourself; if an unfinished goal exists, check that one instead."),
+            (start, "**Claude Code:** you cannot turn it on. In your first reply show this line for the user to send "
+                    "once, and keep working even if they never do:"),
+            (start, "**Antigravity:** show the same line, only in a conversation a person opened."),
+            (reference, "It fails while an unfinished goal exists: read that one with `get_goal`."),
+            (reference, "the desktop app is documented but unconfirmed"),
+            (reference, "Documented only, never seen in a run."),
+            (reference, "Goal mode changes no permission"),
+            # Questions and failed Hive commands.
+            (rules, "while a goal runs it only wastes turns and can end the goal as `blocked`"),
+            (rules, "If a required Hive command fails, log it, go on with all that does not depend on it and report "
+                    "it at the end; secret, safety and approval rules get no exception."),
+            # A blocked goal.
+            (rules, 'A `blocked` goal is never "done": finish the rest in the turn that brings the answer, and say '
+                    "that only the user can turn automatic continuation back on."),
+            (reference, "Codex `blocked` means unfinished, even when `codex exec` exits 0."),
+            # The last check.
+            (rules, "After your last change run the check command yourself and report its exit code; an older result "
+                    "or the app's own verdict proves nothing."),
+            (rules, 'If you would still do something in scope were the user to say only "continue", do it first.'),
+            (rules, "At the turn limit, report the work as unfinished."),
+            (rules, "the exit code from rule 7, and all that failed or is undone, skipped or unverified;"),
+            # Waiting.
+            (rules, "Before you rest, write one line: what you wait for and your next action."),
+            (reference, "| Claude Code | A background command that ends with the job, or `/loop`"),
+            (reference, "| Codex | A foreground command that blocks until the job ends |"),
+            (reference, "| Antigravity | Only the waiting the app itself offers |"),
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+    def test_the_prepared_goal_line_has_exactly_one_condition(self) -> None:
+        """OV170-434: a line with a second condition kept the judge refusing after the check had passed."""
+        body = (SKILL_ROOT / "autonomous-workflow/SKILL.md").read_text(encoding="utf-8")
+        prepared = re.findall(r"`(/goal [^`]+)`", body)
+        self.assertEqual(
+            prepared, ["/goal <command> exits 0, or stop after <N> turns. <document> describes the work."]
+        )
+        self.assertTrue(one_condition(prepared[0]))
+        reference = (SKILL_ROOT / "autonomous-workflow/references/goal-mode.md").read_text(encoding="utf-8")
+        good, bad = reference.split("\nGood:\n", 1)[1].split("\n## ", 1)[0].split("\nBad, ", 1)
+        good_lines, bad_lines = (re.findall(r"^- `(/goal [^`]+)`$", part, flags=re.MULTILINE) for part in (good, bad))
+        self.assertEqual((len(good_lines), len(bad_lines)), (2, 3))
+        for line in good_lines:
+            with self.subTest(good=line):
+                self.assertTrue(one_condition(line))
+        for line in (
+            *bad_lines,
+            "/goal python check.py exits 0.",
+            "/goal python check.py exits 0, or stop after 20 turns. TASK.md describes the work and its rules hold.",
+        ):
+            with self.subTest(bad=line):
+                self.assertFalse(one_condition(line))
 
     def test_autonomous_workflow_decides_logs_and_asks_only_at_the_end_of_the_stage(self) -> None:
         """OV170-290: obvious choices are taken and logged, the rest waits for the end, one question channel."""

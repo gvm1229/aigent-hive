@@ -57,6 +57,7 @@ BUILTIN_REFERENCE_PATHS = (
     "advisor/references/evidence.md",
     "usage-monitor/references/control.md",
     "usage-monitor/references/sensors.md",
+    "autonomous-workflow/references/goal-mode.md",
     "orchestrator/references/worker-sessions.md",
     "poseidon/references/mediation.md",
     "ai-slop-cleaner/references/code.md",
