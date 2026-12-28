@@ -16,7 +16,7 @@ use super::store::Computer;
 use crate::knowledge::optimize_apply::write_json;
 use crate::user_setup::CloudWikiPreferences;
 use hive_wiki::cloud_sync::{CloudItem, CloudState};
-use hive_wiki::project_link::{ConfirmedProject, SavedLinks};
+use hive_wiki::project_link::{ConfirmedProject, ProjectEvidence, SavedLinks};
 use hive_wiki::WikiError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -289,6 +289,9 @@ struct ProjectsOfCloud {
     waiting: BTreeSet<String>,
     #[serde(default)]
     confirmed: BTreeMap<String, ConfirmedProject>,
+    /// What identified a careful folder when it last belonged to its project.
+    #[serde(default)]
+    seen: BTreeMap<String, ProjectEvidence>,
     /// Claims that arrived from other computers.
     #[serde(default)]
     received: BTreeSet<String>,
@@ -316,6 +319,19 @@ impl ProjectNotes {
     ) -> BTreeMap<String, ConfirmedProject> {
         self.cloud(saved)
             .map_or_else(BTreeMap::new, |known| known.confirmed.clone())
+    }
+
+    pub(super) fn seen(&self, saved: &CloudWikiPreferences) -> BTreeMap<String, ProjectEvidence> {
+        self.cloud(saved)
+            .map_or_else(BTreeMap::new, |known| known.seen.clone())
+    }
+
+    pub(super) fn see(
+        &mut self,
+        saved: &CloudWikiPreferences,
+        seen: &BTreeMap<String, ProjectEvidence>,
+    ) {
+        self.cloud_mut(saved).seen.clone_from(seen);
     }
 
     pub(super) fn confirm(

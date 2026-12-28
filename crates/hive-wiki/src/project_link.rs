@@ -43,10 +43,14 @@ const MOVED: &str = "zz-hive-moved";
 const FROM: &str = "zz-hive-from-";
 /// The folder that used this collection last, as a digest of its path.
 const FOLDER: &str = "zz-hive-folder-";
+/// The user once called the folder here another project, or took it out of one. From then on
+/// evidence alone connects it in no cloud, until the user says that it is the same as some project.
+/// It names no project, connects nothing and moves nothing.
+const CAREFUL: &str = "zz-hive-careful";
 /// The cloud that the marks of this record are about, as a digest. Only [`HERE`],
-/// [`ELSEWHERE`] and [`FOLDER`] say nothing about a cloud.
+/// [`ELSEWHERE`], [`FOLDER`] and [`CAREFUL`] say nothing about a cloud.
 const CLOUD: &str = "zz-hive-cloud-";
-const LOCAL_MARKS: [&str; 3] = [HERE, ELSEWHERE, MOVED];
+const LOCAL_MARKS: [&str; 4] = [HERE, ELSEWHERE, MOVED, CAREFUL];
 const LOCAL_PREFIXES: [&str; 3] = [FROM, FOLDER, CLOUD];
 const COLLECTION_PREFIX: &str = "collection-";
 
@@ -140,6 +144,8 @@ pub struct ProjectLinks {
     pub elsewhere: bool,
     /// See [`MOVED`].
     pub moved: bool,
+    /// See [`CAREFUL`].
+    pub careful: bool,
     /// See [`FROM`].
     pub from: Option<String>,
     /// See [`FOLDER`].
@@ -193,6 +199,7 @@ impl ProjectLinks {
             HERE => self.here = true,
             ELSEWHERE => self.elsewhere = true,
             MOVED => self.moved = true,
+            CAREFUL => self.careful = true,
             _ => {
                 if let Some(rest) = alias.strip_prefix(MEMBER) {
                     let (member, value) = rest.split_at_checked(16)?;
@@ -296,6 +303,7 @@ impl ProjectLinks {
             (HERE, self.here),
             (ELSEWHERE, self.elsewhere),
             (MOVED, self.moved),
+            (CAREFUL, self.careful),
         ] {
             if set {
                 aliases.push(mark.to_owned());
@@ -323,6 +331,7 @@ impl ProjectLinks {
         let alone = Self {
             here: self.here,
             elsewhere: self.elsewhere,
+            careful: self.careful,
             folder: self.folder.take(),
             ..Self::default()
         };
@@ -330,6 +339,7 @@ impl ProjectLinks {
         Self {
             here: false,
             elsewhere: false,
+            careful: false,
             ..about
         }
     }
@@ -340,12 +350,20 @@ impl ProjectLinks {
         self.folder = Some(folder_mark(folder));
     }
 
-    /// Whether some folder of this project has one of these addresses with its history.
+    /// Whether these addresses with their history prove the same project: some folder of it has one
+    /// of them, and every folder of it says its address. One without can belong to a user who kept
+    /// it apart from just such a project ([`CAREFUL`]), so only an answer can add to that project.
     #[must_use]
-    pub fn has_key(&self, keys: &BTreeSet<String>) -> bool {
-        self.members
-            .values()
-            .any(|known| !known.keys.is_disjoint(keys))
+    pub fn proves(&self, keys: &BTreeSet<String>) -> bool {
+        self.speaks_for_all()
+            && self
+                .members
+                .values()
+                .any(|known| !known.keys.is_disjoint(keys))
+    }
+
+    fn speaks_for_all(&self) -> bool {
+        self.members.values().all(|known| !known.keys.is_empty())
     }
 
     /// Say something about `other` that counts from now on.
@@ -394,7 +412,6 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
         }
         let id = &record.collection_id;
         let mut before = links.split_cloud();
-        before.folder.clone_from(&links.folder);
         if let Some(old) = before.cloud.take() {
             let known = saved.entry(old).or_default();
             if let Some(earlier) = known.get(id) {
@@ -403,17 +420,8 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
             }
             known.insert(id.clone(), before.aliases());
         }
-        let known = saved.get(cloud);
-        let back = known.and_then(|known| known.get(id));
-        let mut back =
-            back.map_or_else(ProjectLinks::default, |aliases| ProjectLinks::read(aliases));
-        if links.here && links.folder.is_some() {
-            for (other, number) in known.map_or_else(BTreeMap::new, |known| {
-                kept_from_folder(known, id, links.folder.as_ref())
-            }) {
-                back.hear(&other, (number, ProjectAnswer::Ask));
-            }
-        }
+        let back = saved.get(cloud).and_then(|known| known.get(id));
+        let back = back.map_or_else(ProjectLinks::default, |aliases| ProjectLinks::read(aliases));
         ProjectLinks {
             // The cloud names them again. Here they would only suggest that a copy without a folder
             // still is what this cloud knows, although another cloud can have filled it since.
@@ -421,48 +429,13 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
             moved: back.moved && !links.here,
             here: links.here,
             elsewhere: links.elsewhere,
+            careful: links.careful,
             folder: links.folder,
             cloud: Some(cloud.to_owned()),
             ..back
         }
         .write(record);
     }
-}
-
-/// Projects that `folder` was kept apart from under another name than `id`, with the number of the
-/// statement. The folder can have got its present name in another cloud. The user said no about
-/// the folder, so equal evidence alone must not connect it here.
-fn kept_from_folder(
-    known: &BTreeMap<String, Vec<String>>,
-    id: &str,
-    folder: Option<&String>,
-) -> BTreeMap<String, u32> {
-    let known = known
-        .iter()
-        .map(|(id, aliases)| (id, ProjectLinks::read(aliases)))
-        .collect::<BTreeMap<_, _>>();
-    let before = known
-        .iter()
-        .filter(|(name, links)| **name != id && links.folder.as_ref() == folder)
-        .collect::<Vec<_>>();
-    let mut kept = BTreeMap::new();
-    let mut keep = |other: &String, (number, answer): (u32, ProjectAnswer)| {
-        if answer != ProjectAnswer::Same && other != id {
-            let latest = kept.entry(other.clone()).or_insert(number);
-            *latest = number.max(*latest);
-        }
-    };
-    for (name, links) in before {
-        for (other, said) in &links.answers {
-            keep(other, *said);
-        }
-        for (other, links) in &known {
-            if let Some(said) = links.answers.get(*name) {
-                keep(other, *said);
-            }
-        }
-    }
-    kept
 }
 
 /// The project records of a registry, read once, with what can connect two of them. Every
@@ -591,14 +564,17 @@ impl<'a> ProjectIndex<'a> {
                 .values()
                 .flat_map(move |mine| theirs.values().map(move |other| (mine, other)))
         };
-        if pairs().any(|(mine, other)| mine.shares_key(other)) {
+        let shared = pairs().any(|(mine, other)| mine.shares_key(other));
+        let (mine, theirs) = (&self.links[left], &self.links[right]);
+        if shared && mine.speaks_for_all() && theirs.speaks_for_all() {
             return ProjectRelation::Same;
         }
-        let close = pairs().any(|(mine, other)| {
-            let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
-            let same_name = mine.name.is_some() && mine.name == other.name;
-            !mine.roots.is_disjoint(&other.roots) || (one_without_history && same_name)
-        });
+        let close = shared
+            || pairs().any(|(mine, other)| {
+                let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
+                let same_name = mine.name.is_some() && mine.name == other.name;
+                !mine.roots.is_disjoint(&other.roots) || (one_without_history && same_name)
+            });
         if close {
             ProjectRelation::Unsure
         } else {
@@ -774,6 +750,17 @@ pub fn state(registry: &mut CollectionRegistry, own: &str, other: &str, answer: 
     {
         let mut links = ProjectLinks::of(record);
         links.say(other, answer, before);
+        links.careful = answer != ProjectAnswer::Same;
+        links.write(record);
+    }
+}
+
+/// The user said that the folder of `own` belongs to its project, so evidence counts again.
+pub fn trust(registry: &mut CollectionRegistry, own: &str) {
+    let mut records = registry.collections.iter_mut();
+    if let Some(record) = records.find(|record| record.collection_id == own) {
+        let mut links = ProjectLinks::of(record);
+        links.careful = false;
         links.write(record);
     }
 }
@@ -790,6 +777,9 @@ pub struct CloudProjects {
     /// What identifies the folder of each collection now. A folder that cannot be read now is
     /// missing.
     pub evidence: BTreeMap<String, ProjectEvidence>,
+    /// The same as of the last time a careful folder belonged to its project in this cloud. Its
+    /// entry in the cloud names no address.
+    pub seen: BTreeMap<String, ProjectEvidence>,
     /// Collections of this cloud the user or a connection confirmed for the folder here.
     pub confirmed: BTreeMap<String, ConfirmedProject>,
     /// Claims this run removed because another one records the same fact.
@@ -840,14 +830,18 @@ impl CloudProjects {
     }
 
     /// Write this computer into the links of its own project, or out of them.
-    pub(crate) fn sign(&self, id: &str, links: &mut ProjectLinks, belongs: bool) {
+    pub(crate) fn sign(&self, id: &str, links: &mut ProjectLinks, belongs: bool, careful: bool) {
         if self.member.is_empty() {
             return;
         }
         let before = self.mine(links);
         links.members.retain(|member, _| !self.is_me(member));
         if belongs {
-            let now = self.evidence.get(id).cloned().or(before);
+            let mut now = self.evidence.get(id).cloned().or(before);
+            if let Some(now) = now.as_mut().filter(|_| careful) {
+                // Without its address no computer connects it by itself, and nobody hears why.
+                now.keys.clear();
+            }
             links
                 .members
                 .insert(self.member.clone(), now.unwrap_or_default());
@@ -856,7 +850,8 @@ impl CloudProjects {
 
     /// Whether nothing proves that the folder here belongs to the project the cloud has under
     /// this collection. `last` is this computer's entry as of the last comparison, `agreed` tells
-    /// that both sides had this collection already, `apart` that they were kept apart.
+    /// that both sides had this collection already, `apart` that they were kept apart, `careful`
+    /// that evidence alone must not connect the folder.
     pub(crate) fn in_doubt(
         &self,
         id: &str,
@@ -864,6 +859,7 @@ impl CloudProjects {
         last: Option<&ProjectEvidence>,
         agreed: bool,
         apart: bool,
+        careful: bool,
     ) -> bool {
         let mine = self.mine(cloud);
         let others = self.others(cloud);
@@ -879,18 +875,32 @@ impl CloudProjects {
         if confirmed.is_some_and(|known| known.evidence == now.digest()) {
             return false;
         }
+        let theirs = ProjectLinks {
+            members: cloud
+                .members
+                .iter()
+                .filter(|(member, _)| !self.is_me(member))
+                .map(|(member, evidence)| (member.clone(), evidence.clone()))
+                .collect(),
+            ..ProjectLinks::default()
+        };
+        let proven = !careful && theirs.proves(&now.keys);
         match mine {
             Some(mine) => {
                 // Another computer with a copy of this user folder writes under the same name.
-                let foreign = last.is_some_and(|last| *last != mine) && mine != *now;
-                foreign
-                    || !(mine.still(now, &others)
-                        || others.iter().any(|other| other.shares_key(now)))
+                let same_entry = if careful {
+                    mine.roots == now.roots && mine.name == now.name
+                } else {
+                    mine == *now
+                };
+                let foreign = last.is_some_and(|last| *last != mine) && !same_entry;
+                let before = self.seen.get(id).filter(|_| careful).unwrap_or(&mine);
+                foreign || !(before.still(now, &others) || proven)
             }
             // Another computer can have brought what it knew in an earlier cloud, and another
             // folder can have the same path. Nobody says so here, so only the user can.
             None if others.is_empty() => apart || !agreed,
-            None => !others.iter().any(|other| other.shares_key(now)),
+            None => !proven,
         }
     }
 }
@@ -959,7 +969,12 @@ pub(crate) fn joined_aliases(
     if belongs || !mine.here {
         links.hear_all(&mine);
     }
-    projects.sign(&record.collection_id, &mut links, belongs && mine.here);
+    projects.sign(
+        &record.collection_id,
+        &mut links,
+        belongs && mine.here,
+        mine.careful,
+    );
     let mut aliases = cloud.to_vec();
     links.write_aliases(&mut aliases);
     aliases.retain(|alias| may_travel(alias));
@@ -1298,12 +1313,13 @@ impl RagStore {
             let times = projects.times_left(&old).saturating_add(1);
             old.left.insert(projects.member.clone(), times);
         }
-        projects.sign(from, &mut old, false);
+        projects.sign(from, &mut old, false, true);
         old.here = false;
         old.moved = false;
         old.elsewhere = true;
         old.from = None;
         new.from = None;
+        old.careful = true;
         change.set(from, &old)?;
         change.set(&to, &new)?;
         change.take_folder(from, &to, true)?;
@@ -1335,6 +1351,7 @@ impl RagStore {
         let new = ProjectLinks {
             here: old.here,
             elsewhere: old.elsewhere,
+            careful: old.careful,
             cloud: old.cloud.clone(),
             ..ProjectLinks::default()
         };
@@ -1694,6 +1711,8 @@ impl Relocation {
         }
         let (mut old_links, mut new_links) = (ProjectLinks::of(&old), ProjectLinks::of(&new));
         old_links.folder = None;
+        // This is about the folder, not about a project.
+        new_links.careful = std::mem::take(&mut old_links.careful);
         if needed {
             new_links.here = true;
             new_links.elsewhere = false;

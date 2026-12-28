@@ -351,7 +351,7 @@ fn drop_unproven(
     // What another cloud said proves nothing.
     let cloud = crate::knowledge::cloud_in_use(user_root);
     let proven =
-        |links: ProjectLinks| cloud.is_some() && links.cloud == cloud && links.has_key(&keys);
+        |links: ProjectLinks| cloud.is_some() && links.cloud == cloud && links.proves(&keys);
     matches.retain(|id| foreign(id).is_none_or(proven));
     let apart = matches.len() < known;
     let proven = matches

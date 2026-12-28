@@ -165,7 +165,7 @@ fn a_folder_belongs_to_a_cloud_project_only_with_proof_or_an_answer() {
         ("k2 r1", &[], false, true),
         ("k2 r1", &[], true, false),
     ] {
-        let found = me(now).in_doubt(id, &cloud(members), None, agreed, false);
+        let found = me(now).in_doubt(id, &cloud(members), None, agreed, false, false);
         assert_eq!(found, doubt, "{now} {members:?}");
     }
     // An answer counts for the evidence it was given for, and until the folder leaves.
@@ -176,14 +176,14 @@ fn a_folder_belongs_to_a_cloud_project_only_with_proof_or_an_answer() {
         after: 0,
     };
     mine.confirmed.insert(id.to_owned(), answer);
-    assert!(!mine.in_doubt(id, &links, None, true, true));
+    assert!(!mine.in_doubt(id, &links, None, true, true, false));
     links.left.insert(ONE.to_owned(), 1);
-    assert!(mine.in_doubt(id, &links, None, true, false));
+    assert!(mine.in_doubt(id, &links, None, true, false, false));
     // A computer that left does not come back by its address alone.
-    assert!(me("k1 r1").in_doubt(id, &links, None, true, false));
+    assert!(me("k1 r1").in_doubt(id, &links, None, true, false, false));
     // Another computer with a copy of this user folder wrote under the same name.
     let copied = cloud(&[(ONE, "k3 r1")]);
-    assert!(me("k1 r1").in_doubt(id, &copied, Some(&found("k1 r1")), true, false));
+    assert!(me("k1 r1").in_doubt(id, &copied, Some(&found("k1 r1")), true, false, false));
 }
 
 #[test]
@@ -192,12 +192,13 @@ fn marks_of_this_computer_never_travel() {
         here: true,
         elsewhere: true,
         moved: true,
+        careful: true,
         from: Some(record("b", &[]).collection_id),
         folder: Some("1".repeat(64)),
         cloud: Some("2".repeat(64)),
         ..ProjectLinks::default()
     };
-    assert_eq!(marks.aliases().len(), 6);
+    assert_eq!(marks.aliases().len(), 7);
     assert!(marks.aliases().iter().all(|alias| !may_travel(alias)));
     assert_eq!(arrived(marks.aliases(), ""), [ELSEWHERE]);
 }
@@ -211,6 +212,7 @@ fn every_cloud_keeps_its_own_marks() {
     let mut links = ProjectLinks::of(&known);
     links.cloud = Some(first.clone());
     links.here = true;
+    links.careful = true;
     links.folder = Some("3".repeat(64));
     links.from = Some(other.clone());
     links.left.insert(ONE.to_owned(), 2);
@@ -226,6 +228,7 @@ fn every_cloud_keeps_its_own_marks() {
     enter_cloud(&mut registry, &second, &mut saved);
     let alone = ProjectLinks {
         here: true,
+        careful: true,
         folder: links.folder.clone(),
         cloud: Some(second.clone()),
         ..ProjectLinks::default()
@@ -239,40 +242,70 @@ fn every_cloud_keeps_its_own_marks() {
     assert_eq!(ProjectLinks::of(&registry.collections[0]), alone);
 }
 
-/// The user kept a folder apart from a project. It then got another name in another cloud, and in
-/// the first one the answer still is about the folder.
+/// The user once said no about a folder. That stays with the folder in every cloud, never leaves
+/// this computer, and only takes proof away.
 #[test]
-fn an_answer_about_a_folder_survives_a_new_name() {
-    let (first, second) = ("1".repeat(64), "2".repeat(64));
-    let other = record("b", &[]).collection_id;
-    let place = Some("3".repeat(64));
-    let mut old = record("a", &[]);
+fn a_careful_folder_is_only_connected_by_an_answer() {
+    let place = CloudProjects {
+        member: ONE.to_owned(),
+        evidence: BTreeMap::from([("a".to_owned(), found("k1 r1"))]),
+        ..CloudProjects::default()
+    };
+    let mut own = record("a", &[]);
     let mut links = ProjectLinks {
         here: true,
-        folder: place.clone(),
-        cloud: Some(first.clone()),
+        careful: true,
         ..ProjectLinks::default()
     };
-    links.say(&other, ProjectAnswer::Different, 1);
-    links.write(&mut old);
+    place.sign("a", &mut links, true, true);
+    links.write(&mut own);
+    // Its entry says no address, as that of a folder without one.
+    assert_eq!(ProjectLinks::of(&own).members[ONE], found("r1"));
+    let sent = joined_aliases(&[], &own, &place, true);
+    assert!(!sent.iter().any(|alias| alias.contains("careful")));
+    let stranger = with("b", &[(TWO, "k1 r1")]);
+    assert_eq!(relation(&own, &stranger), ProjectRelation::Unsure);
+    // Also over a computer that shares the project of the folder and says its own address.
+    let shared = with("c", &[(ONE, "r1"), (TWO, "k1 r1")]);
+    assert_eq!(relation(&shared, &stranger), ProjectRelation::Unsure);
+    // The same name proves nothing either, on both sides.
+    let doubt = |me: &CloudProjects, members: &[(&str, &str)], careful| {
+        me.in_doubt(
+            "a",
+            &ProjectLinks::of(&with("a", members)),
+            None,
+            true,
+            false,
+            careful,
+        )
+    };
+    assert!(doubt(&place, &[(TWO, "k1 r1")], true));
+    assert!(!doubt(&place, &[(TWO, "k1 r1")], false));
+    let other = CloudProjects {
+        member: TWO.to_owned(),
+        ..place.clone()
+    };
+    assert!(doubt(&other, &[(ONE, "r1")], false));
+    // A project it belongs to goes on until the folder changes.
+    let mut known = place;
+    known.seen.insert("a".to_owned(), found("k1 r1"));
+    let members = [(ONE, "r1"), (TWO, "k1 r1")];
+    assert!(!doubt(&known, &members, true));
+    known.evidence.insert("a".to_owned(), found("k2 r1"));
+    assert!(doubt(&known, &members, true));
+
     let mut registry = CollectionRegistry {
         schema_version: COLLECTION_SCHEMA_VERSION,
-        collections: vec![old, record("c", &[]), record("b", &[])],
+        collections: vec![own],
     };
     let mut saved = SavedLinks::new();
-    enter_cloud(&mut registry, &second, &mut saved);
-    // The folder goes on under the name `c`.
-    for (at, here) in [(0, false), (1, true)] {
-        let mut links = ProjectLinks::of(&registry.collections[at]);
-        links.here = here;
-        links.folder = place.clone().filter(|_| here);
-        links.write(&mut registry.collections[at]);
+    for cloud in ["1", "2", "1"] {
+        enter_cloud(&mut registry, &cloud.repeat(64), &mut saved);
+        assert!(ProjectLinks::of(&registry.collections[0]).careful);
     }
-    enter_cloud(&mut registry, &first, &mut saved);
-    let now = ProjectLinks::of(&registry.collections[1]);
-    assert_eq!(now.answers.get(&other), Some(&(2, ProjectAnswer::Ask)));
-    let index = ProjectIndex::new(&registry.collections);
-    assert_eq!(index.relation(1, 2), ProjectRelation::Unsure);
+    let id = registry.collections[0].collection_id.clone();
+    trust(&mut registry, &id);
+    assert!(!ProjectLinks::of(&registry.collections[0]).careful);
 }
 
 /// The number of comparisons grows with the projects, not with their square.

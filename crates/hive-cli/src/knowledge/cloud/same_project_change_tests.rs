@@ -374,6 +374,107 @@ fn a_connection_goes_along_to_another_cloud() {
     assert!(!one.questions() && !two.questions());
 }
 
+/// The user separated two folders with the same address. That decision holds in another cloud as
+/// well: Hive asks, and until the answer nothing is shown or sent.
+#[test]
+fn a_separation_is_not_undone_by_another_cloud() {
+    for (leaves_first, same) in [(true, false), (false, true)] {
+        let (mut one, here, mut two, there) = joined();
+        let line = format!("separate --target {} --confirm yes", there.display());
+        assert_eq!(two.run(&line).code, "hive.cloud-separated");
+        exchange(&mut one, &mut two);
+        assert!(!one.questions() && !two.questions());
+        one.note(&here, "late.one", "Late one uses pelican");
+        two.note(&there, "late.two", "Late two uses walrus");
+        let other = another_cloud();
+        let order = if leaves_first {
+            [&mut two, &mut one]
+        } else {
+            [&mut one, &mut two]
+        };
+        for computer in order {
+            go_to(computer, &other);
+        }
+        // The first one brought a copy of the other project, whose owner says that it is its own.
+        // That is no word about the project it was separated from.
+        let owner = if leaves_first { &mut one } else { &mut two };
+        owner.answer(true);
+        exchange(&mut one, &mut two);
+        let (mine, theirs) = (one.id_of(&here), two.id_of(&there));
+        assert_ne!(mine, theirs);
+        assert!(!one.finds(&here, "walrus") && !two.finds(&there, "pelican"));
+        {
+            let database = other.world.database(CloudProvider::Neon);
+            let database = database.borrow();
+            for item in database.items.values() {
+                // Neither project got a fact of the other one, and nobody heard of the decision.
+                let strange = if item.collection_id == mine {
+                    "walrus"
+                } else {
+                    "pelican"
+                };
+                assert!(
+                    !item.content.contains(strange)
+                        || item.collection_id != theirs && item.collection_id != mine
+                );
+                assert!(!item.content.contains("careful"));
+            }
+        }
+        let screen = two.run("conflicts");
+        assert!(
+            screen
+                .message
+                .contains("you once called this folder another project"),
+            "{}",
+            screen.message
+        );
+        two.answer(same);
+        exchange(&mut one, &mut two);
+        assert_eq!(one.finds(&here, "walrus"), same);
+        assert_eq!(two.finds(&there, "pelican"), same);
+        assert!(!one.questions() && !two.questions());
+        let careful = two
+            .registry()
+            .iter()
+            .any(|record| hive_wiki::project_link::ProjectLinks::of(record).careful);
+        assert_eq!(careful, !same);
+        // After "the same" the address counts again, in every cloud.
+        if same {
+            let third = another_cloud();
+            go_to(&mut two, &third);
+            go_to(&mut one, &third);
+            exchange(&mut one, &mut two);
+            assert_eq!(one.facts(&here), two.facts(&there));
+            assert!(!one.questions() && !two.questions());
+        }
+    }
+}
+
+/// "Another project" as the answer to a question counts in the same way.
+#[test]
+fn a_no_is_not_undone_by_another_cloud() {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    repository(&here, "app", Some(APP));
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    one.settle_down();
+    let there = clone(&two, &here, "app", Some(BLOG));
+    two.set_up(&there);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    exchange(&mut one, &mut two);
+    two.answer(false);
+    exchange(&mut one, &mut two);
+    // Now even the address is the same.
+    address(&there, APP);
+    let other = another_cloud();
+    go_to(&mut one, &other);
+    go_to(&mut two, &other);
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
+    assert!(two.questions());
+}
+
 /// "The same project" was said about names that come from folder paths. In another cloud the name
 /// the project had before can belong to a project of somebody else.
 #[test]

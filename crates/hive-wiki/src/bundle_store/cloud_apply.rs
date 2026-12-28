@@ -732,7 +732,8 @@ impl RecordMerge {
                 continue;
             }
             let belongs = links.here && !merge.divergent.contains(&known.collection_id);
-            projects.sign(&known.collection_id, &mut links, belongs);
+            let careful = links.careful;
+            projects.sign(&known.collection_id, &mut links, belongs, careful);
             links.write(known);
         }
         merge.registry = merge
@@ -800,7 +801,7 @@ impl RecordMerge {
                     last.and_then(|last| request.projects.mine(&ProjectLinks::read(&last.aliases)));
                 request
                     .projects
-                    .in_doubt(&id, &cloud, last.as_ref(), agreed, apart)
+                    .in_doubt(&id, &cloud, last.as_ref(), agreed, apart, mine.careful)
             } else {
                 // A copy of a project of another computer. In another cloud the same folder path can
                 // name something else.

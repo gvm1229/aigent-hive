@@ -10,6 +10,7 @@ use super::change::same_path;
 use super::{age, copy, git, repository};
 use crate::knowledge::KnowledgeResult;
 use hive_wiki::collection::CollectionRecord;
+use hive_wiki::project_link::ProjectLinks;
 use hive_wiki::shared::canonical_root;
 use hive_wiki::store::RagStore;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +46,8 @@ struct Folder {
     synced: [BTreeSet<String>; 2],
     /// The same for the latest sync with any cloud.
     told: BTreeSet<String>,
+    /// The user once said no about it, so no address proves anything for it.
+    careful: bool,
     /// Hive still knows it.
     listed: bool,
     /// What Hive called it first, which follows from its path.
@@ -86,7 +89,8 @@ struct World {
     /// Folders whose project had a name in a cloud, by cloud and name. An answer about the name
     /// means their project, also after it went on under another name.
     named: BTreeSet<(usize, String, usize)>,
-    saved: BTreeMap<usize, (tempfile::TempDir, usize)>,
+    /// Backups by computer, with the step and the careful folders of that time.
+    saved: BTreeMap<usize, (tempfile::TempDir, usize, Vec<usize>)>,
     step: usize,
     log: String,
     dice: Dice,
@@ -199,6 +203,7 @@ impl World {
             facts: Vec::new(),
             synced: <[BTreeSet<String>; 2]>::default(),
             told: BTreeSet::new(),
+            careful: false,
             listed: true,
         });
         self.linked.push(BTreeSet::from([self.folders.len() - 1]));
@@ -327,8 +332,16 @@ impl World {
             .collect();
         for folder in here {
             let keys = self.keys(folder);
+            let said = if self.folders[folder].careful {
+                BTreeSet::new()
+            } else {
+                keys.clone()
+            };
             for other in 0..self.folders.len() {
-                if other != folder && !self.folders[other].synced[cloud].is_disjoint(&keys) {
+                if other != folder
+                    && !self.folders[other].synced[cloud].is_disjoint(&said)
+                    && self.lets_in(cloud, other)
+                {
                     self.link(folder, other);
                     self.proven.insert((cloud, folder, other));
                 }
@@ -337,10 +350,10 @@ impl World {
             let one = &mut self.folders[folder];
             one.told.clone_from(&keys);
             if reach == Reach::End {
-                one.synced[cloud] = keys;
+                one.synced[cloud] = said;
             } else {
                 // Perhaps the cloud did not hear it.
-                one.synced[cloud].extend(keys);
+                one.synced[cloud].extend(said);
             }
         }
         self.pause_cuts(computer);
@@ -372,6 +385,48 @@ impl World {
         self.note_names(computer, &before);
         self.check();
         usize::try_from(sent).unwrap()
+    }
+
+    /// The members that each project record of a cloud names.
+    fn records(&self, cloud: usize) -> BTreeMap<String, ProjectLinks> {
+        let mut users = self.computers.iter().zip(&self.clouds);
+        let Some((user, _)) = users.find(|(_, uses)| **uses == cloud) else {
+            return BTreeMap::new();
+        };
+        let database = user
+            .world
+            .database(crate::knowledge::cloud::cost::CloudProvider::Neon);
+        let database = database.borrow();
+        let records = database.items.values().filter_map(|item| {
+            let record: serde_json::Value = serde_json::from_str(&item.content).ok()?;
+            let aliases: Vec<String> =
+                serde_json::from_value(record.get("aliases")?.clone()).ok()?;
+            Some((
+                item.collection_id.clone(),
+                ProjectLinks::from_aliases(&aliases),
+            ))
+        });
+        records.collect()
+    }
+
+    fn member(&self, folder: usize) -> String {
+        let computer = &self.computers[self.folders[folder].computer];
+        computer.records().projects().member
+    }
+
+    /// Whether an address is enough to join a project of this folder: in the cloud, every folder of
+    /// at least one of them says its address.
+    fn lets_in(&self, cloud: usize, folder: usize) -> bool {
+        let member = self.member(folder);
+        let records = self.records(cloud);
+        let known = records.values().filter(|links| {
+            let own = links.members.get(&member);
+            own.is_some_and(|own| !own.keys.is_disjoint(&self.folders[folder].synced[cloud]))
+        });
+        let found = known
+            .map(|links| links.members.values().all(|one| !one.keys.is_empty()))
+            .collect::<Vec<_>>();
+        found.is_empty() || found.contains(&true)
     }
 
     fn names_on(&self, computer: usize) -> Vec<(usize, String)> {
@@ -469,6 +524,10 @@ impl World {
     fn grow_old(&mut self, computer: usize) {
         self.sync(computer);
         age(&self.computers[computer]);
+        // An older Hive cannot note such a decision.
+        for folder in &mut self.folders {
+            folder.careful &= folder.computer != computer;
+        }
         self.say(&format!("computer {computer} comes from an older Hive"));
         // An update starts a sync. Until then an older Hive never connected a folder.
         self.sync(computer);
@@ -476,7 +535,8 @@ impl World {
 
     /// A folder with another address shares nothing new until the address or an answer proves it.
     fn note_change(&mut self, folder: usize, cloud: usize, keys: &BTreeSet<String>) {
-        let proven = |other: &Folder| !other.synced[cloud].is_disjoint(keys);
+        let careful = self.folders[folder].careful;
+        let proven = |other: &Folder| !careful && !other.synced[cloud].is_disjoint(keys);
         for other in 0..self.folders.len() {
             if other != folder && proven(&self.folders[other]) {
                 self.cuts.retain(|cut| {
@@ -571,6 +631,13 @@ impl World {
         self.say(&format!(
             "computer {computer}: folder {mine} and {others:?} are the same: {same}"
         ));
+        // A copy that no folder of another computer belongs to is no other project.
+        let member = self.member(mine);
+        let records = self.records(self.clouds[computer]);
+        let stranger = records
+            .get(&other)
+            .is_some_and(|links| links.members.keys().any(|one| *one != member));
+        self.folders[mine].careful = !same || self.folders[mine].careful && !stranger;
         if same {
             let meant = |at: &usize| *at == mine || all.contains(at) || others.contains(at);
             self.cuts
@@ -646,6 +713,7 @@ impl World {
         self.say(&format!("folder {folder} separates: {}", done.code));
         assert_eq!(done.exit_code, 0, "{}\n{}", done.message, self.log);
         if done.code == "hive.cloud-separated" {
+            self.folders[folder].careful = true;
             self.cut(folder, others);
         }
     }
@@ -727,13 +795,15 @@ impl World {
                 .join(name);
             copy_tree(&from, &place.path().join(name));
         }
-        self.saved.insert(computer, (place, self.step));
+        let careful = (0..self.folders.len()).filter(|at| self.folders[*at].careful);
+        let careful = careful.collect();
+        self.saved.insert(computer, (place, self.step, careful));
         self.say(&format!("computer {computer} makes a backup"));
     }
 
     /// Put the knowledge back to the last backup. Facts from after it can be gone.
     fn restore(&mut self, computer: usize) {
-        let Some((place, step)) = self.saved.remove(&computer) else {
+        let Some((place, step, careful)) = self.saved.remove(&computer) else {
             return;
         };
         let root = self.computers[computer].root.path().to_path_buf();
@@ -753,11 +823,14 @@ impl World {
         }
         RagStore::open(&root).unwrap().rebuild().unwrap();
         super::super::super::command::compare_again(&root);
-        for folder in self
+        for (at, folder) in self
             .folders
             .iter_mut()
-            .filter(|one| one.computer == computer)
+            .enumerate()
+            .filter(|(_, one)| one.computer == computer)
         {
+            // The backup is older than a later answer.
+            folder.careful = careful.contains(&at);
             folder.facts.retain(|(_, learned)| *learned <= step);
         }
         self.set_up_again(computer);

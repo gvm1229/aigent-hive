@@ -241,6 +241,7 @@ fn sync_once(
         state = outcome.state;
         state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
+        here.note_seen(job, cloud, &state)?;
         if here.merge_twins(job, &received)? {
             continue;
         }

@@ -21,8 +21,8 @@ use hive_wiki::collection::{
     CollectionKind, CollectionRecord, CollectionRegistry, CollectionState,
 };
 use hive_wiki::project_link::{
-    claim_id_in, enter_cloud, listed_projects, CloudProjects, ConfirmedProject, ProjectAnswer,
-    ProjectEvidence, ProjectIndex, ProjectLinks, ProjectRelation,
+    claim_id_in, enter_cloud, listed_projects, trust, CloudProjects, ConfirmedProject,
+    ProjectAnswer, ProjectEvidence, ProjectIndex, ProjectLinks, ProjectRelation,
 };
 use hive_wiki::rag::{is_retired, RagVisibility};
 use hive_wiki::shared::{usable_registered_root, ProjectRegistry};
@@ -75,6 +75,7 @@ impl Here {
             member: notes.member.clone(),
             earlier: notes.earlier.clone(),
             evidence: BTreeMap::new(),
+            seen: cloud.map_or_else(BTreeMap::new, |cloud| notes.seen(cloud)),
             confirmed: cloud.map_or_else(BTreeMap::new, |cloud| notes.confirmed(cloud)),
             merged: BTreeSet::new(),
         };
@@ -106,24 +107,30 @@ impl Here {
         let mut found = Vec::new();
         for record in registry.collections.iter().filter(|one| is_project(one)) {
             let id = &record.collection_id;
-            let entry = known(id);
+            // A careful folder says no address in the cloud, so what it was is noted here.
+            let careful = ProjectLinks::of(record).careful;
+            let seen = self.projects.seen.get(id).filter(|_| careful);
+            let entry = seen.cloned().or_else(|| known(id));
             let now = folder(record).and_then(|folder| evidence(&folder));
             let stays = match (&entry, &now) {
                 (Some(entry), Some(now)) => !entry.keys.is_disjoint(&now.keys),
                 _ => false,
             };
-            if stays || now.is_none() {
+            // It connects with nobody by itself, so another clone here can stand for the project.
+            if !careful && (stays || now.is_none()) {
                 // Also a folder that is away now, such as one on a drive that is not connected.
                 taken.extend(entry.into_iter().flat_map(|entry| entry.keys));
             }
             if let Some(now) = now {
-                found.push((id.clone(), now, stays));
+                found.push((id.clone(), now, stays, careful));
             }
         }
-        found.sort_by_key(|(_, _, stays)| !stays);
-        for (id, now, stays) in found {
-            let free = stays || now.keys.is_disjoint(&taken);
-            taken.extend(now.keys.iter().cloned());
+        found.sort_by_key(|(_, _, stays, _)| !stays);
+        for (id, now, stays, careful) in found {
+            let free = careful || stays || now.keys.is_disjoint(&taken);
+            if !careful {
+                taken.extend(now.keys.iter().cloned());
+            }
             let now = if free {
                 now
             } else {
@@ -164,11 +171,35 @@ impl Here {
             for id in before.keys().chain(self.projects.confirmed.keys()) {
                 notes.confirm(cloud, id, self.projects.confirmed.get(id).cloned());
             }
+            if self.projects.seen != notes.seen(cloud) {
+                notes.see(cloud, &self.projects.seen);
+            }
         }
         if notes != job.records.projects() {
             job.records.save_projects(&notes)?;
         }
         Ok(())
+    }
+
+    /// Remember what careful folders are while they belong to their projects.
+    pub(super) fn note_seen(
+        &mut self,
+        job: &Job<'_>,
+        cloud: &CloudWikiPreferences,
+        state: &CloudState,
+    ) -> Result<(), WikiError> {
+        let Some(store) = store(job.user_root)? else {
+            return Ok(());
+        };
+        for record in &store.load_registry()?.collections {
+            let id = &record.collection_id;
+            let links = ProjectLinks::of(record);
+            let now = self.projects.evidence.get(id);
+            if let Some(now) = now.filter(|_| links.careful && !state.divergent.contains(id)) {
+                self.projects.seen.insert(id.clone(), now.clone());
+            }
+        }
+        self.save(job, Some(cloud))
     }
 
     /// Keep one copy of a fact that reached a project here on two ways. Returns whether one went
@@ -414,6 +445,7 @@ pub(super) fn connect(
     let mut changed = set_aside(job, &store, state, here)?;
     changed |= follow(&store, state)?;
     let mut moves = mapped(job, &store.load_registry()?)?;
+    let by_hand = moves.clone();
     let overview = Overview::read(&store)?;
     let known = Projects::new(&overview.registry, state);
     for id in overview.here.keys() {
@@ -450,6 +482,9 @@ pub(super) fn connect(
             continue;
         }
         here.doubt(cloud, from);
+        if by_hand.contains(&(from.clone(), to.clone())) {
+            store.update_project_links(|registry| trust(registry, to))?;
+        }
         // A project mapped by hand was read under the collection the user chose.
         let read = here.projects.evidence.remove(from);
         if let Some(read) = here.projects.evidence.get(to).cloned().or(read) {
@@ -711,8 +746,9 @@ pub(super) fn waiting(
                 },
                 name: short_name(&asked.folder),
                 here: side(format!(
-                    "{} · {}",
+                    "{}{} · {}",
                     asked.folder.display(),
+                    careful_note(job, overview.find(&asked.own)),
                     sample(job, &store, &asked.own, Some(&cloud_mark(cloud)))?
                 )),
                 cloud: side(theirs),
@@ -721,6 +757,18 @@ pub(super) fn waiting(
             })
         })
         .collect()
+}
+
+/// Why Hive asks although the address can be the same.
+fn careful_note(job: &Job<'_>, own: Option<&CollectionRecord>) -> &'static str {
+    if own.is_some_and(|own| ProjectLinks::of(own).careful) {
+        job.say(
+            "(전에 다른 프로젝트라고 답했거나 분리한 폴더라서, 주소가 같아도 질문)",
+            " (you once called this folder another project or separated it, so Hive asks even when the address is the same)",
+        )
+    } else {
+        ""
+    }
 }
 
 /// The computers that use a project, as the list of computers names them.
@@ -1005,6 +1053,14 @@ pub(super) fn settle(
         store.update_project_links(|registry| {
             hive_wiki::project_link::state(registry, &found.own, &found.other, answer);
         })?;
+        if same {
+            // It says its address again, which is no change of the folder.
+            let links = overview
+                .find(&found.own)
+                .map_or_else(ProjectLinks::default, ProjectLinks::of);
+            here.confirm(cloud, &found.own, &links);
+            here.save(job, Some(cloud))?;
+        }
     } else if same {
         let cloud_record = state
             .records
@@ -1013,11 +1069,19 @@ pub(super) fn settle(
         let mut links = overview
             .find(&found.own)
             .map_or_else(ProjectLinks::default, ProjectLinks::of);
+        let mut others = false;
         if let Some(record) = cloud_record {
-            links.hear_left(&ProjectLinks::from_aliases(&record.aliases));
+            let there = ProjectLinks::from_aliases(&record.aliases);
+            others = !here.projects.others(&there).is_empty();
+            links.hear_left(&there);
         }
         here.confirm(cloud, &found.own, &links);
         here.save(job, Some(cloud))?;
+        // Without a folder of another computer it is only a copy of this very project that somebody
+        // brought. Then the answer says nothing about the projects this folder was kept apart from.
+        if others {
+            store.update_project_links(|registry| trust(registry, &found.own))?;
+        }
     } else {
         leave(
             job,
