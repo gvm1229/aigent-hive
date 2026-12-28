@@ -4,6 +4,7 @@
 
 | 문서 | 용도 |
 | --- | --- |
+| [믿고 맡기기 안내](trusted-workflow.md) | 작업 방식 세 가지, 앱별 시작, 기다릴 수 있는 때, Discord 질문, 분담 |
 | [압축 뒤 지침 복구](directive-context-recovery.md) | 핵심 복원·작업별 안내·선택 설정과 철회 |
 | [Development](development.md) | Source dependency·build·test |
 | [Cloud environment](cloud-environment.md) | aigent-hive 클라우드 환경 설정(소스 저장소 전용) |

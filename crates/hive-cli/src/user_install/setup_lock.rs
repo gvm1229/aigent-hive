@@ -242,8 +242,12 @@ pub(crate) fn join(root: &Dir, token: Option<&str>, wait: Duration) -> Result<Se
 
 /// Opens one of the lock files, with its identity. `None`: it does not exist and `create` is off.
 fn open(root: &Dir, path: &str, create: bool) -> Result<Option<(File, RootId)>, Refused> {
+    // OV170-446: a lock file this account may not use has to be named. Every lock is taken
+    // before the first change of its command.
     let transient = |error: std::io::Error| {
-        Refused::Transient(format!("cannot open the owned setup lock: {error}"))
+        Refused::Transient(format!(
+            "cannot open user installation path {path}: {error}; nothing was changed"
+        ))
     };
     let Some((parent, name)) = capability_parent(root, Path::new(path), create)
         .map_err(|error| Refused::Transient(error.message().to_owned()))?

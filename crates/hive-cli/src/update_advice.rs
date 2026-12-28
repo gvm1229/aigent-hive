@@ -117,10 +117,11 @@ fn from_cause(root: &Path, reason: &str, korean: bool) -> String {
     }
     if let Some(path) = skipped::denied_path(reason) {
         // Hive never changes the permissions of a file (OV170-394).
+        let step = skipped::permission_step(root, &path, korean);
         return if korean {
-            format!("사용자 폴더의 {path}에 이 계정의 읽기·쓰기 권한을 주기(그 파일이 든 폴더 포함). Hive는 권한을 바꾸지 않음. 그다음 `{finish}` 실행")
+            format!("{step}. 그다음 `{finish}` 실행")
         } else {
-            format!("give this account permission to read and write {path} in the user folder, and the folder it is in; Hive does not change permissions. Then run `{finish}`")
+            format!("{step}. Then run `{finish}`")
         };
     }
     let reason = printable(reason);

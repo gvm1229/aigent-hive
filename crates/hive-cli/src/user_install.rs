@@ -1829,9 +1829,12 @@ fn lock_direct_install(
 ) -> Result<setup_lock::SetupLease, InstallError> {
     let root = open_user_root(user_root)?;
     setup_lock::lock_within(&root, wait).map_err(|error| {
-        InstallError::Conflict(format!(
-            "{error}; nothing was changed, run this command again when it has finished"
-        ))
+        // Waiting does not open a closed lock file (OV170-446).
+        InstallError::Conflict(if setup_lock::is_busy(&error) {
+            format!("{error}; nothing was changed, run this command again when it has finished")
+        } else {
+            error
+        })
     })
 }
 

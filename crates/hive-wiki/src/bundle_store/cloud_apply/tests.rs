@@ -477,7 +477,6 @@ fn tampered_cloud_content_is_refused_whole() {
         ".hive/portable/collections/user-root/Wiki/../../evil.md",
         ".hive/portable/collections/user-root/Wiki/other.md",
         ".hive/portable/collections/user-root/Merge/x.json",
-        ".hive/portable/collections/collection-unknown/Wiki/guide.md",
         ".hive/portable/collections/user-root/Wiki/a\\guide.md",
         "C:/Users/guide.md",
     ] {
@@ -516,7 +515,7 @@ fn tampered_cloud_content_is_refused_whole() {
 }
 
 #[test]
-fn project_knowledge_waits_for_its_folder_and_no_path_or_secret_leaves() {
+fn project_knowledge_stays_here_and_no_path_or_secret_leaves() {
     let mut cloud = Cloud::default();
     let (mut first, mut second) = (Computer::new(), Computer::new());
     let (here, there) = (knowledge_folder(), knowledge_folder());
@@ -557,21 +556,18 @@ fn project_knowledge_waits_for_its_folder_and_no_path_or_secret_leaves() {
         }
     }
 
+    assert!(cloud.items.keys().all(|path| path.contains("/user-root/")));
     let waiting = second.sync(&mut cloud);
-    assert_eq!(waiting.without_folder, 2, "one page and one ledger");
-    assert!(second.files().contains_key(&claim_path(&confidential)));
+    assert_eq!(waiting.without_folder, 0);
     second.attach_project(there.path());
     second.sync(&mut cloud);
-    assert!(there.path().join(WIKI_RELATIVE).join("design.md").is_file());
+    assert!(!second.files().contains_key(&claim_path(&confidential)));
+    assert!(!there.path().join(WIKI_RELATIVE).join("design.md").exists());
 
     // The folder disappears on the first computer: nothing may be deleted in the cloud.
     drop(here);
     let gone = first.sync(&mut cloud);
     assert_eq!(gone.uploads, Vec::new());
-    assert!(cloud
-        .live()
-        .keys()
-        .any(|path| path.ends_with("/Wiki/design.md")));
 }
 
 /// OV170-412: a text that names a folder stays here as the user wrote it. Everything else about
@@ -635,16 +631,19 @@ fn a_claim_moved_to_another_collection_does_not_appear_twice() {
     first.write_claim(&moved);
     first.sync(&mut cloud);
     second.sync(&mut cloud);
-    assert!(second.files().contains_key(&claim_path(&moved)));
-    assert!(!second.files().contains_key(&claim_path(&global)));
+    // The project stays on the first computer, so the others keep the fact as global knowledge.
+    assert!(second.files().contains_key(&claim_path(&global)));
+    assert!(!second.files().contains_key(&claim_path(&moved)));
 
-    // A third computer still has its own global copy: it is asked, the index stays valid.
+    // A third computer has a project copy: it is asked, the index stays valid.
     let mut third = Computer::new();
-    third.write_claim(&global);
+    let there = knowledge_folder();
+    third.attach_project(there.path());
+    third.write_claim(&moved);
     let asked = third.sync(&mut cloud);
-    assert!(third.files().contains_key(&claim_path(&global)));
+    assert!(!third.files().contains_key(&claim_path(&global)));
     assert_eq!(
-        asked.state.conflicts[&claim_path(&moved)].kind,
+        asked.state.conflicts[&claim_path(&global)].kind,
         CloudConflictKind::ClaimElsewhere
     );
 }
@@ -759,4 +758,637 @@ fn a_broken_file_here_is_neither_deleted_in_the_cloud_nor_overwritten() {
     for (path, bytes) in &broken {
         assert_eq!(&fs::read(path).expect("still there"), bytes);
     }
+}
+
+// OV170-428 P0: project collections are numbered from a folder path, so nothing of them is
+// received, sent or deleted. `seed` writes into the cloud what Hive 38 and 39 sent there.
+
+fn seed(cloud: &mut Cloud, path: &str, content: &str) {
+    let collection_id = path.split('/').nth(3).unwrap_or_default().to_owned();
+    cloud
+        .push(&CloudUpload {
+            path: path.to_owned(),
+            collection_id,
+            sha256: sha256_digest(content.as_bytes()),
+            content: content.to_owned(),
+            base_version: 0,
+            deleted: false,
+        })
+        .expect("seed");
+}
+
+/// The record, one claim and one page of the project of another computer.
+fn seed_project(cloud: &mut Cloud) -> [String; 3] {
+    let mut old = Cloud::default();
+    let folder = knowledge_folder();
+    let other = Computer::new();
+    other.attach_project(folder.path());
+    let fact = claim(&project_id(), 'e', "A fact of another project.");
+    other.write_claim(&fact);
+    seed(
+        &mut old,
+        &claim_path(&fact),
+        &render_claim_markdown(&fact).expect("render"),
+    );
+    let paths = [
+        record_path(&project_id()),
+        claim_path(&fact),
+        project_page("other"),
+    ];
+    seed(
+        cloud,
+        &paths[0],
+        &format!(
+            r#"{{"collection_id":"{}","kind":"registered-project","aliases":["project-alpha"],"source_project_id":"project-alpha","default_visibility":"project-private"}}"#,
+            project_id()
+        ),
+    );
+    seed(cloud, &paths[1], &old.items[&paths[1]].content);
+    seed(cloud, &paths[2], &page("other", "Other project."));
+    paths
+}
+
+fn project_page(id: &str) -> String {
+    format!("{PORTABLE_COLLECTIONS}{}/Wiki/{id}.md", project_id())
+}
+
+fn project_ledger() -> String {
+    format!("{PORTABLE_COLLECTIONS}{}/suppression.yml", project_id())
+}
+
+fn of_projects(uploads: &[CloudUpload]) -> Vec<&str> {
+    uploads
+        .iter()
+        .map(|upload| upload.path.as_str())
+        .filter(|path| !path.contains("/user-root/"))
+        .collect()
+}
+
+fn global(id: char, fact: &str) -> CanonicalClaim {
+    claim(USER_ROOT_COLLECTION_ID, id, fact)
+}
+
+/// `old` replaced by `new` under the same key.
+fn replace(old: &mut CanonicalClaim, new: &mut CanonicalClaim) {
+    new.claim_key.clone_from(&old.claim_key);
+    new.supersedes.push(old.claim_id.clone());
+    new.digest = claim_digest(new);
+    old.status = AssertionStatus::Superseded;
+    old.replacement = Some(new.claim_id.clone());
+    old.digest = claim_digest(old);
+}
+
+/// Text that stays on this computer because it names a folder.
+fn keep_back(claim: &mut CanonicalClaim) {
+    claim.provenance.locator = "C:/Users/someone/file.md".to_owned();
+    claim.digest = claim_digest(claim);
+}
+
+/// Facts in use on a computer that only the cloud told about.
+fn active(cloud: &mut Cloud) -> Vec<String> {
+    let mut fresh = Computer::new();
+    fresh.sync(cloud);
+    fresh
+        .files()
+        .into_iter()
+        .filter(|(path, text)| path.contains("/Claims/") && is_active(path, text))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+fn is_active(path: &str, text: &str) -> bool {
+    let name = path.rsplit('/').next().expect("name");
+    let claim =
+        checked_portable_claim(USER_ROOT_COLLECTION_ID, name, text.as_bytes()).expect("claim");
+    !crate::rag::is_retired(&claim)
+}
+
+#[test]
+fn same_path_projects_never_mix() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let (here, there) = (knowledge_folder(), knowledge_folder());
+    first.attach_project(here.path());
+    second.attach_project(there.path());
+    for (computer, folder, id) in [(&first, &here, 'a'), (&second, &there, 'b')] {
+        computer.write_claim(&claim(&project_id(), id, "A project fact."));
+        fs::write(
+            folder.path().join(WIKI_RELATIVE).join("design.md"),
+            page("design", &format!("Project {id}.")),
+        )
+        .expect("project page");
+    }
+    let before = (first.files(), second.files());
+    for computer in [&mut first, &mut second] {
+        let outcome = computer.sync(&mut cloud);
+        assert_eq!(of_projects(&outcome.uploads), Vec::<&str>::new());
+        assert_eq!((outcome.written, outcome.deleted), (Vec::new(), Vec::new()));
+    }
+    first.sync(&mut cloud);
+    assert!(cloud.items.keys().all(|path| path.contains("/user-root/")));
+    assert_eq!((first.files(), second.files()), before);
+}
+
+#[test]
+fn old_number_items_are_left_alone() {
+    let mut cloud = Cloud::default();
+    let paths = seed_project(&mut cloud);
+    seed(&mut cloud, ".hive/portable/projects/unknown.json", "{}");
+    let seeded = cloud.items.clone();
+    let mut first = Computer::new();
+    first.write_claim(&global('a', "A global fact."));
+    let seen = cloud.version;
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(of_projects(&outcome.uploads), Vec::<&str>::new());
+    assert_eq!(outcome.written, Vec::<String>::new());
+    assert!(paths.iter().all(|path| !first.files().contains_key(path)));
+    assert!(seeded.iter().all(|(path, item)| &cloud.items[path] == item));
+    assert_eq!(outcome.state.last_version, seen, "all seen");
+    let mut second = Computer::new();
+    second.sync(&mut cloud);
+    assert_eq!(second.files(), first.files());
+}
+
+#[test]
+fn restored_list_sends_no_deletion() {
+    let mut cloud = Cloud::default();
+    let paths = seed_project(&mut cloud);
+    let mut computer = Computer::new();
+    // The state of after receiving under 39; the restored folder has none of the files.
+    for path in &paths[1..] {
+        let version = cloud.items[path].version;
+        computer
+            .state
+            .record_upload(path, version, Some(&cloud.items[path].sha256));
+    }
+    let base = computer.state.base.clone();
+    let outcome = computer.sync(&mut cloud);
+    assert_eq!(of_projects(&outcome.uploads), Vec::<&str>::new());
+    assert!(cloud.items.values().all(|item| !item.deleted));
+    assert!(base
+        .iter()
+        .all(|(path, agreed)| computer.state.base.get(path) == Some(agreed)));
+    assert_eq!(
+        cloud_pull_from(computer.root.path(), &computer.state).expect("from"),
+        computer.state.last_version,
+        "nothing of a project makes it read everything again"
+    );
+}
+
+#[test]
+fn skipped_run_keeps_held() {
+    let mut cloud = Cloud::default();
+    let paths = seed_project(&mut cloud);
+    let mut computer = Computer::new();
+    computer.state.held = BTreeSet::from([project_page("waiting"), paths[1].clone()]);
+    computer.state.conflicts.insert(
+        paths[2].clone(),
+        crate::cloud_sync::CloudConflict {
+            kind: CloudConflictKind::BothChanged,
+            cloud: cloud.items[&paths[2]].clone(),
+        },
+    );
+    let (held, conflicts) = (
+        computer.state.held.clone(),
+        computer.state.conflicts.clone(),
+    );
+    computer.sync(&mut cloud);
+    computer.sync(&mut cloud);
+    assert_eq!(computer.state.held, held);
+    assert_eq!(computer.state.conflicts, conflicts);
+}
+
+#[test]
+fn one_damaged_record_stops_nothing_else() {
+    let mut cloud = Cloud::default();
+    seed(&mut cloud, &record_path(&project_id()), "{ damaged");
+    let mut computer = Computer::new();
+    computer.write_claim(&global('a', "A global fact."));
+    computer.sync(&mut cloud);
+    assert_eq!(active(&mut cloud).len(), 1);
+}
+
+#[test]
+fn answer_for_a_held_page_sends_no_project_ledger() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    let text = page("design", "Project text.");
+    fs::write(folder.path().join(WIKI_RELATIVE).join("design.md"), &text).expect("page");
+    let ledger = format!(
+        "schema_version: 1\nentries:\n- fingerprint: {}\n  source_locator: wiki:design\n  reason: user-request\n  timestamp: 2026-12-24T00:00:00Z\n",
+        sha256_digest(b"old")
+    );
+    let ledger = canonical_suppression_bytes(ledger.as_bytes()).expect("ledger");
+    // The list is in the project folder of this computer, so an answer could send it.
+    fs::write(folder.path().join(SUPPRESSION_RELATIVE), &ledger).expect("ledger");
+    computer.state.held = BTreeSet::from([project_page("design")]);
+    let answer = BTreeMap::from([(project_page("design"), CloudDecision::KeepLocal)]);
+    let outcome = computer.sync_with(&mut cloud, &answer, CloudPolicy::default());
+    assert_eq!(of_projects(&outcome.uploads), Vec::<&str>::new());
+    assert!(!cloud.items.contains_key(&project_ledger()));
+    // An answer for a project changes nothing in its folder either.
+    let kept = fs::read(folder.path().join(SUPPRESSION_RELATIVE)).expect("ledger");
+    assert_eq!(kept, ledger);
+    assert_eq!(
+        computer.state.held,
+        BTreeSet::from([project_page("design")])
+    );
+}
+
+#[test]
+fn moved_global_fact_stays_on_the_other_computer() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let folder = knowledge_folder();
+    first.attach_project(folder.path());
+    let mut old = global('a', "A fact.");
+    first.write_claim(&old);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let moved = claim(&project_id(), 'b', "A fact.");
+    old.lifetime = Some(ClaimLifetime {
+        deprecated: Some(ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "moved to project alpha".to_owned(),
+            replaced_by: Some(moved.claim_id.clone()),
+        }),
+        ..ClaimLifetime::default()
+    });
+    first.write_claim(&moved);
+    first.write_claim(&old);
+    assert_eq!(first.sync(&mut cloud).uploads, Vec::new());
+    second.sync(&mut cloud);
+    let path = claim_path(&old);
+    assert!(is_active(&path, &second.files()[&path]));
+    assert_eq!(active(&mut cloud), [path]);
+}
+
+#[test]
+fn replacement_goes_up_first() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let mut old = global('a', "Tabs.");
+    first.write_claim(&old);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let mut new = global('b', "Spaces.");
+    replace(&mut old, &mut new);
+    first.write_claim(&new);
+    first.write_claim(&old);
+    let planned = first
+        .run(
+            &[],
+            &BTreeMap::new(),
+            CloudPolicy::default(),
+            CloudSyncMode::Preview,
+        )
+        .expect("preview")
+        .uploads;
+    let order: Vec<_> = planned.iter().map(|upload| upload.path.clone()).collect();
+    assert_eq!(order, [claim_path(&new), claim_path(&old)]);
+    // The line breaks after the first one: the other computer has a current answer anyway.
+    cloud.push(&planned[0]).expect("push");
+    second.sync(&mut cloud);
+    let path = claim_path(&new);
+    assert!(is_active(&path, &second.files()[&path]));
+}
+
+#[test]
+fn chain_waits_for_the_last_replacement() {
+    for kept_back in [2, 1] {
+        let mut cloud = Cloud::default();
+        let mut computer = Computer::new();
+        let mut a = global('a', "One.");
+        computer.write_claim(&a);
+        computer.sync(&mut cloud);
+        let (mut b, mut c) = (global('b', "Two."), global('c', "Three."));
+        replace(&mut a, &mut b);
+        replace(&mut b, &mut c);
+        keep_back(if kept_back == 2 { &mut c } else { &mut b });
+        for claim in [&c, &b, &a] {
+            computer.write_claim(claim);
+        }
+        let sent: Vec<_> = computer
+            .sync(&mut cloud)
+            .uploads
+            .into_iter()
+            .map(|upload| upload.path)
+            .collect();
+        if kept_back == 2 {
+            assert_eq!(sent, Vec::<String>::new());
+            assert_eq!(active(&mut cloud), [claim_path(&a)]);
+        } else {
+            assert_eq!(sent, [claim_path(&c), claim_path(&a)]);
+            assert_eq!(active(&mut cloud), [claim_path(&c)]);
+        }
+    }
+}
+
+#[test]
+fn old_project_base_does_not_hide_a_mass_delete() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    for n in 0..20 {
+        fs::write(
+            computer.page_path(&format!("p{n}")),
+            page(&format!("p{n}"), "x"),
+        )
+        .expect("page");
+    }
+    computer.rebuild();
+    computer.sync(&mut cloud);
+    for n in 0..100 {
+        computer.state.record_upload(
+            &format!("{PORTABLE_COLLECTIONS}collection-gone/Wiki/{n}.md"),
+            1,
+            Some("sha256:old"),
+        );
+    }
+    for n in 0..15 {
+        fs::remove_file(computer.page_path(&format!("p{n}"))).expect("remove");
+    }
+    computer.rebuild();
+    assert!(computer.sync(&mut cloud).mass_delete);
+}
+
+/// What a computer sends that changed `claim` without sending anything else, as Hive 39 does.
+fn overwrite(cloud: &mut Cloud, claim: &CanonicalClaim) {
+    let content = render_claim_markdown(claim).expect("render");
+    let path = claim_path(claim);
+    let base_version = cloud.items.get(&path).map_or(0, |item| item.version);
+    cloud
+        .push(&CloudUpload {
+            path,
+            collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+            sha256: sha256_digest(content.as_bytes()),
+            content,
+            base_version,
+            deleted: false,
+        })
+        .expect("overwrite");
+}
+
+fn moved_mark(claim: &mut CanonicalClaim, to: Option<&str>) {
+    claim.lifetime = Some(ClaimLifetime {
+        deprecated: Some(ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "moved".to_owned(),
+            replaced_by: to.map(str::to_owned),
+        }),
+        ..ClaimLifetime::default()
+    });
+}
+
+/// Nothing is written, sent, asked or read again for a mark that waits.
+fn assert_waits(computer: &mut Computer, cloud: &mut Cloud, path: &str) {
+    let before = (computer.files(), cloud.version);
+    for _ in 0..3 {
+        // A restart reads the saved state again.
+        let saved = serde_json::to_string(&computer.state).expect("save");
+        computer.state = serde_json::from_str(&saved).expect("load");
+        let outcome = computer.sync(cloud);
+        assert_eq!(outcome.uploads, Vec::new());
+        assert_eq!(outcome.written, Vec::<String>::new());
+        assert_eq!(outcome.deleted, Vec::<String>::new());
+        assert_eq!((computer.files(), cloud.version), before);
+        let conflict = &computer.state.conflicts[path];
+        assert!(crate::cloud_sync::is_held_mark(path, conflict));
+        assert_eq!(computer.state.conflicts.len(), 1);
+        assert_eq!(
+            cloud_pull_from(computer.root.path(), &computer.state).expect("from"),
+            computer.state.last_version
+        );
+        let questions = crate::bundle_store::cloud_questions::cloud_questions(
+            computer.root.path(),
+            &computer.state,
+            &BTreeSet::new(),
+        )
+        .expect("questions");
+        assert_eq!(questions, Vec::new());
+    }
+}
+
+/// A shares a fact; then only the mark that it moved arrives.
+fn marked_before_its_replacement(
+    superseded: bool,
+) -> (Cloud, Computer, CanonicalClaim, CanonicalClaim) {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let mut old = global('a', "Tabs.");
+    computer.write_claim(&old);
+    computer.sync(&mut cloud);
+    let mut new = global('b', "Spaces.");
+    if superseded {
+        replace(&mut old, &mut new);
+    } else {
+        moved_mark(&mut old, Some(&new.claim_id));
+    }
+    overwrite(&mut cloud, &old);
+    (cloud, computer, old, new)
+}
+
+#[test]
+fn a_received_mark_waits_for_its_replacement() {
+    for superseded in [false, true] {
+        let (mut cloud, mut computer, old, new) = marked_before_its_replacement(superseded);
+        let path = claim_path(&old);
+        assert_waits(&mut computer, &mut cloud, &path);
+        assert!(is_active(&path, &computer.files()[&path]));
+        // The mark is not in this pull any more.
+        overwrite(&mut cloud, &new);
+        computer.sync(&mut cloud);
+        assert!(computer.state.conflicts.is_empty());
+        assert!(!is_active(&path, &computer.files()[&path]));
+        assert!(computer.files().contains_key(&claim_path(&new)));
+        assert_eq!(computer.sync(&mut cloud).uploads, Vec::new());
+    }
+}
+
+#[test]
+fn a_computer_that_lost_its_state_keeps_the_marked_fact_too() {
+    let (mut cloud, mut computer, old, _) = marked_before_its_replacement(false);
+    computer.state = CloudState::default();
+    let path = claim_path(&old);
+    let sent = cloud.items[&path].version;
+    computer.sync(&mut cloud);
+    computer.sync(&mut cloud);
+    assert!(is_active(&path, &computer.files()[&path]));
+    assert_eq!(cloud.items[&path].version, sent);
+}
+
+#[test]
+fn an_edit_while_a_mark_waits_becomes_the_normal_question() {
+    let (mut cloud, mut computer, old, _) = marked_before_its_replacement(false);
+    computer.sync(&mut cloud);
+    let mine = global('a', "Tabs of four.");
+    computer.write_claim(&mine);
+    let version = cloud.version;
+    let outcome = computer.sync(&mut cloud);
+    assert_eq!((outcome.uploads, cloud.version), (Vec::new(), version));
+    let path = claim_path(&old);
+    assert!(computer.files()[&path].contains("Tabs of four."));
+    assert_eq!(
+        computer.state.conflicts[&path].kind,
+        CloudConflictKind::BothChanged
+    );
+}
+
+#[test]
+fn a_mark_without_an_active_copy_or_without_a_replacement_applies() {
+    let (mut cloud, _, old, _) = marked_before_its_replacement(false);
+    let mut fresh = Computer::new();
+    fresh.sync(&mut cloud);
+    let path = claim_path(&old);
+    assert!(!is_active(&path, &fresh.files()[&path]));
+    assert!(fresh.state.conflicts.is_empty());
+
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let mut fact = global('a', "Tabs.");
+    computer.write_claim(&fact);
+    computer.sync(&mut cloud);
+    moved_mark(&mut fact, None);
+    overwrite(&mut cloud, &fact);
+    computer.sync(&mut cloud);
+    assert!(!is_active(&path, &computer.files()[&path]));
+}
+
+/// Two computers add, move and synchronize in any order. A fact never disappears where nothing
+/// took over, and repeated syncs end.
+#[test]
+fn two_computers_settle_after_moves_in_any_order() {
+    for seed in 1_u64..=6 {
+        let mut random = seed;
+        let mut next = |bound: u64| {
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (random >> 33) % bound
+        };
+        let mut cloud = Cloud::default();
+        let folder = knowledge_folder();
+        let mut computers = [Computer::new(), Computer::new()];
+        computers[0].attach_project(folder.path());
+        let mut facts = vec![global('0', "Fact 0.")];
+        computers[0].write_claim(&facts[0]);
+        for turn in 1..10 {
+            let who = usize::try_from(next(2)).expect("index");
+            let id = char::from_digit(turn, 16).expect("digit");
+            match next(5) {
+                0 => {
+                    let fact = global(id, "A new fact.");
+                    computers[who].write_claim(&fact);
+                    facts.push(fact);
+                }
+                // Move one into the project of the first computer.
+                1 => {
+                    let at = usize::try_from(next(facts.len() as u64)).expect("index");
+                    let path = claim_path(&facts[at]);
+                    if computers[0]
+                        .files()
+                        .get(&path)
+                        .is_some_and(|text| is_active(&path, text))
+                    {
+                        let moved = claim(&project_id(), id, "Moved.");
+                        moved_mark(&mut facts[at], Some(&moved.claim_id));
+                        computers[0].write_claim(&moved);
+                        computers[0].write_claim(&facts[at]);
+                    }
+                }
+                _ => {
+                    computers[who].sync(&mut cloud);
+                }
+            }
+        }
+        for _ in 0..3 {
+            for computer in &mut computers {
+                computer.sync(&mut cloud);
+            }
+        }
+        let version = cloud.version;
+        for computer in computers.iter_mut().rev() {
+            assert_eq!(computer.sync(&mut cloud).uploads, Vec::new(), "seed {seed}");
+        }
+        assert_eq!(cloud.version, version, "seed {seed}");
+        // The second computer has no project, so it keeps every global fact active.
+        let second = computers[1].files();
+        for (path, item) in &cloud.items {
+            if path.contains("/Claims/") {
+                assert!(is_active(path, &item.content), "seed {seed}");
+                assert!(is_active(path, &second[path]), "seed {seed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn moved_facts_of_one_computer_are_no_mass_deletion() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    let digits: Vec<char> = "0123456789abcdef".chars().collect();
+    for id in &digits {
+        computer.write_claim(&global(*id, "A fact."));
+    }
+    computer.sync(&mut cloud);
+    for id in &digits[..12] {
+        fs::remove_file(computer.root.path().join(global(*id, "").locator)).expect("move");
+        computer.write_claim(&claim(&project_id(), *id, "A fact."));
+    }
+    let outcome = computer.sync(&mut cloud);
+    assert!(!outcome.mass_delete);
+    assert_eq!(outcome.uploads, Vec::new());
+    assert!(cloud.items.values().all(|item| !item.deleted));
+}
+
+/// Each of the two gates alone: the answer filter is tested through a sync, this one directly.
+#[test]
+fn the_last_gate_lets_only_shared_paths_through() {
+    let upload = |path: String, deleted| CloudUpload {
+        path,
+        collection_id: String::new(),
+        content: String::new(),
+        sha256: String::new(),
+        base_version: 1,
+        deleted,
+    };
+    let there = claim(&project_id(), 'a', "Moved.");
+    let local = LocalFiles {
+        files: BTreeMap::from([(
+            claim_path(&there),
+            render_claim_markdown(&there).expect("render").into_bytes(),
+        )]),
+        withheld: BTreeSet::new(),
+        left_out: BTreeSet::new(),
+    };
+    let mut uploads = vec![
+        upload(project_ledger(), false),
+        upload(project_page("design"), false),
+        upload(claim_path(&global('a', "")), true),
+        upload(page_portable("guide"), false),
+    ];
+    let plan = CloudPlan {
+        steps: BTreeMap::new(),
+        cloud: BTreeMap::new(),
+        last_version: 0,
+    };
+    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
+    assert_eq!(left, [page_portable("guide")]);
+}
+
+/// A global page that cannot be read in a run keeps its waiting answer.
+#[test]
+fn a_skipped_global_path_stays_held() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    computer.write_page("mine", "Only here.");
+    computer.state.held = BTreeSet::from([page_portable("mine")]);
+    fs::write(computer.page_path("mine"), "# broken").expect("break");
+    computer.rebuild();
+    computer.sync(&mut cloud);
+    assert_eq!(computer.state.held, BTreeSet::from([page_portable("mine")]));
 }

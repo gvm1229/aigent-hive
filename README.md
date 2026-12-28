@@ -9,6 +9,12 @@
 
 > A provider-neutral local harness for Codex, Claude Code (unverified), and Gemini Antigravity.
 
+**Hand off the work. The AI sees it through and saves the important questions for the end.**
+This way of working arrives with 0.17.0 and is not in stable 0.16.1. The agent still stops for
+permission prompts, blocking or approval questions and usage limits. In Claude Code and
+Antigravity, you send one prepared `/goal` line at the start. Several behaviours in real apps are
+still unconfirmed. See the [trusted workflow guide](./docs/guides/trusted-workflow.md) (Korean).
+
 [![Version](https://img.shields.io/badge/version-0.16.1-4C1)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust)](rust-toolchain.toml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)

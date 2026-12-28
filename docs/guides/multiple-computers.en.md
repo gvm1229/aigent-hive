@@ -11,7 +11,7 @@ The files on each computer always stay the original. The cloud never replaces th
 - Version: Hive `0.17.0` or later on every computer
 - Optional: everything else in Hive works without a connection
 - Price: free plans only. Hive never pays for anything and never creates a paid resource
-- What goes up: global knowledge, project knowledge, knowledge marked confidential, and the settings that follow you
+- What goes up: global knowledge, also when marked confidential, and the settings that follow you. Project knowledge stays on this computer only, with no backup in the cloud (what was sent earlier stays there but is no longer updated)
 - Who can read it: anyone who can open that cloud account. There is no end-to-end encryption, which would let only you read it
 - What stays here: knowledge and pages that hold text like a password, or a folder of a computer such as `C:\Users\name\notes`. Only those files stay on this computer, and the result of the sync names them. Hive never changes your text without telling you
 - What you do yourself: sign in and allow access, in your own browser or terminal
@@ -61,7 +61,7 @@ Run the command of step 1 again. Hive shows what it would send. Nothing is creat
 Keep your Hive knowledge on this computer and in Neon together? Nothing is created or sent before you confirm.
 - Place: a new project `hive-knowledge` in the organization Home, region <region>
 - Price: the free plan is confirmed
-- Knowledge to send: 1 global, 0 from projects. This includes 0 marked confidential
+- Knowledge to send: 1 global. This includes 0 marked confidential
 …
 1. Connect (recommended)
    hive knowledge cloud connect --provider neon --confirm <code>
@@ -164,7 +164,7 @@ hive setup --join neon
 Keep your Hive knowledge on this computer and in the Neon your other computer already uses, together? Nothing is received or sent before you confirm.
 - Place: the existing project `hive-knowledge` in the organization Home
 - Price: the free plan is confirmed
-- Knowledge to receive: last sync 2026-12-25, 1 pieces of knowledge
+- Knowledge to receive: last sync 2026-12-25, 1 pieces of knowledge (counts project data sent earlier; only global knowledge is received)
 …
 1. Connect (recommended)
    hive setup --join neon --confirm <code>
