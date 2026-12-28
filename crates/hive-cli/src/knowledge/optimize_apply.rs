@@ -17,7 +17,9 @@ use super::{
     Path, RagStore, WikiError,
 };
 use hive_wiki::optimize::Grade;
-use hive_wiki::rag::{claim_digest, is_retired, CanonicalClaim, ClaimDeprecation};
+use hive_wiki::rag::{
+    claim_digest, inherits_keep_here, is_kept_here, is_retired, CanonicalClaim, ClaimDeprecation,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +161,43 @@ fn is_pinned(claim: &CanonicalClaim) -> bool {
         .is_some_and(|lifetime| lifetime.pinned)
 }
 
+/// A claim that survives a merge replaces the retired ones, so it inherits "keep only on this
+/// computer" (OV170-428) unless the cloud has it already. The mark is written before the merge,
+/// outside its restore record: undoing the merge never removes it.
+fn mark_survivors(
+    store: &RagStore,
+    user_root: &Path,
+    claims: &[CanonicalClaim],
+    pairs: &[(CanonicalClaim, CanonicalClaim)],
+) -> Result<Vec<String>, WikiError> {
+    let published = super::cloud::published_claims(user_root);
+    let mut merged = BTreeMap::<&str, Vec<&CanonicalClaim>>::new();
+    for (original, next) in pairs {
+        let kept = next
+            .lifetime
+            .as_ref()
+            .and_then(|lifetime| lifetime.deprecated.as_ref())
+            .and_then(|deprecation| deprecation.replaced_by.as_deref());
+        if let Some(kept) = kept {
+            merged.entry(kept).or_default().push(original);
+        }
+    }
+    let marked = claims
+        .iter()
+        .filter(|claim| !is_kept_here(claim) && !published.contains(&claim.claim_id))
+        .filter(|claim| {
+            merged.get(claim.claim_id.as_str()).is_some_and(|retired| {
+                inherits_keep_here(retired.iter().copied(), &claim.normalized_fact, &published)
+            })
+        })
+        .map(|claim| claim.claim_id.clone())
+        .collect::<BTreeSet<_>>();
+    if marked.is_empty() {
+        return Ok(Vec::new());
+    }
+    store.set_keep_here(&marked, true)
+}
+
 pub(super) fn deprecated(
     claim: &CanonicalClaim,
     reason: &str,
@@ -278,7 +317,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(usize, u64), WikiError> {
 /// Copy the whole knowledge store to the backup folder (`<home>/hive-backups/` unless the
 /// user chose another) and verify the copy by file count and bytes before anything is changed
 /// (plan section 4, decision 3).
-fn full_backup(user_root: &Path, operation_id: &str) -> Result<String, WikiError> {
+pub(super) fn full_backup(user_root: &Path, operation_id: &str) -> Result<String, WikiError> {
     let source = user_root.join(".hive/knowledge");
     let location =
         crate::user_install::backup::location::load_path(user_root).map_err(WikiError::Io)?;
@@ -1045,6 +1084,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     let mut manifest = String::new();
     let mut record = json!({"operation_id": null, "restore": null, "backup": null});
     if !pairs.is_empty() {
+        changed.extend(mark_survivors(&store, &user_root, &claims, &pairs)?);
         let (operation_id, paths, digest, backup) =
             commit_with_record(&store, &user_root, "optimize-adopt-v1", &pairs)?;
         changed.extend(paths);
@@ -1110,7 +1150,8 @@ fn adopt_rehomes(
     )?;
     // Read again: an adopt that also committed other decisions changed the store just now.
     let claims = store.load_canonical_snapshot(1)?.claims;
-    let prepared = super::optimize_rehome::prepare(store, &claims, rehomes)?;
+    let published = super::cloud::published_claims(user_root);
+    let prepared = super::optimize_rehome::prepare(store, &claims, rehomes, &published)?;
     let backup = full_backup(user_root, &operation_id)?;
     // The record is written first, so an interrupted move still has its exact originals.
     let record_path = user_root

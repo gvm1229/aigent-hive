@@ -314,6 +314,9 @@ export, import, transfer, scan, graph, vector
         question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer
         this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud keep-here --claim <id> --answer yes|no [--user-root
+        <dir>] [--output json] (yes: this one claim stays only on this computer;
+        no: removes that mark)
     hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep
         <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root
         <dir>] [--output json] (settings of another computer; nothing changes
@@ -964,6 +967,9 @@ Full syntax
         question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer
         this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud keep-here --claim <id> --answer yes|no [--user-root
+        <dir>] [--output json] (yes: this one claim stays only on this computer;
+        no: removes that mark)
     hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep
         <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root
         <dir>] [--output json] (settings of another computer; nothing changes

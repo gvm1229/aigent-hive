@@ -424,6 +424,18 @@ impl Records {
         }
     }
 
+    /// The mark of `claim_id` is gone: the next sync looks at everything again, and no earlier
+    /// "keep only here" holds its file back.
+    pub(super) fn send_after_unmarking(&self, claim_id: &str) -> Result<(), WikiError> {
+        let Some(mut saved) = self.read::<SavedState>(STATE) else {
+            return Ok(());
+        };
+        let name = format!("/Claims/{claim_id}.md");
+        saved.state.held.retain(|path| !path.ends_with(&name));
+        saved.state.compare_all();
+        write_json(&self.folder.join(STATE), &saved, "cloud state")
+    }
+
     /// The shared settings of the last sync. `None`: this computer never looked for them.
     pub(super) fn settings(&self, saved: &CloudWikiPreferences) -> Option<SettingsState> {
         self.read::<SavedSettings>(SETTINGS)

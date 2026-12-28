@@ -554,3 +554,82 @@ fn an_unknown_retired_or_scanned_claim_is_not_rehomed() {
     .to_string();
     assert!(error.contains("reviewed scan"), "{error}");
 }
+
+fn kept_here_ids(user: &Path, ids: &[&str]) {
+    let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+    RagStore::open(user)
+        .expect("store")
+        .set_keep_here(&ids, true)
+        .expect("mark");
+}
+
+#[test]
+fn a_moved_claim_keeps_its_mark() {
+    let (user, _parent, _shop, original) =
+        shop_and_global_fact("Deploys run at nine at night.", "deploy-time");
+    let root = user.path();
+    kept_here_ids(root, &[&original.claim_id]);
+    let marked = active(root, "deploy-time").remove(0);
+    rehome_to_shop(root, &marked);
+    let moved = active(root, "deploy-time").remove(0);
+    assert_ne!(moved.claim_id, marked.claim_id);
+    assert!(hive_wiki::rag::is_kept_here(&moved));
+}
+
+/// A merge retires every duplicate but one, so the survivor inherits the mark, and undoing the
+/// merge never removes it (OV170-428).
+#[test]
+fn a_merged_duplicate_keeps_its_mark() {
+    let user = user_with_wiki();
+    let root = user.path();
+    for key in ["editor-one", "editor-two"] {
+        run_remember(&statement(
+            root,
+            "The user prefers a dark editor.",
+            key,
+            "tools/editor",
+            &[],
+        ))
+        .expect("fact");
+    }
+    let planned = plan(root);
+    let finding = planned["plan"]["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|finding| finding["kind"] == "exact-duplicate")
+        .expect("duplicate finding")
+        .clone();
+    let survivor = finding["claim_ids"][0].as_str().expect("kept").to_owned();
+    let retired = finding["claim_ids"][1]
+        .as_str()
+        .expect("retired")
+        .to_owned();
+    kept_here_ids(root, &[&retired]);
+    let planned = plan(root);
+    let digest = planned["plan_digest"].as_str().expect("digest");
+    let file = review(
+        root,
+        digest,
+        &json!([{"action": "merge", "claim_ids": [retired], "keep": survivor, "reason": "same text"}]),
+    );
+    let drafted = apply(root, digest, &file)
+        .expect("apply")
+        .data
+        .expect("data");
+    let draft = drafted["draft"]["draft_id"].as_str().expect("draft");
+    let applied = adopt(root, draft).data.expect("data");
+    let marked = |id: &str| {
+        let claims = RagStore::open(root)
+            .expect("store")
+            .load_canonical_snapshot(1)
+            .expect("snapshot")
+            .claims;
+        let claim = claims.iter().find(|claim| claim.claim_id == id);
+        hive_wiki::rag::is_kept_here(claim.expect("claim"))
+    };
+    assert!(marked(&survivor), "{applied}");
+    let operation = applied["operation_id"].as_str().expect("operation");
+    restore(root, operation).expect("restore");
+    assert!(marked(&survivor) && marked(&retired));
+}

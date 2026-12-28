@@ -2,7 +2,7 @@ use super::super::cloud_apply::tests::{claim, claim_path, page_portable, Cloud, 
 use super::super::SUPPRESSION_RELATIVE;
 use super::*;
 use crate::cloud_sync::CloudPolicy;
-use crate::rag::{claim_digest, ClaimLifetime};
+use crate::rag::{claim_digest, plan_remember, ClaimLifetime};
 use std::fs;
 
 /// Compare, remember what arrived and return the open questions, as the command does.
@@ -19,7 +19,8 @@ fn ask(computer: &Computer, arrived: &BTreeSet<String>) -> Vec<CloudQuestion> {
 fn answer(computer: &mut Computer, cloud: &mut Cloud, question: &CloudQuestion, by: CloudAnswer) {
     let decisions = cloud_decisions(question, by);
     if decisions.is_empty() {
-        settle_same_topic(computer.root.path(), question, by).expect("settled");
+        settle_same_topic(computer.root.path(), question, by, &Default::default())
+            .expect("settled");
         computer.sync(cloud);
     } else {
         computer.sync_with(cloud, &decisions, CloudPolicy::default());
@@ -106,8 +107,15 @@ fn the_same_answer_on_two_computers_ends_without_a_second_question() {
         sync(&mut first, &mut cloud, &mut first_new);
         let (mine, theirs) = (ask(&first, &first_new), ask(&second, &second_new));
         assert_eq!((mine.len(), theirs.len()), (1, 1));
-        settle_same_topic(first.root.path(), &mine[0], by_first).expect("first");
-        settle_same_topic(second.root.path(), &theirs[0], by_second).expect("second");
+        settle_same_topic(first.root.path(), &mine[0], by_first, &Default::default())
+            .expect("first");
+        settle_same_topic(
+            second.root.path(),
+            &theirs[0],
+            by_second,
+            &Default::default(),
+        )
+        .expect("second");
         for _ in 0..2 {
             sync(&mut first, &mut cloud, &mut first_new);
             sync(&mut second, &mut cloud, &mut second_new);

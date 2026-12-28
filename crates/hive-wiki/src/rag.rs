@@ -60,6 +60,10 @@ pub struct ClaimLifetime {
     /// Deprecation mark (S9): the claim file and fact stay, retrieval no longer returns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<ClaimDeprecation>,
+    /// "Keep only on this computer" (OV170-428): never sent to the cloud or exported. Only
+    /// `hive knowledge cloud keep-here --answer no` removes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_here: bool,
 }
 
 /// Why and when a claim was retired without a replacement claim being created (OV170-076 S9).
@@ -85,7 +89,46 @@ impl ClaimLifetime {
             && self.aliases.is_empty()
             && self.reconfirmed_at.is_none()
             && self.deprecated.is_none()
+            && !self.keep_here
     }
+}
+
+/// Whether the claim is marked "keep only on this computer". Every path that lets a claim leave
+/// this computer asks this function.
+#[must_use]
+pub fn is_kept_here(claim: &CanonicalClaim) -> bool {
+    claim
+        .lifetime
+        .as_ref()
+        .is_some_and(|lifetime| lifetime.keep_here)
+}
+
+/// Set or remove the mark. The digest does not cover the lifetime, so it stays.
+pub fn set_kept_here(claim: &mut CanonicalClaim, kept: bool) {
+    if kept == is_kept_here(claim) {
+        return;
+    }
+    let mut lifetime = claim.lifetime.take().unwrap_or_default();
+    lifetime.keep_here = kept;
+    claim.lifetime = Some(lifetime).filter(|lifetime| *lifetime != ClaimLifetime::default());
+}
+
+/// Whether a claim that says `fact` and replaces `targets` is marked too: one of them is, and
+/// no unmarked one of them says the same thing in the cloud now. `published` holds the IDs of
+/// the claims the cloud has; an empty set, for example without a connection, marks.
+#[must_use]
+pub fn inherits_keep_here<'a>(
+    targets: impl IntoIterator<Item = &'a CanonicalClaim>,
+    fact: &str,
+    published: &BTreeSet<String>,
+) -> bool {
+    let targets = targets.into_iter().collect::<Vec<_>>();
+    targets.iter().any(|claim| is_kept_here(claim))
+        && !targets.iter().any(|claim| {
+            !is_kept_here(claim)
+                && claim.normalized_fact == fact
+                && published.contains(&claim.claim_id)
+        })
 }
 
 /// Whether a claim no longer takes part in retrieval, rule checks or optimization: superseded
@@ -3015,11 +3058,30 @@ pub fn query_wiki_pages_serialized(
 ///
 /// Panics only if an internally resolved supersede claim disappears from the same
 /// immutable active set.
-#[allow(clippy::too_many_lines)]
 pub fn plan_remember(
     existing: &[CanonicalClaim],
     request: &RememberRequest,
     revision: u64,
+) -> Result<RememberPlan, RagError> {
+    plan_remember_published(existing, request, revision, &BTreeSet::new())
+}
+
+/// [`plan_remember`] with the claims the cloud has now, for the one exception of the
+/// "keep only here" mark ([`inherits_keep_here`]).
+///
+/// # Errors
+///
+/// As [`plan_remember`].
+///
+/// # Panics
+///
+/// As [`plan_remember`].
+#[allow(clippy::too_many_lines)]
+pub fn plan_remember_published(
+    existing: &[CanonicalClaim],
+    request: &RememberRequest,
+    revision: u64,
+    published: &BTreeSet<String>,
 ) -> Result<RememberPlan, RagError> {
     validate_remember_request(request, revision)?;
     let mut supersedes = request.supersedes.clone();
@@ -3090,6 +3152,12 @@ pub fn plan_remember(
                     seed.claim_key
                 )));
             }
+            // Changing another setting never removes the mark.
+            if is_kept_here(same) && request.lifetime.is_some() {
+                let mut lifetime = seed.lifetime.take().unwrap_or_default();
+                lifetime.keep_here = true;
+                seed.lifetime = Some(lifetime);
+            }
             // Same truth restated: no subject keeps the stored one, a new subject relabels it.
             // Lifetime metadata works the same way (S7): none keeps it, new metadata relabels.
             let lifetime_same = request.lifetime.is_none() || same.lifetime == seed.lifetime;
@@ -3136,10 +3204,14 @@ pub fn plan_remember(
         };
         missing_replacement = Some(lost);
         revive_labels(&mut seed, collision);
+        if is_kept_here(collision) {
+            set_kept_here(&mut seed, true);
+        }
         validate_claim(&seed)?;
     }
 
     let mut superseded_claims = Vec::new();
+    let mut targets = Vec::new();
     for superseded_id in &seed.supersedes {
         let claim = active
             .iter()
@@ -3155,12 +3227,18 @@ pub fn plan_remember(
                 "claim `{superseded_id}` has a different current-truth key"
             )));
         }
+        targets.push(*claim);
         let mut rewritten = (*claim).clone();
         rewritten.status = AssertionStatus::Superseded;
         rewritten.replacement = Some(seed.claim_id.clone());
         rewritten.revision = revision;
         rewritten.digest = claim_digest(&rewritten);
         superseded_claims.push(rewritten);
+    }
+    // A marked target decides the mark of the successor. Without one the request keeps its own.
+    if targets.iter().any(|claim| is_kept_here(claim)) {
+        let kept = inherits_keep_here(targets, &seed.normalized_fact, published);
+        set_kept_here(&mut seed, kept);
     }
     if let Some(expected) = &request.expected_active_digest {
         if superseded_claims.len() != 1 {
@@ -3276,6 +3354,20 @@ pub fn plan_remember_batch(
     requests: &[RememberRequest],
     revision: u64,
 ) -> Result<Vec<RememberPlan>, RagError> {
+    plan_remember_batch_published(existing, requests, revision, &BTreeSet::new())
+}
+
+/// [`plan_remember_batch`] with the claims the cloud has now ([`plan_remember_published`]).
+///
+/// # Errors
+///
+/// As [`plan_remember_batch`].
+pub fn plan_remember_batch_published(
+    existing: &[CanonicalClaim],
+    requests: &[RememberRequest],
+    revision: u64,
+    published: &BTreeSet<String>,
+) -> Result<Vec<RememberPlan>, RagError> {
     if requests.is_empty() {
         return Err(RagError::InvalidInput(
             "remember batch requires at least one fact".to_owned(),
@@ -3298,15 +3390,18 @@ pub fn plan_remember_batch(
     let mut working = existing.to_vec();
     let mut plans = Vec::with_capacity(requests.len());
     for (index, request) in requests.iter().enumerate() {
-        let plan = plan_remember(&working, request, revision).map_err(|error| match error {
-            RagError::InvalidInput(message) => {
-                RagError::InvalidInput(format!("batch fact {}: {message}", index + 1))
-            }
-            RagError::Conflict(message) => {
-                RagError::Conflict(format!("batch fact {}: {message}", index + 1))
-            }
-            other => other,
-        })?;
+        let plan =
+            plan_remember_published(&working, request, revision, published).map_err(|error| {
+                match error {
+                    RagError::InvalidInput(message) => {
+                        RagError::InvalidInput(format!("batch fact {}: {message}", index + 1))
+                    }
+                    RagError::Conflict(message) => {
+                        RagError::Conflict(format!("batch fact {}: {message}", index + 1))
+                    }
+                    other => other,
+                }
+            })?;
         for rewritten in &plan.superseded_claims {
             if let Some(slot) = working
                 .iter_mut()
@@ -8238,5 +8333,28 @@ mod tests {
             dirty_recovery_decision(&manifest, Some(&conflicting), &canonical),
             DirtyRecoveryDecision::Conflict
         );
+    }
+
+    #[test]
+    fn the_same_text_waiting_here_is_not_public() {
+        let claim = |id: &str, marked: bool| {
+            let mut request = remember_request(USER_ROOT_COLLECTION_ID, "The same text.");
+            request.claim_key = format!("tests.keep-{id}");
+            let mut claim = plan_remember(&[], &request, 1)
+                .expect("plan")
+                .new_claim
+                .expect("claim");
+            claim.claim_id = format!("claim-{id}");
+            set_kept_here(&mut claim, marked);
+            claim
+        };
+        let (marked, other) = (claim("a", true), claim("b", false));
+        let targets = [&marked, &other];
+        let waiting = BTreeSet::new();
+        assert!(inherits_keep_here(targets, "The same text.", &waiting));
+        let published = BTreeSet::from([other.claim_id.clone()]);
+        assert!(!inherits_keep_here(targets, "The same text.", &published));
+        assert!(inherits_keep_here(targets, "Another text.", &published));
+        assert!(!inherits_keep_here([&other], "The same text.", &waiting));
     }
 }

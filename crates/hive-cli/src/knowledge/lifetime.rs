@@ -168,6 +168,8 @@ pub(super) fn merge(
         // Recording the fact again confirms it and lifts any deprecation (S9).
         reconfirmed_at: None,
         deprecated: None,
+        // Only `cloud keep-here --answer no` removes it (OV170-428).
+        keep_here: base.keep_here,
     };
     if next.is_unused() {
         return Ok(stored.map(|_| ClaimLifetime::default()));

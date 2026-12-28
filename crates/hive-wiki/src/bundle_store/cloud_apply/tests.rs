@@ -1363,6 +1363,7 @@ fn the_last_gate_lets_only_shared_paths_through() {
         )]),
         withheld: BTreeSet::new(),
         left_out: BTreeSet::new(),
+        kept: BTreeSet::new(),
     };
     let mut uploads = vec![
         upload(project_ledger(), false),
@@ -1378,6 +1379,37 @@ fn the_last_gate_lets_only_shared_paths_through() {
     gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [page_portable("guide")]);
+}
+
+/// The last gate reads what it is about to send: a marked claim stays, whatever listed it.
+#[test]
+fn the_last_gate_refuses_a_marked_claim() {
+    let mut marked = global('a', "Only here.");
+    crate::rag::set_kept_here(&mut marked, true);
+    let free = global('b', "For every computer.");
+    let upload = |claim: &CanonicalClaim| CloudUpload {
+        path: claim_path(claim),
+        collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+        content: render_claim_markdown(claim).expect("render"),
+        sha256: String::new(),
+        base_version: 0,
+        deleted: false,
+    };
+    let mut uploads = vec![upload(&marked), upload(&free)];
+    let plan = CloudPlan {
+        steps: BTreeMap::new(),
+        cloud: BTreeMap::new(),
+        last_version: 0,
+    };
+    let local = LocalFiles {
+        files: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        left_out: BTreeSet::new(),
+        kept: BTreeSet::new(),
+    };
+    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
+    assert_eq!(left, [claim_path(&free)]);
 }
 
 /// A global page that cannot be read in a run keeps its waiting answer.

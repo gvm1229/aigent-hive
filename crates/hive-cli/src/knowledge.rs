@@ -119,6 +119,7 @@ USAGE:
     hive knowledge cloud auto on|off [--user-root <dir>] [--output json]   (on after connecting; syncs in the background at a session start and after knowledge is recorded)
     hive knowledge cloud conflicts [--user-root <dir>] [--output json]   (the next question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud keep-here --claim <id> --answer yes|no [--user-root <dir>] [--output json]   (yes: this one claim stays only on this computer; no: removes that mark)
     hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root <dir>] [--output json]   (settings of another computer; nothing changes before you apply them)
     hive knowledge cloud disconnect [--user-root <dir>] [--output json]   (removes the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
@@ -735,15 +736,28 @@ fn run_transfer_export(arguments: &[String]) -> Result<KnowledgeResult, WikiErro
     let scope = parse_bundle_scope(scope_text)?;
     let preview = preview_export_bundle(&user_root, scope, BundleLimits::default())?;
     let digest = preview.archive_sha256.clone();
+    let message = export_message(
+        "portable canonical knowledge export preview completed without bundle write",
+        preview.kept_here_excluded_count,
+    );
     Ok(success(
         "ExportKnowledge",
         "hive.knowledge-transfer-export-previewed",
-        "portable canonical knowledge export preview completed without bundle write",
+        &message,
         Vec::new(),
         &bundle.display().to_string(),
         &digest,
         serde_json::to_value(preview).map_err(|error| WikiError::Io(error.to_string()))?,
     ))
+}
+
+/// The export result also says what "keep only on this computer" left out (OV170-428).
+fn export_message(done: &str, kept_here: usize) -> String {
+    if kept_here == 0 {
+        done.to_owned()
+    } else {
+        format!("{done}; {kept_here} claim(s) marked to stay only on this computer were left out")
+    }
 }
 
 fn resolve_transfer_root(options: &[(&str, &str)]) -> Result<PathBuf, WikiError> {
@@ -1933,10 +1947,14 @@ fn run_export(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         vec![bundle.display().to_string()]
     };
     let digest = exported.archive_sha256.clone();
+    let message = export_message(
+        "portable canonical knowledge bundle published",
+        exported.kept_here_excluded_count,
+    );
     Ok(success(
         "ExportKnowledge",
         "hive.knowledge-exported",
-        "portable canonical knowledge bundle published",
+        &message,
         changed_paths,
         &bundle.display().to_string(),
         &digest,

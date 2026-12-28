@@ -355,6 +355,15 @@ fn sb31_knowledge_of_one_computer_can_stay_or_go() {
     two.sync();
     assert_eq!(database.borrow().items.len(), files);
 
+    // The mark is the answer: the old screen's "delete" no longer reaches it (OV170-428).
+    assert_eq!(two.choose(&step, 2).code, "hive.cloud-synced");
+    assert!(two.holds("a small mouse"));
+
+    let one = first("neon");
+    let database = one.world.database(CloudProvider::Neon);
+    let files = database.borrow().items.len();
+    let mut two = older("neon", &one);
+    let step = two.run("join neon --merge cloud");
     let gone = two.choose(&step, 2);
     assert_eq!(gone.code, "hive.cloud-synced", "{}", gone.message);
     assert!(!two.holds("a small mouse"));

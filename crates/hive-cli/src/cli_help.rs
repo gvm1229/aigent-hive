@@ -155,6 +155,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--capabilities",
     "--capability",
     "--category",
+    "--claim",
     "--claim-key",
     "--code-only",
     "--collection",

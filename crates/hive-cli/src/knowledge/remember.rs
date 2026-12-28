@@ -8,6 +8,7 @@ use super::{
     RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
+use hive_wiki::rag::{plan_remember_batch_published, plan_remember_published};
 use hive_wiki::rule_gate::{
     coexistence_pair, load_coexistence, parse_rule_conflict_decision, record_coexistence,
     resolve_rule_conflicts, rule_conflicts_counted, rule_identity, similar_claims, RuleConflict,
@@ -412,7 +413,9 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     );
     let time_warning = super::lifetime::check_time_words(&request)?;
     super::lifetime::check_pins(&live, &request)?;
-    let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
+    let published = super::cloud::published_claims(&user_root);
+    let plan = plan_remember_published(&snapshot.claims, &request, revision, &published)
+        .map_err(map_rag_error)?;
     let subjects = advise_subject(
         &snapshot.claims,
         &request.collection_id,
@@ -864,8 +867,9 @@ fn run_remember_batch(
             pin_view.extend(plan.new_claim);
         }
     }
-    let plans =
-        plan_remember_batch(&snapshot.claims, &requests, revision).map_err(map_rag_error)?;
+    let published = super::cloud::published_claims(user_root);
+    let plans = plan_remember_batch_published(&snapshot.claims, &requests, revision, &published)
+        .map_err(map_rag_error)?;
     // Each fact is advised against the store plus the facts before it in this batch.
     let mut seen_claims = snapshot.claims.clone();
     let mut subjects = Vec::with_capacity(requests.len());

@@ -45,6 +45,8 @@ pub(super) struct Database {
     newer: bool,
     /// The internet ends right after signing in.
     cut_off: bool,
+    /// Every text any request tried to send, accepted or not.
+    pub(super) pushed: Vec<String>,
 }
 
 impl Database {
@@ -129,6 +131,8 @@ impl CloudStore for Link {
     fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError> {
         self.allowed()?;
         let mut database = self.database.borrow_mut();
+        let sent = items.iter().map(|item| item.content.clone());
+        database.pushed.extend(sent);
         Ok(items
             .iter()
             .map(|item| {
@@ -1345,6 +1349,8 @@ fn setup_offers_the_services_without_connecting() {
 mod computers_tests;
 #[path = "guide_tests.rs"]
 mod guide_tests;
+#[path = "keep_here_tests.rs"]
+mod keep_here_tests;
 #[path = "real_service_tests.rs"]
 mod real_service_tests;
 #[path = "upgrade_tests.rs"]

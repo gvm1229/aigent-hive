@@ -46,6 +46,8 @@ fn merge_fields(existing: &ClaimLifetime, incoming: &ClaimLifetime) -> ClaimLife
             .deprecated
             .clone()
             .or_else(|| incoming.deprecated.clone()),
+        // A bundle never removes "keep only on this computer".
+        keep_here: existing.keep_here || incoming.keep_here,
     }
 }
 
@@ -145,6 +147,7 @@ mod tests {
             aliases: vec!["here".to_owned()],
             reconfirmed_at: Some("2026-12-10T00:00:00Z".to_owned()),
             deprecated: Some(deprecated("2026-12-11T00:00:00Z", "here")),
+            keep_here: false,
         };
         let incoming = ClaimLifetime {
             recorded_at: Some("2026-11-01T00:00:00Z".to_owned()),
@@ -154,6 +157,7 @@ mod tests {
             aliases: vec!["there".to_owned()],
             reconfirmed_at: Some("2026-12-12T00:00:00Z".to_owned()),
             deprecated: Some(deprecated("2026-12-13T00:00:00Z", "there")),
+            keep_here: false,
         };
         let expected = ClaimLifetime {
             review_after: incoming.review_after.clone(),
@@ -169,5 +173,26 @@ mod tests {
         assert_eq!(kept.reconfirmed_at, incoming.reconfirmed_at);
         assert_eq!(kept.deprecated, incoming.deprecated);
         assert!(kept.pinned);
+    }
+
+    #[test]
+    fn a_mark_on_either_side_stays() {
+        let marked = Some(ClaimLifetime {
+            keep_here: true,
+            ..ClaimLifetime::default()
+        });
+        let free = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        for (here, there) in [
+            (&marked, &free),
+            (&free, &marked),
+            (&marked, &None),
+            (&None, &marked),
+        ] {
+            let merged = merged(here.clone(), there.clone()).expect("lifetime");
+            assert!(merged.keep_here);
+        }
     }
 }

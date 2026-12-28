@@ -14,7 +14,9 @@ use super::{
 use crate::cloud_sync::{
     is_held_mark, is_shared_path, CloudConflict, CloudConflictKind, CloudDecision, CloudState,
 };
-use crate::rag::{plan_remember, AssertionStatus, CanonicalClaim, RememberRequest};
+use crate::rag::{
+    is_kept_here, plan_remember_published, AssertionStatus, CanonicalClaim, RememberRequest,
+};
 use crate::store::RagStore;
 use crate::WikiError;
 use hive_core::sha256_digest;
@@ -132,7 +134,13 @@ pub fn cloud_questions(
     } else {
         cloud_local_files(user_root, &paths)?
     };
-    for (path, conflict) in conflicts() {
+    let marked = claims
+        .iter()
+        .filter(|claim| is_kept_here(claim))
+        .map(claim_path)
+        .collect::<BTreeSet<_>>();
+    // No answer could send or replace a marked claim, so nothing is asked about its file.
+    for (path, conflict) in conflicts().filter(|(path, _)| !marked.contains(*path)) {
         let mine = files.get(path).map(Vec::as_slice);
         let (collection, leaf, _) = parse_portable_payload_path(path)?;
         let question = if leaf == "suppression.yml" {
@@ -216,6 +224,7 @@ pub fn settle_same_topic(
     user_root: &Path,
     question: &CloudQuestion,
     answer: CloudAnswer,
+    published: &BTreeSet<String>,
 ) -> Result<Vec<String>, WikiError> {
     let store = RagStore::open(user_root)?;
     let revision = store.ensure_registry()?.generation + 1;
@@ -239,11 +248,12 @@ pub fn settle_same_topic(
     };
     let mut winner = request_from(keep);
     winner.supersedes = vec![here.claim_id.clone(), cloud.claim_id.clone()];
-    let mut plans = vec![plan_remember(&claims, &winner, revision).map_err(rag_error)?];
+    let plan = |request| plan_remember_published(&claims, request, revision, published);
+    let mut plans = vec![plan(&winner).map_err(rag_error)?];
     if answer == CloudAnswer::Both {
         let mut second = request_from(other);
         second.claim_key = free_key(&claims, other);
-        plans.push(plan_remember(&claims, &second, revision).map_err(rag_error)?);
+        plans.push(plan(&second).map_err(rag_error)?);
     }
     Ok(store.apply_remember_plans(&plans)?.changed_paths)
 }

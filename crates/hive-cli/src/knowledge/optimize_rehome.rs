@@ -9,12 +9,12 @@
 //! new claim (or is superseded by it when only its visibility changes), so nothing is lost.
 //! A restore record is saved before the commit, so `optimize restore` undoes the move.
 
-use super::{
-    map_rag_error, plan_remember, Path, RagStore, RagVisibility, RememberRequest, WikiError,
-};
+use super::{map_rag_error, Path, RagStore, RagVisibility, RememberRequest, WikiError};
 use crate::project_catalog::{find_named, NamedLookupError};
 use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
-use hive_wiki::rag::{claim_digest, AssertionStatus, CanonicalClaim, RememberPlan};
+use hive_wiki::rag::{
+    claim_digest, plan_remember_published, AssertionStatus, CanonicalClaim, RememberPlan,
+};
 use hive_wiki::store::StoreCommit;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -301,6 +301,7 @@ pub(super) fn prepare(
     store: &RagStore,
     claims: &[CanonicalClaim],
     rehomes: &[Rehome],
+    published: &BTreeSet<String>,
 ) -> Result<Prepared, WikiError> {
     let revision = store
         .validate_current()?
@@ -313,10 +314,11 @@ pub(super) fn prepare(
     let mut moved = Vec::new();
     for rehome in rehomes {
         let original = &rehome.original;
-        let plan = plan_remember(
+        let plan = plan_remember_published(
             &working,
             &request(original, &rehome.place, &working),
             revision,
+            published,
         )
         .map_err(map_rag_error)?;
         let new_claim = plan

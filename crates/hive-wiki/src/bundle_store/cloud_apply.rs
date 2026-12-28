@@ -30,7 +30,7 @@ use crate::collection::{
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::rag::{
-    claim_digest, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
+    claim_digest, is_kept_here, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
 };
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
@@ -182,6 +182,18 @@ pub(super) fn cloud_forgotten_pages(
         .collect())
 }
 
+/// Portable paths of the claims marked "keep only on this computer".
+///
+/// # Errors
+///
+/// Returns an error for an unsafe user root or invalid canonical files.
+pub fn cloud_marked_paths(user_root: &Path) -> Result<BTreeSet<String>, WikiError> {
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    let registry = load_registry(&root_path, &root)?.registry;
+    Ok(LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.kept)
+}
+
 /// Compare this computer with the pulled cloud changes and write the local side.
 ///
 /// # Errors
@@ -217,6 +229,7 @@ pub fn sync_cloud_local(
     let moved = local
         .files
         .keys()
+        .chain(&local.kept)
         .filter(|path| !is_shared_path(path))
         .filter_map(|path| claim_id(path))
         .collect::<BTreeSet<_>>();
@@ -237,6 +250,7 @@ pub fn sync_cloud_local(
     };
     let unobserved = |path: &str| {
         !is_shared_path(path)
+            || local.kept.contains(path)
             || moved_away(path)
             || portable_parts(path).is_none_or(|(collection, leaf)| {
                 records.divergent.contains(collection)
@@ -289,6 +303,7 @@ pub fn sync_cloud_local(
         projects_kept_here: local
             .files
             .keys()
+            .chain(&local.kept)
             .filter(|path| {
                 !is_shared_path(path)
                     && portable_parts(path).is_some_and(|(_, leaf)| leaf != "suppression.yml")
@@ -320,6 +335,15 @@ pub fn sync_cloud_local(
         .iter()
         .map(|item| item.version)
         .fold(outcome.state.last_version, u64::max);
+    // Nothing waits for a marked claim; removing the mark compares everything again.
+    outcome
+        .state
+        .deferred
+        .retain(|path| !local.kept.contains(path));
+    outcome
+        .state
+        .conflicts
+        .retain(|path, _| !local.kept.contains(path));
     outcome.state.collections.clone_from(&records.in_cloud);
     outcome.state.divergent.clone_from(&records.divergent);
     outcome.without_folder = plan
@@ -453,7 +477,12 @@ fn gate_uploads(
     plan: &CloudPlan,
     local: &LocalFiles,
 ) -> usize {
-    uploads.retain(|upload| is_shared_path(&upload.path));
+    uploads.retain(|upload| {
+        is_shared_path(&upload.path)
+            && !local.kept.contains(&upload.path)
+            && !claim_of(&upload.path, upload.content.as_bytes())
+                .is_some_and(|claim| is_kept_here(&claim))
+    });
     hold_back_replaced(uploads, state, plan, local)
 }
 
@@ -596,6 +625,8 @@ fn visible_roots(
 struct LocalFiles {
     files: BTreeMap<String, Vec<u8>>,
     withheld: BTreeSet<String>,
+    /// Claims marked "keep only on this computer": there, but never sent or overwritten.
+    kept: BTreeSet<String>,
     /// Paths whose file here is not readable knowledge. It exists, so its absence from `files`
     /// never means that the user deleted it.
     left_out: BTreeSet<String>,
@@ -632,6 +663,7 @@ impl LocalFiles {
             files: BTreeMap::new(),
             withheld: BTreeSet::new(),
             left_out: exclusions.left_out,
+            kept: exclusions.kept_here,
         };
         for BundleEntryInput {
             relative_path,
@@ -1096,6 +1128,7 @@ impl Changes {
             .files
             .keys()
             .chain(&local.withheld)
+            .chain(&local.kept)
             .filter(|path| {
                 self.0
                     .get(*path)
@@ -1146,6 +1179,7 @@ impl Changes {
             .keys()
             .chain(&local.withheld)
             .chain(&local.left_out)
+            .chain(&local.kept)
             .chain(
                 request
                     .state
