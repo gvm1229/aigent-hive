@@ -128,8 +128,8 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// Whether the later statement took the place of the older one in every row that has it.
-    fn replaces(&self, pc: &Pc, known: &Known, older: usize, later: usize) -> bool {
+    /// The columns of the project on the screen whose row has the statement; the private one is "".
+    fn places(&self, pc: &Pc, known: &Known, index: usize) -> BTreeSet<&str> {
         let release = |index: usize| {
             let event = &self.events[index];
             known.iter().copied().find(|at| {
@@ -140,30 +140,29 @@ impl World {
             })
         };
         // A private statement has the private row until its release puts it into a column.
-        let places = |index: usize| {
-            let event = &self.events[index];
-            let at = if event.private {
-                release(index)
-            } else {
-                Some(index)
-            };
-            let mut places = BTreeSet::new();
-            let mut left = false;
-            for moved in known.iter().map(|index| &self.events[*index]) {
-                if let Did::Move { of, only } = &moved.did {
-                    if of.contains(&index) && moved.fact == event.fact {
-                        places.insert(moved.column.as_str());
-                        left |= only.contains(&index);
-                    }
+        let event = &self.events[index];
+        let at = if event.private {
+            release(index)
+        } else {
+            Some(index)
+        };
+        let mut places = BTreeSet::new();
+        let mut left = false;
+        for moved in known.iter().map(|index| &self.events[*index]) {
+            if let Did::Move { of, only } = &moved.did {
+                if of.contains(&index) && moved.fact == event.fact {
+                    places.insert(moved.column.as_str());
+                    left |= only.contains(&index);
                 }
             }
-            let column = at.map_or("", |at| self.events[at].column.as_str());
-            if !left || self.is_there(pc, index, column, &event.fact) {
-                places.insert(column);
-            }
-            places
-        };
-        places(older).is_subset(&places(later))
+        }
+        let column = at.map_or("", |at| self.events[at].column.as_str());
+        if !left || self.is_there(pc, index, column, &event.fact) {
+            places.insert(column);
+        }
+        let here = self.name_of(&pc.columns.own, known);
+        places.retain(|column| column.is_empty() || self.name_of(column, known) == here);
+        places
     }
 
     /// Whether the row of this column, as the computer has it, tells of the command.
@@ -372,10 +371,12 @@ fn version<T: Serialize>(column: &str, content: &T) -> (String, String) {
 fn tells(row: &Row, fact: &str, event: &Event) -> bool {
     let about = event.fact == fact;
     match &event.did {
-        Did::Say { .. } => about && row.statement.is_some(),
+        Did::Say { .. } => about && !row.statements.is_empty(),
         Did::End { by } => about && row.ended.contains_key(by.as_deref().unwrap_or(FORGOTTEN)),
         Did::Label { name, .. } => about && row.labels.contains_key(*name),
-        Did::Release => (about && row.statement.is_some()) || row.ended.contains_key(&event.fact),
+        Did::Release => {
+            (about && !row.statements.is_empty()) || row.ended.contains_key(&event.fact)
+        }
         _ => false,
     }
 }
@@ -543,6 +544,12 @@ impl Pc {
         if !self.linked {
             return false;
         }
+        let cloud = self.take(world);
+        self.give(world, &cloud, broken)
+    }
+
+    /// The first half of a sync. Returns the cloud as it was.
+    fn take(&mut self, world: &mut World) -> Shared {
         let here = self.files.iter();
         let here = here.filter(|(id, _)| !self.columns.is_private(id));
         let here = here.map(|(_, fact)| fact.clone()).collect::<Vec<_>>();
@@ -574,7 +581,7 @@ impl Pc {
                 let index = world.note(self, &nothing(), did, false);
                 world.events[index].fact.clone_from(&id);
                 world.events[index].text.clone_from(&row.text);
-                let statement = row.statement.as_ref();
+                let statement = row.latest().map(|(_, said)| said);
                 if statement.is_some_and(|said| said.before) && !unsent.contains(&id) {
                     self.note_before(world, &statement.unwrap().fact);
                 }
@@ -585,7 +592,12 @@ impl Pc {
         let told = world.told_by(&self.columns.shared);
         world.past.get_mut(&self.who).unwrap().extend(told);
         self.refresh();
-        let mut send = self.columns.to_send(&cloud);
+        cloud
+    }
+
+    /// The second half; the cloud may have changed since `cloud`.
+    fn give(&mut self, world: &mut World, cloud: &Shared, broken: Option<&mut Dice>) -> bool {
+        let mut send = self.columns.to_send(cloud);
         if let Some(dice) = broken {
             for rows in send.columns.values_mut() {
                 rows.retain(|_, _| dice.percent(50));
@@ -621,7 +633,7 @@ impl Pc {
     fn join(&mut self, world: &mut World, here: &[Fact]) {
         let had = |columns: &Columns, id: &str| {
             let row = columns.shared.row(&columns.own, id);
-            row.and_then(Row::tag).map(str::to_owned)
+            Some(row?.latest()?.0.to_owned())
         };
         let before = here.iter().map(|fact| had(&self.columns, &fact.id()));
         let before = before.collect::<Vec<_>>();
@@ -725,6 +737,25 @@ fn is_free(world: &World, known: &Known, event: &Event, index: usize) -> bool {
     })
 }
 
+/// The statements that count: until a later one took their place in every row that has them.
+fn latest(world: &World, places: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<usize> {
+    let is_before = |index: usize| world.events[index].did == (Did::Say { before: true });
+    let replaced = |index: usize, place: &str| {
+        places.iter().any(|(later, there)| {
+            let event = &world.events[*later];
+            there.contains(place)
+                && world.is_own(event.who, index)
+                && event.past.contains(&index)
+                && (is_before(index) || !is_before(*later))
+        })
+    };
+    let counts = places.iter().filter(|(index, there)| {
+        let gone = there.iter().all(|place| replaced(**index, place));
+        !gone
+    });
+    counts.map(|(index, _)| *index).collect()
+}
+
 fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
     let known = &world.past[&pc.who];
     let here = world.name_of(&pc.columns.own, known);
@@ -764,16 +795,11 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
         let is_before = |index: usize| world.events[index].did == (Did::Say { before: true });
         let said = events.iter().copied().filter(|index| is_said(index));
         let said = said.collect::<Vec<_>>();
-        let latest = said.iter().copied().filter(|index| {
-            !said.iter().any(|later| {
-                let event = &world.events[*later];
-                world.is_own(event.who, *index)
-                    && world.replaces(pc, known, *index, *later)
-                    && event.past.contains(index)
-                    && (is_before(*index) || !is_before(*later))
-            })
-        });
-        let latest = latest.collect::<Vec<_>>();
+        let places = said
+            .iter()
+            .map(|index| (*index, world.places(pc, known, *index)))
+            .collect::<BTreeMap<_, _>>();
+        let latest = latest(world, &places);
         let mut reasons = BTreeSet::new();
         let mut covered = Known::new();
         for index in events {
@@ -817,17 +843,15 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
             before: latest.iter().any(|index| {
                 let who = world.events[*index].who;
                 let own = said.iter().filter(|said| world.is_own(who, **said));
-                own.copied().all(is_before) && said.len() > own_count(world, &said, who)
+                // Two copies of one folder with one column between them are one author.
+                let other =
+                    |said: &usize| !world.is_own(who, *said) && places[said] != places[index];
+                own.copied().all(is_before) && said.iter().any(other)
             }),
         };
         ((*fact).to_owned(), promise)
     });
     judged.collect()
-}
-
-fn own_count(world: &World, said: &[usize], who: usize) -> usize {
-    let own = said.iter().filter(|said| world.is_own(who, **said));
-    own.count()
 }
 
 /// Whether no reason leads on to a current or forgotten fact, and one leads back.
@@ -1009,7 +1033,7 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
         (43..=45, Some(fact)) => pc.erase(world, &fact),
         (46..=47, _) => {
             let private = pc.columns.private.values();
-            let private = private.filter_map(|row| Some(row.statement.as_ref()?.fact.clone()));
+            let private = private.filter_map(|row| Some(row.latest()?.1.fact.clone()));
             let private = private.collect::<Vec<_>>();
             if let Some(fact) = dice.pick(&private) {
                 pc.release(world, &fact);
@@ -1090,6 +1114,17 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
             }
             pc.cloud = newest;
             pc.sync(world, None);
+        }
+        (63..=64, _) if pc.linked => {
+            // Two computers send at once: neither has seen what the other sends.
+            let other = dice.below(pcs.len());
+            let meets = |pc: &Pc| pc.linked && pc.cloud == pcs[at].cloud;
+            if other != at && meets(&pcs[other]) {
+                let clouds = [at, other].map(|pc| pcs[pc].take(world));
+                for (pc, cloud) in [at, other].into_iter().zip(&clouds) {
+                    pcs[pc].give(world, cloud, None);
+                }
+            }
         }
         (63..=67, _) => {
             pc.sync(world, Some(dice));

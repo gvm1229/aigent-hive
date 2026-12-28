@@ -78,6 +78,22 @@ pub struct Fact {
 }
 
 impl Fact {
+    /// Take out the notes of a scan that `hides` finds; they are no part of what is said.
+    pub fn hide_notes(&mut self, hides: &dyn Fn(&[u8]) -> bool) {
+        let Some(scan) = &mut self.scan else {
+            return;
+        };
+        for note in [
+            &mut scan.version,
+            &mut scan.source_revision,
+            &mut scan.applicability,
+        ] {
+            if note.as_ref().is_some_and(|note| hides(note.as_bytes())) {
+                *note = None;
+            }
+        }
+    }
+
     /// [`fact_id`] of this fact.
     #[must_use]
     pub fn id(&self) -> String {
@@ -89,8 +105,6 @@ impl Fact {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Statement {
-    /// New for each statement.
-    pub tag: String,
     /// The fact was here without a command: from before the first connection, or imported.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub before: bool,
@@ -99,44 +113,34 @@ pub struct Statement {
 }
 
 /// One value beside the text, such as a date (rule 10).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Label {
-    /// The value; `null` takes it away.
-    pub value: Value,
-    /// New for each change.
-    pub id: String,
-    /// Changes of this value that its writer knew.
+pub struct Values {
+    /// By the number of the change, new for each: more than one only after [`Row::join`]. `null`
+    /// takes the value away.
+    pub set: BTreeMap<String, Value>,
+    /// Older changes that the writers of `set` knew.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub saw: BTreeSet<String>,
 }
 
-impl Label {
-    fn covers(&self, older: &Self) -> bool {
-        self.id == older.id || self.saw.contains(&older.id)
+impl Values {
+    fn join(&mut self, other: &Self) {
+        self.saw.extend(other.saw.iter().cloned());
+        self.set.extend(other.set.clone());
+        let Self { set, saw } = self;
+        set.retain(|id, _| !saw.contains(id));
     }
 
-    /// Which of two values set apart counts (rule 10): the later date, else the larger number.
-    fn rank(&self, name: &str) -> (Option<(bool, &str)>, &str) {
-        // No date is later than every date; ISO dates compare as text.
-        let date =
-            (name == EXPIRES_AT).then(|| (self.value.is_null(), self.value.as_str().unwrap_or("")));
-        (date, &self.id)
-    }
-
-    fn join(&self, other: &Self, name: &str) -> Self {
-        let first = if self.covers(other) || other.covers(self) {
-            self.covers(other)
-        } else {
-            self.rank(name) > other.rank(name)
-        };
-        let (one, two) = if first { (self, other) } else { (other, self) };
-        let mut label = one.clone();
-        label.saw.extend(two.saw.iter().cloned());
-        if two.id != one.id {
-            label.saw.insert(two.id.clone());
-        }
-        label
+    /// The value that counts: of several set apart the later date, else the larger number.
+    fn latest(&self, name: &str) -> Option<&Value> {
+        let latest = self.set.iter().max_by_key(|(id, value)| {
+            // No date is later than every date; ISO dates compare as text.
+            let date =
+                (name == EXPIRES_AT).then(|| (value.is_null(), value.as_str().unwrap_or("")));
+            (date, *id)
+        });
+        latest.map(|(_, value)| value)
     }
 }
 
@@ -148,21 +152,19 @@ pub struct Row {
     pub schema_version: u32,
     /// [`text_id`] of the fact, also when only another computer said it.
     pub text: String,
-    /// Absent when this computer only ended or labelled what another one said.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub statement: Option<Statement>,
-    /// Tags of the older statements of this computer.
+    /// What this computer said, by tag. Empty when it only ended or labelled what another one
+    /// said; more than one only after [`Self::join`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub statements: BTreeMap<String, Statement>,
+    /// Tags of statements that a later one of the same row replaced.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub former: BTreeSet<String>,
-    /// Tags of statements by another copy of the folder that count beside `statement` (rule 2).
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub also: BTreeSet<String>,
     /// By reason, [`FORGOTTEN`] or the fact that replaces this one: the tags it ended (rule 5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ended: BTreeMap<String, BTreeSet<String>>,
     /// Values beside the text by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, Label>,
+    pub labels: BTreeMap<String, Values>,
     /// Erasure marks of this text its writer knew (rule 20).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub knows: BTreeSet<String>,
@@ -173,98 +175,87 @@ impl Row {
         Self {
             schema_version: COLUMN_SCHEMA_VERSION,
             text: text.to_owned(),
-            statement: None,
+            statements: BTreeMap::new(),
             former: BTreeSet::new(),
-            also: BTreeSet::new(),
             ended: BTreeMap::new(),
             labels: BTreeMap::new(),
             knows: BTreeSet::new(),
         }
     }
 
-    fn tag(&self) -> Option<&str> {
-        self.statement.as_ref().map(|said| said.tag.as_str())
-    }
-
-    /// The statements that count, in one row more than one only after [`Self::join`].
-    fn open(&self) -> impl Iterator<Item = &str> {
-        self.tag()
-            .into_iter()
-            .chain(self.also.iter().map(String::as_str))
+    /// The statement whose kind counts: one by a command before one without, then the largest tag.
+    #[must_use]
+    pub fn latest(&self) -> Option<(&str, &Statement)> {
+        let said = self.statements.iter();
+        let said = said.max_by_key(|(tag, said)| (!said.before, *tag));
+        said.map(|(tag, said)| (tag.as_str(), said))
     }
 
     /// Whether this copy holds everything `other` tells. Commands only ever add to a row, so of two
     /// copies by one writer the later holds the earlier. When neither does, two folders wrote it.
     fn covers(&self, other: &Self) -> bool {
-        if self.knows != other.knows {
+        if self.knows == other.knows {
+            self.join(other) == *self
+        } else {
             // The writer that knew an erasure started anew; what the other holds is erased.
-            return other.knows.is_subset(&self.knows);
+            other.knows.is_subset(&self.knows)
         }
-        let known = |tag: &str| self.former.contains(tag) || self.open().any(|open| open == tag);
-        other.open().all(known)
-            && other.ended.iter().all(|(by, tags)| {
-                let known = self.ended.get(by);
-                known.is_some_and(|known| tags.is_subset(known))
-            })
-            && other.labels.iter().all(|(name, older)| {
-                let label = self.labels.get(name);
-                label.is_some_and(|label| label.covers(older))
-            })
     }
 
-    /// Rule 2: one row that tells what both copies tell, the same on every computer. Two copies of
-    /// one folder can write the same row; choosing one of them would lose what the other said.
+    /// Rule 2: one row that tells what both copies tell, whatever the order they come together in.
+    /// Two copies of one folder can write the same row; choosing one of them would lose what the
+    /// other said.
     fn join(&self, other: &Self) -> Self {
-        if self.covers(other) {
-            return self.clone();
-        }
-        if other.covers(self) {
-            return other.clone();
+        if self.knows != other.knows {
+            for (one, two) in [(self, other), (other, self)] {
+                if two.knows.is_subset(&one.knows) {
+                    return one.clone();
+                }
+            }
         }
         let mut row = self.clone();
         row.knows = self.knows.intersection(&other.knows).cloned().collect();
         row.former.extend(other.former.iter().cloned());
-        let statements = [&self.statement, &other.statement];
-        let mut latest = statements.into_iter().flatten().collect::<Vec<_>>();
-        latest.retain(|said| !row.former.contains(&said.tag));
-        latest.sort_by_key(|said| (!said.before, &said.tag));
-        row.statement = latest.pop().cloned();
-        for said in latest {
-            // What was only here before the first connection ends with any ending anyway.
-            let side = if said.before {
-                &mut row.former
-            } else {
-                &mut row.also
-            };
-            side.insert(said.tag.clone());
-        }
-        row.also.extend(other.also.iter().cloned());
-        let (former, tag) = (&row.former, row.statement.as_ref().map(|said| &said.tag));
-        row.also
-            .retain(|open| !former.contains(open) && Some(open) != tag);
+        row.statements.extend(other.statements.clone());
+        let former = &row.former;
+        row.statements.retain(|tag, _| !former.contains(tag));
         for (by, tags) in &other.ended {
             let known = row.ended.entry(by.clone()).or_default();
             known.extend(tags.iter().cloned());
         }
-        for (name, label) in &other.labels {
-            let joined = match row.labels.get(name) {
-                Some(known) => known.join(label, name),
-                None => label.clone(),
-            };
-            row.labels.insert(name.clone(), joined);
+        for (name, values) in &other.labels {
+            row.labels.entry(name.clone()).or_default().join(values);
         }
         row
     }
 
     fn is_empty(&self) -> bool {
-        self.statement.is_none() && self.ended.is_empty() && self.labels.is_empty()
+        self.statements.is_empty() && self.ended.is_empty() && self.labels.is_empty()
     }
 
-    fn say(&mut self, statement: Statement) {
-        if let Some(older) = self.statement.replace(statement) {
-            self.former.insert(older.tag);
+    fn say(&mut self, tag: String, statement: Statement) {
+        let older = std::mem::take(&mut self.statements);
+        self.former.extend(older.into_keys());
+        self.statements.insert(tag, statement);
+    }
+
+    /// Take out what `hides` finds in statements and values that `older`, the row as it was before
+    /// this command, does not have. What is there already cannot be called back.
+    fn seal(&mut self, older: Option<&Self>, hides: &dyn Fn(&[u8]) -> bool) {
+        for (tag, said) in &mut self.statements {
+            let known = |older: &Self| older.statements.contains_key(tag);
+            if older.is_some_and(known) {
+                continue;
+            }
+            said.fact.hide_notes(hides);
         }
-        self.former.append(&mut self.also);
+        for (name, values) in &mut self.labels {
+            let older = older.and_then(|older| older.labels.get(name));
+            values.set.retain(|id, value| {
+                older.is_some_and(|older| older.set.contains_key(id))
+                    || !hides(value.to_string().as_bytes())
+            });
+        }
     }
 }
 
@@ -614,7 +605,7 @@ impl Columns {
     pub fn is_private(&self, fact: &str) -> bool {
         self.private
             .get(fact)
-            .is_some_and(|row| row.statement.is_some())
+            .is_some_and(|row| !row.statements.is_empty())
     }
 
     /// Whether any column that leaves this computer has a row of the fact.
@@ -671,7 +662,7 @@ impl Columns {
         for (column, fact, row) in self.rows() {
             by_fact.entry(fact).or_default().push((column, row));
         }
-        by_fact.retain(|_, rows| rows.iter().any(|(_, row)| row.statement.is_some()));
+        by_fact.retain(|_, rows| rows.iter().any(|(_, row)| !row.statements.is_empty()));
         let mut reasons = BTreeMap::<&str, BTreeSet<&str>>::new();
         let mut covered = BTreeMap::<&str, BTreeSet<&str>>::new();
         for (fact, rows) in &by_fact {
@@ -690,9 +681,8 @@ impl Columns {
                 .collect::<BTreeSet<_>>();
             let open = rows
                 .iter()
-                .filter(|(_, row)| row.statement.as_ref().is_some_and(|said| !said.before))
-                .flat_map(|(_, row)| row.open())
-                .any(|tag| !tags.contains(tag));
+                .flat_map(|(_, row)| &row.statements)
+                .any(|(tag, said)| !said.before && !tags.contains(tag.as_str()));
             if !valid.is_empty() && !open {
                 let by = valid.iter().map(|(by, _)| by.as_str()).collect();
                 reasons.insert(fact, by);
@@ -715,8 +705,8 @@ impl Columns {
     fn tags(&self, fact: &str) -> BTreeSet<String> {
         self.rows()
             .filter(|(_, other, _)| *other == fact)
-            .flat_map(|(_, _, row)| row.open().chain(row.former.iter().map(String::as_str)))
-            .map(str::to_owned)
+            .flat_map(|(_, _, row)| row.statements.keys().chain(&row.former))
+            .cloned()
             .collect()
     }
 
@@ -765,7 +755,7 @@ impl Columns {
         let fact = fact.clone();
         let text = text_id(&fact.text);
         self.write(id, &text, private)
-            .say(Statement { tag, before, fact });
+            .say(tag, Statement { before, fact });
     }
 
     /// End a fact, because it is forgotten or because `by` replaces it (rule 5).
@@ -789,7 +779,7 @@ impl Columns {
 
     fn text_of(&self, fact: &str) -> Option<String> {
         self.rows()
-            .find(|(_, other, row)| *other == fact && row.statement.is_some())
+            .find(|(_, other, row)| *other == fact && !row.statements.is_empty())
             .map(|(_, _, row)| row.text.clone())
     }
 
@@ -811,7 +801,7 @@ impl Columns {
             .rows()
             .filter(|(_, other, _)| *other == fact)
             .filter_map(|(_, _, row)| row.labels.get(name))
-            .map(|label| label.id.clone())
+            .flat_map(|values| values.set.keys().chain(&values.saw).cloned())
             .collect::<BTreeSet<_>>();
         let private = self.is_private(fact);
         let id = random();
@@ -819,7 +809,8 @@ impl Columns {
         if let Some(older) = row.labels.remove(name) {
             saw.extend(older.saw);
         }
-        row.labels.insert(name.to_owned(), Label { value, id, saw });
+        let set = BTreeMap::from([(id, value)]);
+        row.labels.insert(name.to_owned(), Values { set, saw });
         Ok(())
     }
 
@@ -837,7 +828,7 @@ impl Columns {
         for (other, mut row) in std::mem::take(&mut self.private) {
             let itself = other == fact;
             let mut goes = BTreeMap::new();
-            if itself || row.statement.is_none() {
+            if itself || row.statements.is_empty() {
                 for (by, tags) in std::mem::take(&mut row.ended) {
                     let leaves = by == fact || (itself && (by == FORGOTTEN || self.is_shared(&by)));
                     let side = if leaves { &mut goes } else { &mut row.ended };
@@ -854,16 +845,12 @@ impl Columns {
                     public.ended.entry(by).or_default().extend(tags);
                 }
                 if itself {
+                    let older = std::mem::take(&mut public.statements);
+                    public.former.extend(older.into_keys());
                     public.former.append(&mut row.former);
-                    if let Some(statement) = row.statement.take() {
-                        public.say(statement);
-                    }
-                    for (name, label) in std::mem::take(&mut row.labels) {
-                        let label = match public.labels.get(&name) {
-                            Some(known) => known.join(&label, &name),
-                            None => label,
-                        };
-                        public.labels.insert(name, label);
+                    public.statements.append(&mut row.statements);
+                    for (name, values) in std::mem::take(&mut row.labels) {
+                        public.labels.entry(name).or_default().join(&values);
                     }
                 }
                 self.unsent.insert(other.clone());
@@ -882,7 +869,7 @@ impl Columns {
             let id = fact.id();
             let erased = self.shared.marks.contains_key(&text_id(&fact.text));
             let mine = self.shared.row(&self.own, &id);
-            let said = mine.is_some_and(|row| row.statement.is_some());
+            let said = mine.is_some_and(|row| !row.statements.is_empty());
             if !erased && !said && !self.is_private(&id) {
                 self.state(fact, &id, false, true, random);
             }
@@ -971,7 +958,7 @@ impl Columns {
             let unsent = &self.unsent;
             rows.retain(|fact, row| {
                 let there = cloud.row(&older, fact);
-                let goes = there.map_or(unsent.contains(fact), |there| !there.covers(row));
+                let goes = unsent.contains(fact) && there.is_none_or(|there| !there.covers(row));
                 if goes {
                     moved.insert(fact.clone(), row.clone());
                 }
@@ -1048,7 +1035,7 @@ impl Columns {
     pub fn erase_private(&mut self, text: &str) {
         self.private.retain(|_, row| {
             if row.text == text {
-                row.statement = None;
+                row.statements.clear();
                 row.labels.clear();
             }
             !row.is_empty()
@@ -1065,6 +1052,18 @@ impl Columns {
             shared, private, ..
         } = self;
         private.retain(|_, row| shared.is_alive(row));
+    }
+
+    /// The last look at what leaves: whatever this command put into the own column, by any way,
+    /// loses the notes and values that `hides` finds. `older` is the state before the command.
+    pub fn seal(&mut self, older: Option<&Self>, hides: &dyn Fn(&[u8]) -> bool) {
+        let Some(rows) = self.shared.columns.get_mut(&self.own) else {
+            return;
+        };
+        for (fact, row) in rows {
+            let before = older.and_then(|older| older.shared.row(&older.own, fact));
+            row.seal(before, hides);
+        }
     }
 
     /// Give the own column, and the chosen earlier ones, another project name (rule 23).
@@ -1138,30 +1137,27 @@ fn shown(
 ) -> Option<Shown> {
     let said = rows
         .iter()
-        .filter_map(|(_, row)| row.statement.as_ref())
+        .flat_map(|(_, row)| &row.statements)
         .collect::<Vec<_>>();
-    let latest = said
+    let (_, latest) = said
         .iter()
-        .max_by_key(|said| (!covered.contains(said.tag.as_str()), &said.tag))?;
-    let mut names = BTreeMap::<&str, Vec<&Label>>::new();
-    for (name, label) in rows.iter().flat_map(|(_, row)| &row.labels) {
-        names.entry(name).or_default().push(label);
+        .max_by_key(|(tag, _)| (!covered.contains(tag.as_str()), *tag))?;
+    let mut names = BTreeMap::<&str, Values>::new();
+    for (name, values) in rows.iter().flat_map(|(_, row)| &row.labels) {
+        names.entry(name).or_default().join(values);
     }
     let labels = names
         .into_iter()
-        .filter_map(|(name, labels)| {
-            let unseen = labels
-                .iter()
-                .filter(|label| !labels.iter().any(|other| other.saw.contains(&label.id)));
-            let label = unseen.max_by_key(|label| label.rank(name))?;
-            Some((name.to_owned(), label.value.clone()))
-        })
+        .filter_map(|(name, values)| Some((name.to_owned(), values.latest(name)?.clone())))
         .collect();
+    // Copies of one folder share a column, so two statements in one row have one author.
+    let authors = rows.iter().filter(|(_, row)| !row.statements.is_empty());
+    let unknown = |(_, row): &(&str, &Row)| row.latest().is_some_and(|(_, said)| said.before);
     Some(Shown {
         fact: latest.fact.clone(),
         ended_by,
         labels,
-        unknown_author: said.len() > 1 && said.iter().any(|said| said.before),
+        unknown_author: authors.count() > 1 && rows.iter().any(unknown),
     })
 }
 
