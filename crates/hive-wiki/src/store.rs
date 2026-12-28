@@ -11,10 +11,10 @@ use crate::collection::{
 use crate::left_out::{self, LeftOutNote, LeftOutReason};
 use crate::rag::{
     build_rag_index, claim_digest, document_digest, inherits_keep_here, is_kept_here,
-    is_promoted_copy, parse_claim_markdown, plan_remember, render_claim_markdown, replaced_by,
-    retrieve_serialized, set_kept_here, validate_document, AssertionStatus, CanonicalClaim,
-    CanonicalDocument, ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact,
-    RagLanguage, RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
+    parse_claim_markdown, plan_remember, render_claim_markdown, replaced_by, retrieve_serialized,
+    set_kept_here, validate_document, AssertionStatus, CanonicalClaim, CanonicalDocument,
+    ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage,
+    RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
     RememberSourceKind, RetrievalRequest, RetrievalResult, RetrievalScope,
     MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
 };
@@ -207,7 +207,16 @@ pub struct KeptHere {
     /// Earlier versions the cloud has now, which therefore carry no mark.
     pub older_in_cloud: usize,
     /// The cloud has a copy made for all projects.
-    pub copy_in_cloud: bool,
+    pub same_in_cloud: bool,
+}
+
+/// What removing a mark changed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Unmarked {
+    /// Changed canonical files.
+    pub changed_paths: Vec<String>,
+    /// Claim ID and collection ID of each claim that lost its mark.
+    pub removed: Vec<(String, String)>,
 }
 
 /// Atomic user-root promotion of one exact reviewed scan claim.
@@ -1209,36 +1218,21 @@ impl RagStore {
         let registry = self.load_registry()?;
         let claims = self.load_claims(&registry)?;
         let mut reach = chosen.clone();
-        let mut copies = BTreeSet::new();
         loop {
             let before = reach.len();
-            let reached = claims
+            let superseded = claims
                 .iter()
                 .filter(|claim| reach.contains(&claim.claim_id))
-                .collect::<Vec<_>>();
-            let superseded = reached
-                .iter()
                 .flat_map(|claim| claim.supersedes.iter())
                 .collect::<BTreeSet<_>>();
-            let mut next = Vec::new();
-            for claim in &claims {
-                if reach.contains(&claim.claim_id) {
-                    continue;
-                }
-                let copy = reached.iter().any(|other| is_promoted_copy(claim, other));
-                // A rescan promotes again from the original, so a marked copy marks it too.
-                let original = reached.iter().any(|other| is_promoted_copy(other, claim));
-                if copy {
-                    copies.insert(claim.claim_id.clone());
-                }
-                if copy
-                    || original
-                    || superseded.contains(&claim.claim_id)
-                    || replaced_by(claim).is_some_and(|by| reach.contains(by))
-                {
-                    next.push(claim.claim_id.clone());
-                }
-            }
+            let next = claims
+                .iter()
+                .filter(|claim| {
+                    superseded.contains(&claim.claim_id)
+                        || replaced_by(claim).is_some_and(|by| reach.contains(by))
+                })
+                .map(|claim| claim.claim_id.clone())
+                .collect::<Vec<_>>();
             reach.extend(next);
             if reach.len() == before {
                 break;
@@ -1246,9 +1240,18 @@ impl RagStore {
         }
         let older_in_cloud = reach
             .iter()
-            .filter(|id| !chosen.contains(*id) && !copies.contains(*id) && published.contains(*id))
+            .filter(|id| !chosen.contains(*id) && published.contains(*id))
             .count();
-        let copy_in_cloud = copies.iter().any(|id| published.contains(id));
+        let facts = claims
+            .iter()
+            .filter(|claim| chosen.contains(&claim.claim_id))
+            .map(|claim| claim.normalized_fact.as_str())
+            .collect::<BTreeSet<_>>();
+        let same_in_cloud = claims.iter().any(|claim| {
+            !reach.contains(&claim.claim_id)
+                && published.contains(&claim.claim_id)
+                && facts.contains(claim.normalized_fact.as_str())
+        });
         let mut writes = BTreeMap::new();
         for mut claim in claims {
             if reach.contains(&claim.claim_id)
@@ -1268,7 +1271,44 @@ impl RagStore {
         Ok(KeptHere {
             changed_paths,
             older_in_cloud,
-            copy_in_cloud,
+            same_in_cloud,
+        })
+    }
+
+    /// Remove the mark of every claim that says the same as a chosen one, in every collection:
+    /// a single marked claim would hold the text here. Returns the claims that lost a mark.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a dirty store, failed publication or failed rollback.
+    pub fn remove_keep_here(&self, chosen: &BTreeSet<String>) -> Result<Unmarked, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let claims = self.load_claims(&registry)?;
+        let facts = claims
+            .iter()
+            .filter(|claim| chosen.contains(&claim.claim_id))
+            .map(|claim| claim.normalized_fact.clone())
+            .collect::<BTreeSet<_>>();
+        let mut writes = BTreeMap::new();
+        let mut removed = Vec::new();
+        for mut claim in claims {
+            if is_kept_here(&claim) && facts.contains(&claim.normalized_fact) {
+                removed.push((claim.claim_id.clone(), claim.collection_id.clone()));
+                set_kept_here(&mut claim, false);
+                insert_claim_write(&mut writes, &claim)?;
+            }
+        }
+        let changed_paths = if writes.is_empty() {
+            Vec::new()
+        } else {
+            self.commit_canonical_writes_locked(writes.into_iter().collect())?
+                .changed_paths
+        };
+        Ok(Unmarked {
+            changed_paths,
+            removed,
         })
     }
 
@@ -4242,15 +4282,7 @@ fn plan_reviewed_claim_upserts(
                 writes,
             )?;
         }
-        // A fact that returns after its review entry was gone keeps its earlier mark.
-        let returned = active.is_empty()
-            && claims.iter().any(|claim| {
-                claim.collection_id == collection.collection_id
-                    && claim.claim_key == claim_key
-                    && claim.normalized_fact == candidate.normalized_fact
-                    && is_kept_here(claim)
-            });
-        if returned || inherits_keep_here(&active, &candidate.normalized_fact, &BTreeSet::new()) {
+        if inherits_keep_here(&active, &candidate.normalized_fact, &BTreeSet::new()) {
             set_kept_here(&mut candidate, true);
         }
         candidate.supersedes = active.iter().map(|claim| claim.claim_id.clone()).collect();
@@ -8331,243 +8363,6 @@ mod tests {
             .expect("claims")
             .iter()
             .all(crate::rag::is_kept_here));
-    }
-
-    /// What the next sync of a new cloud connection and an export of everything would hold.
-    fn leaving(root: &Path) -> String {
-        let preview = crate::bundle_store::cloud_apply::sync_cloud_local(
-            root,
-            &crate::bundle_store::cloud_apply::CloudSyncRequest {
-                state: &crate::cloud_sync::CloudState::default(),
-                pulled: &[],
-                decisions: &BTreeMap::new(),
-                policy: crate::cloud_sync::CloudPolicy::default(),
-            },
-            crate::bundle_store::cloud_apply::CloudSyncMode::Preview,
-        )
-        .expect("sync preview");
-        let sent = preview.uploads.into_iter().map(|upload| upload.content);
-        sent.collect::<String>() + &crate::bundle_store::exported_text(root)
-    }
-
-    const SCANNED_FACT: &str = "Hive keeps scanned promotion apart from retrieval.";
-
-    fn scanned_review(evidence: &[u8], keeps: bool) -> crate::scan::ValidatedClaims {
-        let inventory = scan_inventory(&[("README.md", evidence)]);
-        let mut reviewed =
-            reviewed_scan_claim("scanned-decision", SCANNED_FACT, "README.md", &inventory);
-        reviewed.kind = ScanClaimKind::Decision;
-        reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
-        reviewed.global_promotion_candidate = true;
-        let claims = if keeps { vec![reviewed] } else { Vec::new() };
-        validate_claims(&inventory, &claims).expect("reviewed claims")
-    }
-
-    fn scanned_collection(store: &RagStore, scanned: &Path) -> String {
-        let validated = scanned_review(b"first evidence\n", true);
-        let mut registration = registration(scanned, "ignored");
-        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
-        store
-            .register_scanned_collection_atomic(registration, &validated)
-            .expect("scan registration")
-            .collection
-            .collection_id
-    }
-
-    fn promote_scanned(store: &RagStore, collection: &str, explicit: bool) {
-        if !explicit {
-            store
-                .auto_promote_reviewed_scan_claims_atomic(collection)
-                .expect("automatic promotion");
-            return;
-        }
-        let preview = store
-            .preview_reviewed_scan_promotions(collection)
-            .expect("promotion preview");
-        let source = &preview[0];
-        let request = RememberRequest {
-            collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
-            claim_key: "promoted.scanned-decision".to_owned(),
-            claim_id: None,
-            locator: ".hive/knowledge/Claims/user-root/pending.md".to_owned(),
-            kind: source.kind,
-            status: source.status,
-            visibility: RagVisibility::Shared,
-            normalized_fact: source.normalized_fact.clone(),
-            subject: None,
-            provenance: ClaimProvenance {
-                source_kind: RememberSourceKind::ReviewedArtifact,
-                summary: "Explicitly approved reviewed scan promotion".to_owned(),
-                locator: source.locator.clone(),
-                digest: source.provenance.digest.clone(),
-            },
-            sources: vec![source.locator.clone()],
-            supersedes: Vec::new(),
-            expected_active_digest: None,
-            observed_at: None,
-            verified_at: None,
-            lifetime: None,
-        };
-        store
-            .promote_reviewed_scan_claim_atomic(
-                collection,
-                "scanned-decision",
-                &source.digest,
-                &request,
-            )
-            .expect("explicit promotion");
-    }
-
-    fn copies(store: &RagStore) -> Vec<CanonicalClaim> {
-        let registry = store.load_registry().expect("registry");
-        let mut claims = store.load_claims(&registry).expect("claims");
-        claims.retain(|claim| claim.collection_id == USER_ROOT_COLLECTION_ID);
-        claims
-    }
-
-    /// Mark the copy before or after a rescan made a new one: neither text leaves.
-    #[test]
-    fn a_marked_copy_stays_here_through_a_rescan() {
-        for explicit in [false, true] {
-            for mark_first in [true, false] {
-                let (temporary, store) = store();
-                let scanned = tempfile::tempdir().expect("scanned root");
-                let collection = scanned_collection(&store, scanned.path());
-                promote_scanned(&store, &collection, explicit);
-                let mark = |current: bool| {
-                    let chosen = copies(&store)
-                        .into_iter()
-                        .find(|claim| !current || claim.status != AssertionStatus::Superseded)
-                        .expect("copy")
-                        .claim_id;
-                    store
-                        .keep_here_with_history(&BTreeSet::from([chosen]), &BTreeSet::new())
-                        .expect("mark");
-                };
-                if explicit {
-                    // A rescan after an explicit promotion fails with or without a mark, so
-                    // only the marking itself is checked here.
-                    mark(true);
-                    assert!(!leaving(temporary.path()).contains(SCANNED_FACT));
-                    continue;
-                }
-                if mark_first {
-                    mark(false);
-                }
-                store
-                    .apply_reviewed_claims(&collection, &scanned_review(b"new evidence\n", true))
-                    .expect("rescan");
-                promote_scanned(&store, &collection, explicit);
-                if !mark_first {
-                    mark(true);
-                }
-                assert_eq!(copies(&store).len(), 2, "{explicit} {mark_first}");
-                assert!(
-                    copies(&store).iter().all(crate::rag::is_kept_here),
-                    "{explicit} {mark_first}"
-                );
-                assert!(!leaving(temporary.path()).contains(SCANNED_FACT));
-            }
-        }
-    }
-
-    /// The review drops the fact and names it again later: the mark is still there.
-    #[test]
-    fn a_scanned_fact_that_returns_keeps_its_mark() {
-        for back in [b"first evidence\n".as_slice(), b"new evidence\n"] {
-            let (temporary, store) = store();
-            let scanned = tempfile::tempdir().expect("scanned root");
-            let collection = scanned_collection(&store, scanned.path());
-            promote_scanned(&store, &collection, false);
-            let chosen = copies(&store)[0].claim_id.clone();
-            store
-                .keep_here_with_history(&BTreeSet::from([chosen]), &BTreeSet::new())
-                .expect("mark");
-            for review in [
-                scanned_review(b"first evidence\n", false),
-                scanned_review(back, true),
-            ] {
-                store
-                    .apply_reviewed_claims(&collection, &review)
-                    .expect("rescan");
-            }
-            promote_scanned(&store, &collection, false);
-            assert!(!leaving(temporary.path()).contains(SCANNED_FACT));
-        }
-    }
-
-    /// Two folders hold the same fact and share one copy: marking it marks both originals.
-    #[test]
-    fn marking_a_shared_copy_marks_every_original() {
-        let (temporary, store) = store();
-        let folders = [(); 2].map(|()| tempfile::tempdir().expect("scanned root"));
-        for folder in &folders {
-            let collection = scanned_collection(&store, folder.path());
-            promote_scanned(&store, &collection, false);
-        }
-        let chosen = copies(&store)[0].claim_id.clone();
-        store
-            .keep_here_with_history(&BTreeSet::from([chosen]), &BTreeSet::new())
-            .expect("mark");
-        assert!(!leaving(temporary.path()).contains(SCANNED_FACT));
-    }
-
-    #[test]
-    fn marking_the_original_marks_its_copy_for_all_projects() {
-        let (_temporary, store) = store();
-        let scanned = tempfile::tempdir().expect("scanned root");
-        std::fs::write(scanned.path().join("README.md"), b"promotion evidence\n")
-            .expect("evidence");
-        let inventory = scan_inventory(&[("README.md", b"promotion evidence\n")]);
-        let mut reviewed = reviewed_scan_claim(
-            "automatic-decision",
-            "Hive keeps automatic promotion separate from retrieval.",
-            "README.md",
-            &inventory,
-        );
-        reviewed.kind = ScanClaimKind::Decision;
-        reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
-        reviewed.global_promotion_candidate = true;
-        let validated = validate_claims(&inventory, &[reviewed]).expect("automatic candidate");
-        let mut registration = registration(scanned.path(), "ignored");
-        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
-        let collection = store
-            .register_scanned_collection_atomic(registration, &validated)
-            .expect("scan registration")
-            .collection;
-        store
-            .auto_promote_reviewed_scan_claims_atomic(&collection.collection_id)
-            .expect("automatic promotion");
-        let claims = || {
-            let registry = store.load_registry().expect("registry");
-            store.load_claims(&registry).expect("claims")
-        };
-        let id_in = |user_root: bool| {
-            claims()
-                .into_iter()
-                .find(|claim| (claim.collection_id == USER_ROOT_COLLECTION_ID) == user_root)
-                .expect("claim")
-                .claim_id
-        };
-        let original = BTreeSet::from([id_in(false)]);
-        let public = BTreeSet::from([id_in(true)]);
-        let report = store
-            .keep_here_with_history(&original, &public)
-            .expect("mark beside a public copy");
-        assert!(report.copy_in_cloud);
-        assert_eq!(report.older_in_cloud, 0);
-        assert_eq!(
-            claims()
-                .iter()
-                .filter(|claim| crate::rag::is_kept_here(claim))
-                .count(),
-            1
-        );
-        let report = store
-            .keep_here_with_history(&original, &BTreeSet::new())
-            .expect("mark");
-        assert!(!report.copy_in_cloud);
-        assert!(claims().iter().all(crate::rag::is_kept_here));
     }
 
     #[test]

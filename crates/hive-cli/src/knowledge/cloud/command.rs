@@ -19,7 +19,8 @@ use crate::knowledge::{
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
 use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path};
-use hive_wiki::rag::{is_kept_here, is_promoted_copy, is_retired, CanonicalClaim};
+use hive_wiki::rag::{is_kept_here, is_retired};
+use hive_wiki::store::Unmarked;
 use hive_wiki::store::{KeptHere, RagStore};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
@@ -1794,7 +1795,14 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                 json!({ "claim_id": id, "keep_here": kept, "items": items }),
             )
         };
-        if !kept && !found.iter().any(|claim| is_kept_here(claim)) {
+        // A mark anywhere on the same text holds this claim too.
+        let marked_text = claims.iter().any(|claim| {
+            is_kept_here(claim)
+                && found
+                    .iter()
+                    .any(|chosen| chosen.normalized_fact == claim.normalized_fact)
+        });
+        if !kept && !marked_text {
             let text = job.say(
                 "이 지식에는 표시가 없습니다. 바뀐 것은 없습니다.",
                 "This knowledge has no mark. Nothing changed.",
@@ -1815,13 +1823,16 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
         }
         let chosen = BTreeSet::from([id.clone()]);
         let connected = job.records.connection().is_some();
-        let (changed, older) = if kept {
+        let (changed, older, removed) = if kept {
             let report = store.keep_here_with_history(&chosen, &published)?;
-            (report.changed_paths.clone(), Some(report))
+            (report.changed_paths.clone(), Some(report), None)
         } else {
-            let changed = store.set_keep_here(&chosen, false)?;
+            let removed = store.remove_keep_here(&chosen)?;
             job.records.send_after_unmarking(&id)?;
-            (changed, None)
+            for (other, _) in &removed.removed {
+                job.records.send_after_unmarking(other)?;
+            }
+            (removed.changed_paths.clone(), None, Some(removed))
         };
         if older
             .as_ref()
@@ -1859,42 +1870,51 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                 "The mark is removed. No cloud is connected, so Hive sends nothing now.",
             )
         };
-        let text = older.map_or_else(
-            || with_marked_copies(job, text, &claims, &found),
+        let mut text = older.map_or_else(
+            || text.to_owned(),
             |report| with_cloud_rest(job, text, &report),
         );
+        if let Some(removed) = removed {
+            let names = project_names(&store, &removed)?;
+            text = with_same_text(job, &text, &removed, &names);
+        }
         Ok(result(&text, changed))
     })
 }
 
-/// After removing a mark: the copies for all projects keep theirs, so say how to remove them.
-fn with_marked_copies(
-    job: &Job<'_>,
-    text: &str,
-    claims: &[CanonicalClaim],
-    chosen: &[&CanonicalClaim],
-) -> String {
-    let commands = claims
+/// The aliases of the projects that held one of the removed marks.
+fn project_names(store: &RagStore, removed: &Unmarked) -> Result<Vec<String>, WikiError> {
+    let registry = store.load_registry()?;
+    Ok(registry
+        .collections
         .iter()
-        .filter(|copy| {
-            is_kept_here(copy) && chosen.iter().any(|claim| is_promoted_copy(copy, claim))
+        .filter(|collection| {
+            !is_shared_collection(&collection.collection_id)
+                && removed
+                    .removed
+                    .iter()
+                    .any(|(_, id)| *id == collection.collection_id)
         })
-        .map(|copy| {
-            format!(
-                "`hive knowledge cloud keep-here --claim {} --answer no`",
-                copy.claim_id
-            )
-        })
-        .collect::<Vec<_>>();
-    if commands.is_empty() {
+        .filter_map(|collection| collection.aliases.first().cloned())
+        .collect())
+}
+
+/// How many marks went with the same text, and in which projects.
+fn with_same_text(job: &Job<'_>, text: &str, removed: &Unmarked, names: &[String]) -> String {
+    let count = removed.removed.len();
+    if count < 2 && names.is_empty() {
         return text.to_owned();
     }
-    let count = commands.len();
-    let commands = commands.join(", ");
-    if job.language == InterfaceLanguage::Ko {
-        format!("{text} 모든 프로젝트용 복사본 {count}개의 표시는 남아 있습니다. 풀려면 하나씩 실행하세요: {commands}")
+    let ko = job.language == InterfaceLanguage::Ko;
+    let projects = match (names.is_empty(), ko) {
+        (true, _) => String::new(),
+        (false, true) => format!(" 프로젝트: {}.", names.join(", ")),
+        (false, false) => format!(" Projects: {}.", names.join(", ")),
+    };
+    if ko {
+        format!("{text} 같은 글의 표시를 모두 풀었습니다: {count}개.{projects}")
     } else {
-        format!("{text} Its copies for all projects keep their mark: {count}. To remove one, run {commands}")
+        format!("{text} Marks removed from claims with the same text: {count}.{projects}")
     }
 }
 
@@ -1910,11 +1930,11 @@ fn with_cloud_rest(job: &Job<'_>, text: &str, report: &KeptHere) -> String {
         };
         text = format!("{text} {rest}");
     }
-    if report.copy_in_cloud {
+    if report.same_in_cloud {
         text.push(' ');
         text.push_str(job.say(
-            "모든 프로젝트용 복사본은 이미 클라우드에 있습니다.",
-            "Its copy for all projects is already in the cloud.",
+            "같은 글의 지식이 이미 클라우드에 있습니다.",
+            "Knowledge with the same text is already in the cloud.",
         ));
     }
     text

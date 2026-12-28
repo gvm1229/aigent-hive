@@ -429,9 +429,9 @@ Neon keeps a deleted project for a while so that it can be recovered.
 
 You can mark one piece of knowledge to stay only here. Tell your AI tool which piece and ask it to keep that one on this computer only. It finds the number of the piece and runs `hive knowledge cloud keep-here --claim <id> --answer yes`.
 
-- Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. The command also works on a computer without a cloud
+- Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. Other knowledge with exactly the same text stays here too, unless it was sent before. The command also works on a computer without a cloud
 - Hive's backup of this computer keeps it, with the mark
-- To remove the mark, run the same command with `--answer no`. One piece at a time
+- To remove the mark, run the same command with `--answer no`. This also removes the mark from knowledge with the same text
 - Knowledge your other computers already use cannot be marked. To stop using it everywhere, forget it
 - Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
 - Note: an older Hive on this computer cannot read a marked knowledge file

@@ -661,7 +661,7 @@ fn keeping_marks_even_when_the_plan_stops_the_sync() {
 }
 
 #[test]
-fn removing_the_mark_of_an_original_says_that_its_copy_keeps_it() {
+fn removing_a_mark_removes_it_from_the_same_text() {
     use hive_wiki::scan::{
         build_inventory, validate_claims, ClaimEvidence, ClaimEvidenceKind,
         ClaimKind as ScanClaimKind, ReviewedClaim, ScanFileKind, ScanInputFile, ScanLimits,
@@ -738,25 +738,19 @@ fn removing_the_mark_of_an_original_says_that_its_copy_keeps_it() {
             .clone()
     };
     let (original, copy) = (id(false), id(true));
-    assert_eq!(
-        computer
-            .run(&format!("keep-here --claim {original} --answer yes"))
-            .exit_code,
-        0
-    );
+    for claim in [&original, &copy] {
+        let marked = computer.run(&format!("keep-here --claim {claim} --answer yes"));
+        assert_eq!(marked.exit_code, 0, "{}", marked.message);
+    }
     let removed = computer.run(&format!("keep-here --claim {original} --answer no"));
+    let message = &removed.message;
     assert!(
-        removed
-            .message
-            .contains("Its copies for all projects keep their mark: 1."),
-        "{}",
-        removed.message
+        message.contains("Marks removed from claims with the same text: 2. Projects: scanned."),
+        "{message}"
     );
+    let claims = computer.texts_of_claims();
     assert!(
-        removed.message.contains(&format!(
-            "`hive knowledge cloud keep-here --claim {copy} --answer no`"
-        )),
-        "{}",
-        removed.message
+        !claims.iter().any(|(_, text)| text.contains("keep_here")),
+        "{claims:?}"
     );
 }

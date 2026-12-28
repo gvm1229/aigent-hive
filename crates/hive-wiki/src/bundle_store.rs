@@ -20,8 +20,8 @@ use crate::portable::{
     BundleSourceIdentity, BundleSourceKind, PortableEntryClassification, ValidatedBundlePlan,
 };
 use crate::rag::{
-    build_rag_index, parse_claim_markdown, render_claim_markdown, GenerationManifest,
-    RagVisibility, MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
+    build_rag_index, parse_claim_markdown, render_claim_markdown, CanonicalClaim,
+    GenerationManifest, RagVisibility, MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
 };
 use crate::shared::SHARED_INDEX_RELATIVE;
 use crate::store::{
@@ -687,6 +687,8 @@ struct ExportExclusions {
     left_out: BTreeSet<String>,
     /// Portable paths of claims marked "keep only on this computer" (OV170-428).
     kept_here: BTreeSet<String>,
+    /// The claims behind `kept_here`: the marked ones, and those held for saying the same.
+    held: Vec<CanonicalClaim>,
 }
 
 impl ExportExclusions {
@@ -931,7 +933,7 @@ fn prepare_export_unlocked(
         }
     }
 
-    leave_out_replaced_by_kept(root, &loaded.registry, &mut entries, &mut exclusions)?;
+    hold_claims_back(root, &loaded.registry, &mut entries, &mut exclusions)?;
 
     let portable_entry_count = entries
         .iter()
@@ -1598,30 +1600,44 @@ fn collect_export_wiki(
     Ok(())
 }
 
-/// Leave out of an export what a marked claim replaced, and count it with the marked ones. The
-/// chain may run through any collection, so every claim is read, whatever the scope.
-fn leave_out_replaced_by_kept(
+/// Leave out of an export what a mark holds here: the same text as a marked claim, and a
+/// retirement whose fact would be gone on the receiving computer (OV170-428).
+fn hold_claims_back(
     user_root: &Dir,
     registry: &CollectionRegistry,
     entries: &mut Vec<BundleEntryInput>,
     exclusions: &mut ExportExclusions,
 ) -> Result<(), WikiError> {
-    let mut claims = Vec::new();
+    // Marks and chains are read from every collection, whatever the file is meant to hold.
+    let mut all = Vec::new();
     let mut seen = ExportExclusions::default();
     for collection in &registry.collections {
         collect_export_claims(
             user_root,
             collection,
             &BundleScope::AllPortable,
-            &mut claims,
+            &mut all,
             &mut seen,
         )?;
     }
-    let gone = cloud_apply::replaced_by_kept(
-        claims
+    // A file has no cloud behind it, so nothing in it is there already.
+    let mut claims = cloud_apply::claims_by_id(
+        all.iter()
+            .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
+    );
+    claims.extend(
+        seen.held
+            .iter()
+            .map(|claim| (claim.claim_id.clone(), claim.clone())),
+    );
+    hold_same_text(entries, exclusions, &seen.held, &claims, &BTreeSet::new());
+    let gone = cloud_apply::retirements_to_hold(
+        all.iter()
+            .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
+        &seen.held,
+        entries
             .iter()
             .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
-        &seen.kept_here,
     );
     // Count only what this file would have held.
     entries.retain(|entry| {
@@ -1634,17 +1650,84 @@ fn leave_out_replaced_by_kept(
     Ok(())
 }
 
-/// Every text an export of everything would hold.
-#[cfg(test)]
-pub(crate) fn exported_text(user_root: &Path) -> String {
-    let limits = BundleLimits::default();
-    prepare_export_bundle(user_root, BundleScope::AllPortable, limits)
-        .expect("export")
-        .request
-        .entries
+/// What followed the scanned claim that a marked one was made from, also in new words: the
+/// later scans of it and the claims for all projects made from those.
+fn after_marked_scans<'a>(
+    marked: &'a [CanonicalClaim],
+    all: &'a BTreeMap<String, CanonicalClaim>,
+) -> BTreeSet<&'a str> {
+    let mut line = marked
         .iter()
-        .map(|entry| String::from_utf8_lossy(&entry.bytes).into_owned())
-        .collect()
+        .filter_map(cloud_apply::scanned_source)
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = line.len();
+        for claim in all.values() {
+            if claim.supersedes.iter().any(|id| line.contains(id.as_str()))
+                || cloud_apply::scanned_source(claim).is_some_and(|source| line.contains(source))
+            {
+                line.insert(claim.claim_id.as_str());
+            }
+        }
+        if line.len() == before {
+            return line;
+        }
+    }
+}
+
+/// The one rule of sync and export for a claim the receiving side does not have yet (`had`):
+/// it stays here when it says what a marked claim says. That holds for the claims for all
+/// projects, and for the collection of the marked claim; another folder's own claim goes as it
+/// did.
+fn hold_same_text(
+    entries: &mut Vec<BundleEntryInput>,
+    exclusions: &mut ExportExclusions,
+    marked: &[CanonicalClaim],
+    all: &BTreeMap<String, CanonicalClaim>,
+    had: &BTreeSet<String>,
+) {
+    let line = after_marked_scans(marked, all);
+    let everywhere = marked
+        .iter()
+        .map(|claim| claim.normalized_fact.as_str())
+        .collect::<BTreeSet<_>>();
+    // A marked claim made from a scan has two folders of its own: where it is, and where the
+    // scan found it.
+    let own = marked
+        .iter()
+        .flat_map(|claim| {
+            let scanned = claim
+                .provenance
+                .locator
+                .strip_prefix(CLAIMS_RELATIVE)
+                .and_then(|rest| rest.trim_start_matches('/').split_once('/'))
+                .map(|(collection, _)| collection);
+            [Some(claim.collection_id.as_str()), scanned]
+                .into_iter()
+                .flatten()
+                .map(|collection| (collection, claim.normalized_fact.as_str()))
+        })
+        .collect::<BTreeSet<_>>();
+    entries.retain(|entry| {
+        if had.contains(&entry.relative_path) {
+            return true;
+        }
+        let Some(claim) = cloud_apply::claim_of(&entry.relative_path, &entry.bytes) else {
+            return true;
+        };
+        let held = if line.contains(claim.claim_id.as_str()) {
+            true
+        } else if claim.collection_id == USER_ROOT_COLLECTION_ID {
+            everywhere.contains(claim.normalized_fact.as_str())
+        } else {
+            own.contains(&(claim.collection_id.as_str(), claim.normalized_fact.as_str()))
+        };
+        if held {
+            exclusions.kept_here.insert(entry.relative_path.clone());
+            exclusions.held.push(claim);
+        }
+        !held
+    });
 }
 
 fn collect_export_claims(
@@ -1701,6 +1784,7 @@ fn collect_export_claims(
         // Sync and export both read claims here, so a marked one reaches neither.
         if crate::rag::is_kept_here(&claim) {
             exclusions.kept_here.insert(portable_path);
+            exclusions.held.push(claim);
             continue;
         }
         if claim_has_absolute_locator(&claim) {

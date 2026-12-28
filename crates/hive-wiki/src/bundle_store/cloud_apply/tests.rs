@@ -5,6 +5,11 @@ use crate::rag::{
     claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim, ClaimDeprecation,
     ClaimKind, ClaimLifetime, ClaimProvenance, RagVisibility, RememberSourceKind,
 };
+use crate::scan::{
+    build_inventory, validate_claims, ClaimEvidence, ClaimEvidenceKind, ClaimKind as ScanClaimKind,
+    ReviewedClaim, ScanFileKind, ScanInputFile, ScanLimits, ScanOptions, ScanRootKind,
+    SCAN_SCHEMA_VERSION,
+};
 use crate::store::{CollectionRegistration, RagStore};
 use std::fs;
 use tempfile::TempDir;
@@ -219,7 +224,7 @@ impl Computer {
         let root = pin_absolute_directory(&path, "root").expect("pin");
         let registry = load_registry(&path, &root).expect("registry").registry;
         let roots = visible_roots(&root, &registry).expect("roots");
-        LocalFiles::read(&roots, &registry)
+        LocalFiles::read(&roots, &registry, &BTreeSet::new())
             .expect("files")
             .files
             .into_iter()
@@ -1365,6 +1370,7 @@ fn the_last_gate_lets_only_shared_paths_through() {
         withheld: BTreeSet::new(),
         left_out: BTreeSet::new(),
         kept: BTreeSet::new(),
+        held: Vec::new(),
     };
     let mut uploads = vec![
         upload(project_ledger(), false),
@@ -1404,6 +1410,7 @@ fn the_last_gate_refuses_a_marked_claim() {
         withheld: BTreeSet::new(),
         left_out: BTreeSet::new(),
         kept: kept.iter().map(|claim| claim_path(claim)).collect(),
+        held: Vec::new(),
     };
     assert!(mark_keeps_here(&upload(&project), &empty(&[])));
     assert!(!mark_keeps_here(&upload(&free), &empty(&[])));
@@ -1425,6 +1432,7 @@ fn the_last_gate_refuses_a_marked_claim() {
         withheld: BTreeSet::new(),
         left_out: BTreeSet::new(),
         kept: BTreeSet::new(),
+        held: Vec::new(),
     };
     gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
@@ -1540,6 +1548,7 @@ fn no_deletion_is_sent_for_a_marked_claim_that_moved_into_a_project() {
         withheld: BTreeSet::new(),
         left_out: BTreeSet::new(),
         kept: BTreeSet::from([claim_path(&moved)]),
+        held: vec![moved.clone()],
     };
     let mut uploads = vec![CloudUpload {
         path: claim_path(&fact),
@@ -1743,4 +1752,414 @@ fn an_export_counts_only_what_it_left_out() {
     )
     .expect("export");
     assert_eq!(export.exclusions.kept_here, BTreeSet::new());
+}
+
+const X: &str = "Hive keeps scanned promotion apart from retrieval.";
+const Y: &str = "Hive keeps scanned promotion next to retrieval.";
+
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    /// The claim for all projects that a scan made.
+    Copy,
+    /// The scanned claim of a folder.
+    Original(usize),
+    /// A fact recorded by hand.
+    Hand,
+}
+
+/// One thing that happens on the first computer.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// Review a folder with one fact under a review ID, then promote.
+    Scan(usize, &'static str, &'static str),
+    /// The same without the promotion: the moment between the two.
+    Rescan(usize, &'static str, &'static str),
+    Promote(usize),
+    /// The review names nothing any more.
+    Drop(usize),
+    Record,
+    /// The files of the replaced originals of a folder are removed.
+    RemoveOld(usize),
+    /// The folder itself is deleted.
+    RemoveFolder(usize),
+    Mark(Target),
+    Unmark(Target),
+    Sync,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum End {
+    /// The fact never left: not sent and not exported.
+    NeverLeaves,
+    /// The other computers still have it as a current answer.
+    StaysCurrent,
+    /// The other computers have it now.
+    Arrives,
+    /// It disappeared for good, also on the other computers.
+    Gone,
+}
+
+struct Scenario {
+    computer: Computer,
+    cloud: Cloud,
+    folders: [(TempDir, Option<String>); 2],
+    reviews: usize,
+    sent: String,
+    /// A second computer that took the fact before anything else happened.
+    other: Option<Computer>,
+}
+
+impl Scenario {
+    fn new() -> Self {
+        Self {
+            computer: Computer::new(),
+            cloud: Cloud::default(),
+            folders: [(knowledge_folder(), None), (knowledge_folder(), None)],
+            reviews: 0,
+            sent: String::new(),
+            other: None,
+        }
+    }
+
+    fn store(&self) -> RagStore {
+        RagStore::open(self.computer.root.path()).expect("open store")
+    }
+
+    fn claims(&self) -> Vec<CanonicalClaim> {
+        self.store()
+            .load_canonical_snapshot(1)
+            .expect("claims")
+            .claims
+    }
+
+    fn review(&mut self, folder: usize, review: Option<(&str, &str)>) {
+        // New evidence each time, as a changed file gives.
+        self.reviews += 1;
+        let bytes = format!("evidence {}\n", self.reviews).into_bytes();
+        let inventory = build_inventory(
+            &[ScanInputFile {
+                relative_path: "README.md",
+                bytes: &bytes,
+                observed_byte_len: bytes.len(),
+                tracked: true,
+                file_kind: ScanFileKind::Regular,
+            }],
+            ScanOptions {
+                root_kind: ScanRootKind::Git,
+                include_untracked: false,
+                limits: ScanLimits::default(),
+            },
+            None,
+        )
+        .expect("inventory");
+        let reviewed = review.map(|(claim_id, statement)| ReviewedClaim {
+            schema_version: SCAN_SCHEMA_VERSION,
+            claim_id: claim_id.to_owned(),
+            kind: ScanClaimKind::Decision,
+            statement: statement.to_owned(),
+            version: None,
+            revision: None,
+            applicability: Some("All scanned Hive knowledge collections".to_owned()),
+            evidence: vec![ClaimEvidence {
+                locator: "README.md".to_owned(),
+                content_digest: inventory.entries[0].content_digest.clone().expect("digest"),
+                kind: ClaimEvidenceKind::Document,
+            }],
+            agent_reviewed: true,
+            global_promotion_candidate: true,
+        });
+        let validated = validate_claims(&inventory, &reviewed.into_iter().collect::<Vec<_>>())
+            .expect("reviewed claims");
+        let store = self.store();
+        if let Some(collection) = &self.folders[folder].1 {
+            store
+                .apply_reviewed_claims(collection, &validated)
+                .expect("rescan");
+            return;
+        }
+        let collection = store
+            .register_scanned_collection_atomic(
+                CollectionRegistration {
+                    collection_id: None,
+                    kind: CollectionKind::Directory,
+                    state: CollectionState::Attached,
+                    aliases: vec![format!("folder-{folder}")],
+                    local_locator: Some(self.folders[folder].0.path().to_path_buf()),
+                    source_project_id: None,
+                    default_visibility: CollectionVisibility::ProjectPrivate,
+                    portable_identity: None,
+                    reviewed_inventory_digest: Some(validated.inventory_digest.clone()),
+                },
+                &validated,
+            )
+            .expect("scan")
+            .collection
+            .collection_id;
+        self.folders[folder].1 = Some(collection);
+    }
+
+    fn promote(&self, folder: usize) {
+        self.store()
+            .auto_promote_reviewed_scan_claims_atomic(
+                self.folders[folder].1.as_ref().expect("scanned"),
+            )
+            .expect("promotion");
+    }
+
+    /// The newest claim of the target, a current one before a retired one.
+    fn target(&self, target: Target) -> String {
+        let mut claims = self.claims();
+        claims.retain(|claim| match target {
+            Target::Copy => {
+                claim.collection_id == USER_ROOT_COLLECTION_ID && claim.scan_metadata.is_some()
+            }
+            Target::Original(folder) => {
+                Some(&claim.collection_id) == self.folders[folder].1.as_ref()
+            }
+            Target::Hand => claim.scan_metadata.is_none(),
+        });
+        claims.sort_by_key(|claim| (!crate::rag::is_retired(claim), claim.revision));
+        claims.pop().expect("target").claim_id
+    }
+
+    fn step(&mut self, step: Step) {
+        match step {
+            Step::Scan(folder, id, fact) => {
+                self.review(folder, Some((id, fact)));
+                self.promote(folder);
+            }
+            Step::Rescan(folder, id, fact) => self.review(folder, Some((id, fact))),
+            Step::Promote(folder) => self.promote(folder),
+            Step::Drop(folder) => self.review(folder, None),
+            Step::Record => self.computer.write_claim(&global('f', X)),
+            Step::RemoveOld(folder) => {
+                let collection = self.folders[folder].1.clone().expect("scanned");
+                for claim in self.claims() {
+                    if claim.collection_id == collection && crate::rag::is_retired(&claim) {
+                        fs::remove_file(self.computer.root.path().join(&claim.locator))
+                            .expect("remove");
+                    }
+                }
+                self.computer.rebuild();
+            }
+            Step::RemoveFolder(folder) => {
+                fs::remove_dir_all(self.folders[folder].0.path()).expect("remove folder");
+            }
+            Step::Mark(target) => {
+                let chosen = BTreeSet::from([self.target(target)]);
+                let published = self
+                    .cloud
+                    .live()
+                    .keys()
+                    .filter_map(|path| claim_id(path).map(str::to_owned))
+                    .collect();
+                self.store()
+                    .keep_here_with_history(&chosen, &published)
+                    .expect("mark");
+            }
+            Step::Unmark(target) => {
+                let chosen = BTreeSet::from([self.target(target)]);
+                self.store().remove_keep_here(&chosen).expect("unmark");
+            }
+            Step::Sync => {
+                let outcome = self.computer.sync(&mut self.cloud);
+                for upload in outcome.uploads {
+                    self.sent.push_str(&upload.content);
+                }
+            }
+        }
+    }
+
+    /// Path and text of every entry of an export of everything.
+    fn exported(&self) -> Vec<(String, String)> {
+        let export = crate::bundle_store::prepare_export_bundle(
+            self.computer.root.path(),
+            BundleScope::AllPortable,
+            crate::portable::BundleLimits::default(),
+        )
+        .expect("export");
+        export
+            .request
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.relative_path.clone(),
+                    String::from_utf8_lossy(&entry.bytes).into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// What another computer has after it takes everything from the cloud.
+    fn receiver_has(&mut self, fact: &str) -> bool {
+        let mut other = self.other.take().unwrap_or_else(Computer::new);
+        other.sync(&mut self.cloud);
+        RagStore::open(other.root.path())
+            .expect("open store")
+            .load_canonical_snapshot(1)
+            .expect("claims")
+            .claims
+            .iter()
+            .any(|claim| claim.normalized_fact == fact && !crate::rag::is_retired(claim))
+    }
+}
+
+#[test]
+fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
+    use End::{Arrives, Gone, NeverLeaves, StaysCurrent};
+    use Step::{Drop, Mark, Promote, Record, RemoveFolder, RemoveOld, Rescan, Scan, Sync, Unmark};
+    use Target::{Copy, Hand, Original};
+    let shared = [Scan(0, "one", X), Sync];
+    let cases: &[(&str, &[Step], End)] = &[
+        (
+            "the review renames the fact",
+            &[Scan(0, "one", X), Mark(Copy), Scan(0, "two", X)],
+            NeverLeaves,
+        ),
+        (
+            "another folder is scanned after the copy is gone",
+            &[Scan(0, "one", X), Mark(Copy), Drop(0), Scan(1, "one", X)],
+            NeverLeaves,
+        ),
+        (
+            "a scan finds a marked hand-written fact",
+            &[Record, Mark(Hand), Scan(0, "one", X)],
+            NeverLeaves,
+        ),
+        (
+            "the original is marked and scanned again",
+            &[Scan(0, "one", X), Mark(Original(0)), Scan(0, "one", X)],
+            NeverLeaves,
+        ),
+        (
+            "the fact returns",
+            &[Scan(0, "one", X), Mark(Copy), Drop(0), Scan(0, "one", X)],
+            NeverLeaves,
+        ),
+        (
+            "two folders, one leaves, the other is renamed",
+            &[
+                Scan(0, "one", X),
+                Scan(1, "one", X),
+                Mark(Copy),
+                Drop(0),
+                Scan(1, "two", X),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "the wording changes before the promotion",
+            &[
+                Scan(0, "one", X),
+                Mark(Copy),
+                Rescan(0, "one", Y),
+                Promote(0),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "shared, between rescan and promotion",
+            &[Mark(Original(0)), Rescan(0, "one", X)],
+            StaysCurrent,
+        ),
+        (
+            "shared, rescanned",
+            &[Mark(Original(0)), Scan(0, "one", X)],
+            StaysCurrent,
+        ),
+        (
+            "shared, renamed",
+            &[Mark(Original(0)), Scan(0, "two", X)],
+            StaysCurrent,
+        ),
+        (
+            "shared, new wording",
+            &[Mark(Original(0)), Scan(0, "one", Y)],
+            StaysCurrent,
+        ),
+        (
+            "shared, mark removed on the copy",
+            &[Mark(Original(0)), Unmark(Copy), Scan(0, "one", X)],
+            StaysCurrent,
+        ),
+        (
+            "shared, the folder is deleted after the rescan",
+            &[Mark(Original(0)), Rescan(0, "one", X), RemoveFolder(0)],
+            StaysCurrent,
+        ),
+        (
+            "shared, new wording, the old original is removed",
+            &[Mark(Original(0)), Rescan(0, "one", Y), RemoveOld(0)],
+            StaysCurrent,
+        ),
+        ("shared, the review drops it", &[Drop(0)], Gone),
+        (
+            "shared, marked and dropped",
+            &[Mark(Original(0)), Drop(0)],
+            Gone,
+        ),
+        (
+            "mark removed",
+            &[
+                Scan(0, "one", X),
+                Mark(Copy),
+                Unmark(Copy),
+                Scan(0, "one", X),
+            ],
+            Arrives,
+        ),
+    ];
+    for (name, steps, end) in cases {
+        let mut scenario = Scenario::new();
+        if matches!(end, StaysCurrent | Gone) {
+            shared.iter().for_each(|step| scenario.step(*step));
+            let mut other = Computer::new();
+            other.sync(&mut scenario.cloud);
+            scenario.other = Some(other);
+        }
+        for step in steps.iter().copied().chain([Sync]) {
+            scenario.step(step);
+        }
+        // The next runs neither send, ask nor bring anything back.
+        let files = scenario.computer.files();
+        for _ in 0..2 {
+            let again = scenario.computer.sync(&mut scenario.cloud);
+            assert_eq!(again.uploads, Vec::new(), "{name}");
+            assert!(again.state.conflicts.is_empty(), "{name}");
+        }
+        assert_eq!(scenario.computer.files(), files, "{name}");
+        let exported = scenario.exported();
+        match end {
+            NeverLeaves => {
+                for fact in [X, Y] {
+                    assert!(!scenario.sent.contains(fact), "{name}: sent");
+                    // Another folder's own claim goes into a file as it did.
+                    let own = scenario.folders[0].1.clone().expect("scanned");
+                    let hand = steps.iter().any(|step| matches!(step, Record));
+                    assert!(
+                        !exported.iter().any(|(path, text)| {
+                            text.contains(fact)
+                                && (path.contains("/user-root/") || (!hand && path.contains(&own)))
+                        }),
+                        "{name}: exported"
+                    );
+                }
+            }
+            StaysCurrent => {
+                assert!(scenario.receiver_has(X), "{name}: lost");
+                // Without a mark left, the export holds its history as it always did.
+                let marked = scenario.claims().iter().any(crate::rag::is_kept_here);
+                assert!(
+                    !marked
+                        || !exported.iter().any(|(path, text)| {
+                            path.contains("/user-root/") && text.contains("status: superseded")
+                        }),
+                    "{name}: the export retires it"
+                );
+            }
+            Arrives => assert!(scenario.receiver_has(X), "{name}: not sent"),
+            Gone => assert!(!scenario.receiver_has(X), "{name}: still there"),
+        }
+    }
 }

@@ -149,7 +149,12 @@ pub fn cloud_local_files(
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
-    let mut files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
+    let mut files = LocalFiles::read(
+        &visible_roots(&root, &registry)?,
+        &registry,
+        &BTreeSet::new(),
+    )?
+    .files;
     files.retain(|path, _| paths.contains(path));
     Ok(files)
 }
@@ -166,7 +171,12 @@ pub(super) fn cloud_forgotten_pages(
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
-    let files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
+    let files = LocalFiles::read(
+        &visible_roots(&root, &registry)?,
+        &registry,
+        &BTreeSet::new(),
+    )?
+    .files;
     Ok(files
         .into_iter()
         .filter(|(path, bytes)| {
@@ -183,16 +193,19 @@ pub(super) fn cloud_forgotten_pages(
         .collect())
 }
 
-/// Portable paths of the claims marked "keep only on this computer".
+/// Portable paths of the claims that stay here: marked, or saying the same and not in `had`.
 ///
 /// # Errors
 ///
 /// Returns an error for an unsafe user root or invalid canonical files.
-pub fn cloud_marked_paths(user_root: &Path) -> Result<BTreeSet<String>, WikiError> {
+pub fn cloud_marked_paths(
+    user_root: &Path,
+    had: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, WikiError> {
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
-    Ok(LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.kept)
+    Ok(LocalFiles::read(&visible_roots(&root, &registry)?, &registry, had)?.kept)
 }
 
 /// Compare this computer with the pulled cloud changes and write the local side.
@@ -218,7 +231,21 @@ pub fn sync_cloud_local(
     let records = RecordMerge::new(&loaded.registry, request)?;
     validate_local_registry(&root_path, &records.registry)?;
     let roots = visible_roots(&root, &loaded.registry)?;
-    let local = LocalFiles::read(&roots, &loaded.registry)?;
+    let mut had = request
+        .state
+        .base
+        .iter()
+        .filter(|(_, base)| base.sha256.is_some())
+        .map(|(path, _)| path.clone())
+        .collect::<BTreeSet<_>>();
+    for item in request.pulled {
+        if item.deleted {
+            had.remove(&item.path);
+        } else {
+            had.insert(item.path.clone());
+        }
+    }
+    let local = LocalFiles::read(&roots, &loaded.registry, &had)?;
     let files = request
         .pulled
         .iter()
@@ -424,7 +451,7 @@ fn local_files(local: &LocalFiles) -> impl Iterator<Item = (&str, &[u8])> {
 }
 
 /// The claim of a portable claim path, when its content reads as one.
-fn claim_of(path: &str, bytes: &[u8]) -> Option<CanonicalClaim> {
+pub(super) fn claim_of(path: &str, bytes: &[u8]) -> Option<CanonicalClaim> {
     let (collection, "Claims") = portable_parts(path)? else {
         return None;
     };
@@ -433,7 +460,7 @@ fn claim_of(path: &str, bytes: &[u8]) -> Option<CanonicalClaim> {
 }
 
 /// Claims by ID; a later entry replaces an earlier one.
-fn claims_by_id<'a>(
+pub(super) fn claims_by_id<'a>(
     files: impl Iterator<Item = (&'a str, &'a [u8])>,
 ) -> BTreeMap<String, CanonicalClaim> {
     files
@@ -516,6 +543,14 @@ fn hold_back_replaced(
         !upload.deleted || claim_id(&upload.path).is_none_or(|id| !kept_here.contains(id))
     });
     let mut held = 0;
+    let gone_on = fact_goes_on_held(&claims, &local.held);
+    let before = uploads.len();
+    uploads.retain(|upload| {
+        upload.deleted
+            || claim_of(&upload.path, upload.content.as_bytes())
+                .is_none_or(|claim| !gone_on(&claim))
+    });
+    held += before - uploads.len();
     loop {
         let going: BTreeSet<_> = uploads.iter().map(|upload| upload.path.clone()).collect();
         // Claims the other computers have or get now; a deletion marker counts as a record.
@@ -558,27 +593,75 @@ fn hold_back_replaced(
     held
 }
 
-/// Portable paths of the retired claims among `files` whose chain of replacements ends at a claim
-/// that stays here: it reaches one and no current claim of `files`. Told alone, "replaced" would
-/// take their fact away from a receiver (OV170-428).
-pub(super) fn replaced_by_kept<'a>(
-    files: impl Iterator<Item = (&'a str, &'a [u8])>,
-    kept: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let claims = claims_by_id(files);
-    let kept = kept
+/// Whether telling that `claim` is retired without a replacement, which is what a rescan says,
+/// would take its fact away: the fact goes on here under a current claim that stays here. That
+/// claim says the same, or follows the scanned claim this one was made from.
+fn fact_goes_on_held<'a>(
+    claims: &'a BTreeMap<String, CanonicalClaim>,
+    held: &'a [CanonicalClaim],
+) -> impl Fn(&CanonicalClaim) -> bool + 'a {
+    let mut all = claims.clone();
+    all.extend(
+        held.iter()
+            .map(|claim| (claim.claim_id.clone(), claim.clone())),
+    );
+    let staying = held
         .iter()
-        .filter_map(|path| claim_id(path))
-        .collect::<BTreeSet<_>>();
-    claims
-        .values()
-        .filter(|claim| {
-            replaced_by(claim).is_some_and(|next| {
-                chain_reaches(next, &claims, |id| kept.contains(id))
-                    && !chain_reaches(next, &claims, |id| {
-                        claims.get(id).is_some_and(|end| !is_retired(end))
+        .filter(|claim| !is_retired(claim))
+        .collect::<Vec<_>>();
+    move |claim| {
+        claim.status == AssertionStatus::Superseded
+            && replaced_by(claim).is_none()
+            && staying.iter().any(|carrier| {
+                carrier.normalized_fact == claim.normalized_fact
+                    // The chain starts at the scanned claim this one was made from. Read by
+                    // its ID, so it holds also when that file is gone.
+                    || scanned_source(claim).is_some_and(|source| {
+                        chain_reaches(source, &all, |id| id == carrier.claim_id)
                     })
             })
+    }
+}
+
+/// The claim ID in the file a promoted claim was made from.
+pub(super) fn scanned_source(claim: &CanonicalClaim) -> Option<&str> {
+    claim
+        .provenance
+        .locator
+        .strip_prefix(".hive/knowledge/Claims/")?
+        .rsplit_once('/')?
+        .1
+        .strip_suffix(".md")
+}
+
+/// Portable paths of the retired claims of an export that would take their fact away from a
+/// receiver (OV170-428): a chain of replacements that passes what stays here and ends in no
+/// current claim of this file, or a rescan's retirement whose fact goes on here.
+pub(super) fn retirements_to_hold<'a>(
+    all: impl Iterator<Item = (&'a str, &'a [u8])>,
+    held: &[CanonicalClaim],
+    file: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> BTreeSet<String> {
+    let mut claims = claims_by_id(all);
+    let file = claims_by_id(file);
+    let staying = held
+        .iter()
+        .map(|claim| claim.claim_id.as_str())
+        .collect::<BTreeSet<_>>();
+    claims.extend(
+        held.iter()
+            .map(|claim| (claim.claim_id.clone(), claim.clone())),
+    );
+    let gone_on = fact_goes_on_held(&claims, held);
+    file.values()
+        .filter(|claim| {
+            gone_on(claim)
+                || replaced_by(claim).is_some_and(|next| {
+                    chain_reaches(next, &claims, |id| staying.contains(id))
+                        && !chain_reaches(next, &claims, |id| {
+                            file.get(id).is_some_and(|end| !is_retired(end))
+                        })
+                })
         })
         .map(|claim| portable_claim_path(&claim.collection_id, &format!("{}.md", claim.claim_id)))
         .collect()
@@ -641,15 +724,23 @@ fn visible_roots(
 struct LocalFiles {
     files: BTreeMap<String, Vec<u8>>,
     withheld: BTreeSet<String>,
-    /// Claims marked "keep only on this computer": there, but never sent or overwritten.
+    /// Claims marked "keep only on this computer", and claims that say the same and have not
+    /// left yet: there, but never sent or overwritten.
     kept: BTreeSet<String>,
+    /// The claims behind `kept`.
+    held: Vec<CanonicalClaim>,
     /// Paths whose file here is not readable knowledge. It exists, so its absence from `files`
     /// never means that the user deleted it.
     left_out: BTreeSet<String>,
 }
 
 impl LocalFiles {
-    fn read(roots: &[TargetRoot], registry: &CollectionRegistry) -> Result<Self, WikiError> {
+    /// `had` names the paths the cloud has; only those may say what a marked claim says.
+    fn read(
+        roots: &[TargetRoot],
+        registry: &CollectionRegistry,
+        had: &BTreeSet<String>,
+    ) -> Result<Self, WikiError> {
         let mut entries = Vec::new();
         let mut exclusions = ExportExclusions::default();
         let scope = BundleScope::AllPortable;
@@ -675,11 +766,24 @@ impl LocalFiles {
                 collect_export_suppression(&source.dir, collection, &mut entries, &mut exclusions)?;
             }
         }
+        let marked = exclusions.held.clone();
+        let mut claims = claims_by_id(
+            entries
+                .iter()
+                .map(|entry| (entry.relative_path.as_str(), entry.bytes.as_slice())),
+        );
+        claims.extend(
+            marked
+                .iter()
+                .map(|claim| (claim.claim_id.clone(), claim.clone())),
+        );
+        super::hold_same_text(&mut entries, &mut exclusions, &marked, &claims, had);
         let mut local = Self {
             files: BTreeMap::new(),
             withheld: BTreeSet::new(),
             left_out: exclusions.left_out,
             kept: exclusions.kept_here,
+            held: exclusions.held,
         };
         for BundleEntryInput {
             relative_path,
