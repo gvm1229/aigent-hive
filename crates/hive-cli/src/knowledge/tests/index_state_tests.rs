@@ -151,6 +151,75 @@ fn an_hour_old_lock_of_an_earlier_hive_is_moved_aside_and_reported() {
     assert!(result.message.contains("leftover knowledge lock"));
 }
 
+/// The records a running monitor leaves below the user root, naming the first other listed
+/// program, and the lock it holds as long as it runs.
+fn leave_monitor_records(user: &Path, version: &str) -> (String, fs::File) {
+    let image = b"the program of the monitor";
+    let digest = hive_core::sha256_digest(image);
+    let program = format!("hive-{}-{}.exe", env!("CARGO_PKG_VERSION"), &digest[7..23]);
+    let base = user.join(".hive/runtime/usage-monitor");
+    fs::create_dir_all(base.join("bin")).unwrap();
+    fs::write(base.join("bin").join(&program), image).unwrap();
+    let config = serde_json::json!({
+        "schema_version": 1, "enabled": true, "version": version,
+        "executable": base.join("bin").join(&program), "executable_digest": digest,
+        "task_name": "test", "arguments": "usage monitor run",
+    });
+    let state = serde_json::json!({
+        "schema_version": 3, "generation": 0, "account_digest": null, "baseline": [],
+        "last_success": null, "heartbeat": 0, "controller_pid": 2, "runtime_version": version,
+    });
+    fs::write(base.join("config.json"), config.to_string()).unwrap();
+    fs::write(base.join("state.json"), state.to_string()).unwrap();
+    let lock = fs::File::create(base.join("controller.lock")).unwrap();
+    lock.lock().unwrap();
+    (program, lock)
+}
+
+/// A marker of an earlier Hive written now, searched while `name` runs since long before and
+/// shows no command line.
+fn hits_beside(user: &Path, name: String) -> usize {
+    let lock = user.join(".hive/index/.knowledge.lock");
+    fs::write(&lock, b"schema_version=1\n").unwrap();
+    let name: &'static str = name.leak();
+    hive_wiki::list_other_programs(Box::leak(Box::new([(name, 1)])));
+    let result = retrieve(user, "filled buttons");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(lock.exists(), hits(&result) == 0);
+    hits(&result)
+}
+
+/// OV170-452: Hive's own monitor of this version is no reason to wait; anything the records do
+/// not prove still is.
+#[test]
+fn the_own_usage_monitor_is_not_taken_for_an_earlier_hive() {
+    let user = user();
+    let root = user.path();
+    hive_wiki::know_own_monitor(root.to_path_buf(), crate::usage_monitor::own_monitor);
+    let version = env!("HIVE_PACKAGE_VERSION");
+    let (program, running) = leave_monitor_records(root, version);
+    assert_eq!(hits_beside(root, program.clone()), 1, "this version");
+    assert_eq!(
+        hits_beside(root, format!("{program}.old")),
+        0,
+        "another name"
+    );
+
+    drop(running);
+    assert_eq!(hits_beside(root, program.clone()), 0, "no monitor runs");
+
+    let (program, earlier) = leave_monitor_records(root, "0.16.1");
+    assert_eq!(hits_beside(root, program.clone()), 0, "an earlier monitor");
+
+    drop(earlier);
+    let (program, _running) = leave_monitor_records(root, version);
+    let saved = root.join(".hive/runtime/usage-monitor/bin").join(&program);
+    fs::write(&saved, b"another program").unwrap();
+    assert_eq!(hits_beside(root, program.clone()), 0, "a changed program");
+    fs::write(root.join(".hive/runtime/usage-monitor/config.json"), b"{{{").unwrap();
+    assert_eq!(hits_beside(root, program), 0, "a damaged record");
+}
+
 /// A folder stands in for a link, which Windows lets only some accounts create.
 #[test]
 fn an_index_path_that_is_not_a_file_is_refused_by_search_and_recording() {

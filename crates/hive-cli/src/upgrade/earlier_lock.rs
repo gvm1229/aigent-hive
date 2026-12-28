@@ -4,6 +4,10 @@ use crate::user_setup::InterfaceLanguage;
 /// Let every command except a hook wait for a knowledge lock that an earlier Hive left or still
 /// uses (OV170-378). A host stops its hooks after ten seconds, so those keep the short wait.
 pub(crate) fn wait_for(arguments: &[String]) {
+    // OV170-452: Hive's own usage monitor is not an earlier Hive, also for a hook.
+    if let Some(user_root) = super::first_run::user_root(arguments) {
+        hive_wiki::know_own_monitor(user_root, crate::usage_monitor::own_monitor);
+    }
     if !is_host_hook(arguments) {
         hive_wiki::wait_for_earlier_hive(|longest| {
             eprintln!(

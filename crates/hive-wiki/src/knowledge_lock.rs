@@ -20,6 +20,7 @@ mod old_owner;
 #[cfg(feature = "test-programs")]
 pub use old_owner::list_other_programs;
 use old_owner::Owner;
+pub use old_owner::{know_own_monitor, OwnMonitor};
 
 const MARKER: &[u8] = b"schema_version=2\n";
 /// Markers whose owner holds no kernel lock and names no process: earlier Hive versions, and the

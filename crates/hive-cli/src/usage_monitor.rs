@@ -23,7 +23,7 @@ mod upgrade;
 #[cfg(debug_assertions)]
 pub(crate) use sensor::run_supervisor;
 pub(crate) use sensor::run_worker;
-pub(crate) use status::setup_status;
+pub(crate) use status::{own_monitor, setup_status};
 pub(crate) use upgrade::prune_unused;
 pub(crate) use upgrade::upgrade_existing;
 pub(crate) use upgrade::{
