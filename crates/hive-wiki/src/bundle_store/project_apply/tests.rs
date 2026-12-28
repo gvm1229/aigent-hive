@@ -282,7 +282,8 @@ fn an_unshared_project_leaves_no_trace() {
 /// state file, a row or a request.
 #[test]
 fn no_command_starts_sharing() {
-    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../hive-cli/src")];
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..")];
+    let mut callers = BTreeSet::new();
     let mut files = 0;
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).unwrap() {
@@ -292,13 +293,29 @@ fn no_command_starts_sharing() {
             } else if path.extension().is_some_and(|end| end == "rs") {
                 files += 1;
                 let source = fs::read_to_string(&path).unwrap();
-                for call in ["link_project", "sync_project_local", "confirm_sent"] {
-                    assert!(!source.contains(call), "{call} in {}", path.display());
+                let calls = ["link_project", "sync_project_local", "confirm_sent"];
+                if calls.iter().any(|call| source.contains(call)) {
+                    let path = path.to_string_lossy().replace('\\', "/");
+                    callers.insert(
+                        path.rsplit_once("/crates/hive-wiki/../")
+                            .unwrap()
+                            .1
+                            .to_owned(),
+                    );
                 }
             }
         }
     }
-    assert!(files > 100, "the program's source was not found");
+    assert!(
+        files > 300,
+        "the source of the product was not found: {files}"
+    );
+    let own = [
+        "hive-cli/tests/shared_project_state.rs",
+        "hive-wiki/src/bundle_store/project_apply.rs",
+        "hive-wiki/src/bundle_store/project_apply/tests.rs",
+    ];
+    assert_eq!(callers, own.map(str::to_owned).into());
 }
 
 #[test]
@@ -926,9 +943,9 @@ fn a_likely_secret_is_private_even_when_a_file_brings_it() {
     let registry = load_registry(pc.root.path(), &root).unwrap().registry;
     let privacy = Privacy::new(pc.root.path(), &registry);
     let mut claim = pc.active().remove(0);
-    assert!(!privacy.keeps(&claim).unwrap());
+    assert_eq!(privacy.hold(&claim).unwrap(), Hold::Open);
     claim.normalized_fact = format!("the token is ghp_{}", "a1B2".repeat(9));
-    assert!(privacy.keeps(&claim).unwrap());
+    assert_eq!(privacy.hold(&claim).unwrap(), Hold::Content);
 }
 
 #[test]
@@ -997,4 +1014,283 @@ fn what_arrived_no_longer_waits() {
     assert_eq!(waiting(), 1);
     pc.sync(&mut cloud);
     assert_eq!(waiting(), 0);
+}
+
+/// Say that the project of `computer` is in `folder`, without needing that folder.
+fn move_project(computer: &Computer, folder: &str) {
+    let file = computer.root.path().join(".hive/config/collections.yml");
+    let text = fs::read_to_string(&file).unwrap();
+    let own = computer.root.path().file_name().unwrap().to_str().unwrap();
+    let mut moved = String::new();
+    for line in text.lines() {
+        match line.split_once("local_locator:") {
+            Some((start, old)) if !old.contains(own) => {
+                moved.extend([start, "local_locator: '", folder, "'\n"]);
+            }
+            _ => moved.extend([line, "\n"]),
+        }
+    }
+    assert_ne!(moved, text);
+    fs::write(file, moved).unwrap();
+}
+
+/// A folder that nothing but the project list makes private.
+const SHOP: &str = if cfg!(windows) {
+    "C:/ProgramData/shop"
+} else {
+    "/opt/shop"
+};
+
+#[test]
+fn a_fact_that_is_private_only_here_holds_up_nothing_else() {
+    // Forgotten here with a mark before the first connection, then said by another computer.
+    for confidential in [false, true] {
+        let mut cloud = Shared::default();
+        let pc = Computer::new('a');
+        let mut request = pc.request("a.x", "shared words");
+        if confidential {
+            request.visibility = RagVisibility::Confidential;
+        } else {
+            request.lifetime = Some(ClaimLifetime {
+                keep_here: true,
+                ..ClaimLifetime::default()
+            });
+        }
+        pc.remember(&request).unwrap();
+        pc.forget("shared words").unwrap();
+        pc.link(&cloud);
+        let mac = Computer::linked('b', &mut cloud);
+        mac.say("a.x", "shared words");
+        sync_all(&[&mac, &pc], &mut cloud);
+        assert_eq!(pc.screen(), ["shared words"]);
+        assert!(!is_kept_here(&pc.active()[0]));
+        assert_eq!(pc.active()[0].visibility, RagVisibility::ProjectPrivate);
+        pc.say("a.y", "something else");
+        sync_all(&[&pc, &mac], &mut cloud);
+        assert_eq!(mac.screen(), ["shared words", "something else"]);
+    }
+    // The words of another computer name a folder of this one.
+    let (pc, mac, mut cloud) = pair();
+    let text = format!("the shop is in {SHOP}");
+    pc.say("a.x", &text);
+    sync_all(&[&pc, &mac], &mut cloud);
+    move_project(&mac, SHOP);
+    mac.say("a.y", "something else");
+    mac.edit(&text, |claim| claim.subject = Some("shop".to_owned()))
+        .unwrap();
+    let alias = |claim: &mut CanonicalClaim| {
+        let lifetime = claim.lifetime.get_or_insert_default();
+        lifetime.aliases = vec![format!("{SHOP}/secret")];
+    };
+    let refused = mac.edit(&text, alias).unwrap_err().to_string();
+    assert!(
+        refused.contains("another computer may already have"),
+        "{refused}"
+    );
+    mac.forget(&text).unwrap();
+    sync_all(&[&mac, &pc], &mut cloud);
+    assert_eq!(pc.screen(), ["something else"]);
+    assert!(!serde_json::to_string(&cloud).unwrap().contains("/secret"));
+}
+
+#[test]
+fn a_moved_folder_sends_nothing_private() {
+    let (pc, mac, mut cloud) = pair();
+    move_project(&pc, SHOP);
+    let text = format!("the shop is in {SHOP}");
+    pc.say("a.x", &text);
+    move_project(&pc, &format!("{SHOP}-new"));
+    pc.say("a.y", "something else");
+    pc.edit(&text, |claim| claim.subject = Some("shop".to_owned()))
+        .unwrap();
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert_eq!(mac.screen(), ["something else"]);
+    assert_eq!(pc.screen(), ["something else", &text]);
+}
+
+#[test]
+fn a_file_no_command_wrote_can_replace_a_shared_fact() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    sync_all(&[&pc, &mac], &mut cloud);
+    let mut foreign = pc.active().remove(0);
+    foreign.normalized_fact = "from a backup".to_owned();
+    foreign.claim_id = claim_id(&pc.collection, "backup");
+    foreign.locator = format!(
+        "{CLAIMS_RELATIVE}/{}/{}.md",
+        pc.collection, foreign.claim_id
+    );
+    foreign.digest = claim_digest(&foreign);
+    let text = render_claim_markdown(&foreign).unwrap();
+    fs::write(pc.root.path().join(&foreign.locator), text).unwrap();
+    pc.store().rebuild().unwrap();
+    pc.edit("shared words", |claim| {
+        claim.lifetime.get_or_insert_default().deprecated = Some(ClaimDeprecation {
+            at: NOW.to_owned(),
+            reason: "the same".to_owned(),
+            replaced_by: Some(foreign.claim_id.clone()),
+        });
+    })
+    .unwrap();
+    sync_all(&[&pc, &mac], &mut cloud);
+    for computer in [&pc, &mac] {
+        assert_eq!(computer.screen(), ["from a backup"]);
+    }
+}
+
+#[test]
+fn saying_what_another_computer_forgot_brings_it_back() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    sync_all(&[&pc, &mac], &mut cloud);
+    mac.forget("shared words").unwrap();
+    sync_all(&[&mac, &pc], &mut cloud);
+    assert_eq!(pc.screen(), NONE);
+    // The strict request sees a claim with these words and plans no change.
+    pc.say("a.x", "shared words");
+    assert_eq!(pc.screen(), ["shared words"]);
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert_eq!(mac.screen(), ["shared words"]);
+}
+
+#[test]
+fn every_computer_shows_the_same_kind() {
+    let mut cloud = Shared::default();
+    let (pc, mac) = (Computer::new('a'), Computer::new('b'));
+    pc.say("a.x", "shared words");
+    let mut other = mac.request("a.x", "shared words");
+    other.kind = ClaimKind::Workflow;
+    other.status = AssertionStatus::Observed;
+    mac.remember(&other).unwrap();
+    for computer in [&pc, &mac] {
+        computer.link(&cloud);
+        computer.sync(&mut cloud);
+    }
+    let all = [&pc, &mac];
+    sync_all(&all, &mut cloud);
+    let kinds = || all.map(|computer| (computer.active()[0].kind, computer.active()[0].status));
+    assert_eq!(kinds()[0], kinds()[1]);
+    // A kind set by a command wins on every computer.
+    for kind in [ClaimKind::Convention, ClaimKind::Decision] {
+        let mut request = pc.request("a.x", "shared words");
+        request.kind = kind;
+        request.supersedes = vec![pc.active()[0].claim_id.clone()];
+        pc.remember(&request).unwrap();
+        assert_eq!(pc.active()[0].kind, kind);
+        sync_all(&all, &mut cloud);
+        assert_eq!(kinds().map(|(kind, _)| kind), [kind; 2]);
+    }
+}
+
+#[test]
+fn an_ended_claim_names_the_file_that_is_here() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "deploy on friday");
+    pc.say("a.y", "friday is deploy day");
+    sync_all(&[&pc, &mac], &mut cloud);
+    let kept = mac.active().into_iter();
+    let kept = kept.filter(|claim| claim.claim_key == "a.x");
+    let kept = kept.collect::<Vec<_>>().remove(0).claim_id;
+    mac.edit("friday is deploy day", |claim| {
+        claim.lifetime.get_or_insert_default().deprecated = Some(ClaimDeprecation {
+            at: NOW.to_owned(),
+            reason: "the same".to_owned(),
+            replaced_by: Some(kept.clone()),
+        });
+    })
+    .unwrap();
+    sync_all(&[&mac, &pc], &mut cloud);
+    let claims = pc.claims();
+    let ended = claims.iter().find(|claim| is_retired(claim)).unwrap();
+    let ended = ended.lifetime.as_ref().unwrap().deprecated.as_ref();
+    let by = ended.unwrap().replaced_by.as_ref().unwrap();
+    assert!(claims.iter().any(|claim| claim.claim_id == *by));
+}
+
+#[test]
+fn a_state_alone_needs_no_journal() {
+    let (pc, _mac, _cloud) = pair();
+    pc.say("a.x", "shared words");
+    let journal = pc.root.path().join(crate::store::RAG_DIRTY_RELATIVE);
+    // Another command still waits for the index: saying a known fact again works all the same.
+    fs::write(&journal, "{}").unwrap();
+    let before = pc.state();
+    say_again(pc.root.path(), &pc.request("a.x", "shared words")).unwrap();
+    assert_ne!(pc.state(), before);
+    assert_eq!(fs::read_to_string(&journal).unwrap(), "{}");
+}
+
+#[test]
+fn a_sync_killed_between_two_files_is_finished_by_the_next() {
+    let commands: [fn(&Computer); 3] = [
+        |mac| mac.say("a.y", "new words"),
+        |mac| mac.forget("shared words").unwrap(),
+        |mac| mac.change("a.x", "other words"),
+    ];
+    for command in commands {
+        for landed in 0..=5 {
+            let (pc, mac, mut cloud) = pair();
+            pc.say("a.x", "shared words");
+            sync_all(&[&pc, &mac], &mut cloud);
+            command(&mac);
+            mac.sync(&mut cloud);
+            let before = files(pc.root.path());
+            pc.receive(&cloud);
+            let all = changes(pc.root.path(), &before);
+            killed(&before, &all, landed.min(all.len()));
+            pc.store().rebuild().unwrap();
+            sync_all(&[&pc, &mac], &mut cloud);
+            assert_eq!(pc.screen(), mac.screen(), "{landed}");
+            assert_eq!(pc.sync(&mut cloud).unknown_files, 0);
+        }
+    }
+}
+
+#[test]
+fn the_cloud_cannot_bring_confidential_rows_or_bent_names() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    pc.sync(&mut cloud);
+    let mut bent = cloud.clone();
+    for row in bent.columns.values_mut().flat_map(BTreeMap::values_mut) {
+        let said = &mut row.statement.as_mut().unwrap().fact;
+        said.visibility = RagVisibility::Confidential;
+    }
+    let done = mac.receive(&bent);
+    assert_eq!((mac.screen().len(), done.damaged_rows), (0, 1));
+    for name in ["app\n", " ", ""] {
+        let mut bent = cloud.clone();
+        for heading in bent.headings.values_mut() {
+            heading.n += 1;
+            heading.name = name.to_owned();
+        }
+        let done = mac.receive(&bent);
+        assert_eq!(done.damaged_rows, bent.headings.len(), "{name:?}");
+        assert_eq!(mac.screen(), ["shared words"], "the old name stays");
+    }
+}
+
+#[test]
+fn values_set_before_the_first_connection_do_not_beat_shared_ones() {
+    let mut cloud = Shared::default();
+    let dated = |computer: &Computer, date: &str| {
+        let mut request = computer.request("a.x", "shared words");
+        request.lifetime = Some(ClaimLifetime {
+            expires_at: Some(date.to_owned()),
+            ..ClaimLifetime::default()
+        });
+        computer.remember(&request).unwrap();
+    };
+    let pc = Computer::linked('a', &mut cloud);
+    dated(&pc, "2027-01-31");
+    pc.sync(&mut cloud);
+    let mac = Computer::new('b');
+    // A later date would win if it counted as a change.
+    dated(&mac, "2028-01-31");
+    mac.link(&cloud);
+    sync_all(&[&mac, &pc], &mut cloud);
+    for computer in [&pc, &mac] {
+        let lifetime = computer.active()[0].lifetime.clone().unwrap();
+        assert_eq!(lifetime.expires_at.as_deref(), Some("2027-01-31"));
+    }
 }

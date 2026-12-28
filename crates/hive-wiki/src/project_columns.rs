@@ -497,6 +497,13 @@ impl Columns {
             .any(|rows| rows.contains_key(fact))
     }
 
+    /// Whether any column, the private one too, states the fact. Only then can it be ended or
+    /// replace another one.
+    #[must_use]
+    pub fn is_known(&self, fact: &str) -> bool {
+        self.text_of(fact).is_some()
+    }
+
     /// The name of the project of this folder.
     #[must_use]
     pub fn name(&self) -> &str {

@@ -24,6 +24,7 @@ use crate::rag::{
     AssertionStatus, CanonicalClaim, ClaimDeprecation, ClaimKind, ClaimLifetime, ClaimProvenance,
     RagVisibility, RememberRequest, RememberSourceKind,
 };
+use crate::scan::ScanPromotionStatus;
 use crate::store::CLAIMS_RELATIVE;
 use crate::WikiError;
 use cap_std::fs::Dir;
@@ -135,13 +136,42 @@ impl Privacy {
         Self(OwnFolders::new(root_path, registry))
     }
 
-    fn keeps(&self, claim: &CanonicalClaim) -> Result<bool, WikiError> {
-        let said = json(&(fact_of(claim), labels_of(claim)))?;
-        Ok(is_kept_here(claim)
-            || claim.visibility == RagVisibility::Confidential
-            || crate::reject_likely_credentials(&said).is_err()
-            || self.0.named_in(&said))
+    fn hold(&self, claim: &CanonicalClaim) -> Result<Hold, WikiError> {
+        Ok(
+            if is_kept_here(claim) || claim.visibility == RagVisibility::Confidential {
+                Hold::Marked
+            } else if self.hides(&json(&(fact_of(claim), labels_of(claim)))?) {
+                Hold::Content
+            } else {
+                Hold::Open
+            },
+        )
     }
+
+    /// A likely secret, or a path of a folder of this computer.
+    fn hides(&self, said: &[u8]) -> bool {
+        crate::reject_likely_credentials(said).is_err() || self.0.named_in(said)
+    }
+
+    /// Whether the claim belongs in the private column. Words another computer sent already hide
+    /// nothing any more, so only a mark counts for them.
+    fn keeps(&self, claim: &CanonicalClaim, columns: &Columns) -> Result<bool, WikiError> {
+        Ok(match self.hold(claim)? {
+            Hold::Marked => true,
+            Hold::Content => !columns.is_shared(&fact_of(claim).id()),
+            Hold::Open => false,
+        })
+    }
+}
+
+/// Why a claim may not leave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Hold {
+    /// The user said so: "keep only on this computer" or confidential.
+    Marked,
+    /// What it says would tell a secret or a folder of this computer.
+    Content,
+    Open,
 }
 
 fn refused(refusal: Refusal) -> WikiError {
@@ -316,62 +346,113 @@ fn current(claims: &Claims) -> BTreeMap<String, &CanonicalClaim> {
     current
 }
 
-/// Turn the difference between the claims before and after a command into rows.
+/// Turn the difference between the claims before and after a command into rows. Claims the command
+/// left alone say nothing, whatever they are.
 fn tell(
     columns: &mut Columns,
     before: &Claims,
     after: &Claims,
     privacy: &Privacy,
 ) -> Result<(), WikiError> {
+    if columns.is_lost() && before != after {
+        return Err(refused(Refusal::NoCopy));
+    }
     let (was, is) = (current(before), current(after));
     for (fact, claim) in &is {
-        let private = privacy.keeps(claim)?;
-        let old = was.get(fact);
-        if old.is_none() {
-            columns
-                .say(&fact_of(claim), private, &mut random)
-                .map_err(refused)?;
-        } else if private && !columns.is_private(fact) && columns.is_shared(fact) {
-            return Err(refused(Refusal::AlreadyShared));
-        } else if !private && columns.is_private(fact) {
-            columns.release(fact).map_err(refused)?;
-        }
-        let old = old.map(|claim| labels_of(claim));
-        for (name, value) in labels_of(claim) {
-            let same = match &old {
-                Some(old) => old[name] == value,
-                None => is_default(&value),
-            };
-            if !same {
-                match columns.label(fact, name, value, &mut random) {
-                    // A file no command wrote has no row; changing it is the first word about it.
-                    Err(Refusal::NotHere) => {
-                        columns
-                            .say(&fact_of(claim), private, &mut random)
-                            .map_err(refused)?;
-                        break;
-                    }
-                    done => done.map_err(refused)?,
-                }
-            }
+        let old = was.get(fact).copied();
+        if old != Some(*claim) {
+            tell_changed(columns, fact, old, claim, privacy)?;
         }
     }
     for (fact, claim) in &was {
-        if is.contains_key(fact) {
+        // Nobody else ever heard of a fact without a row.
+        if is.contains_key(fact) || !columns.is_known(fact) {
             continue;
         }
-        let by = replacement(claim, after).filter(|by| by != fact);
-        match columns.end(fact, by.as_deref()) {
-            // Nobody else ever heard of it.
-            Ok(()) | Err(Refusal::NotHere) => {}
-            Err(refusal) => return Err(refused(refusal)),
+        let mut by = None;
+        if let Some(claim) = replacement(claim, after) {
+            let id = fact_of(claim).id();
+            // Choosing a file that no command wrote is the first word about it.
+            if !columns.is_known(&id) && !is_retired(claim) {
+                let private = privacy.keeps(claim, columns)?;
+                columns
+                    .say(&fact_of(claim), private, &mut random)
+                    .map_err(refused)?;
+            }
+            by = (id != *fact && columns.is_known(&id)).then_some(id);
         }
+        columns.end(fact, by.as_deref()).map_err(refused)?;
     }
     Ok(())
 }
 
-/// The fact that carries on for `ended`, when it is one of the same project.
-fn replacement(ended: &CanonicalClaim, after: &Claims) -> Option<String> {
+/// What one current claim says now that it did not say before the command.
+fn tell_changed(
+    columns: &mut Columns,
+    fact: &str,
+    old: Option<&CanonicalClaim>,
+    claim: &CanonicalClaim,
+    privacy: &Privacy,
+) -> Result<(), WikiError> {
+    let hold = privacy.hold(claim)?;
+    if let Some(old) = old {
+        let was_marked = privacy.hold(old)? == Hold::Marked;
+        let private = columns.is_private(fact);
+        if hold == Hold::Marked && !was_marked && !private && columns.is_shared(fact) {
+            return Err(refused(Refusal::AlreadyShared));
+        }
+        // Only taking a mark away lets a fact go (rule 15), not a folder that moved.
+        if was_marked && private && hold != Hold::Marked && !privacy.keeps(claim, columns)? {
+            columns.release(fact).map_err(refused)?;
+        }
+        if comparable(old) != comparable(claim) && columns.is_known(fact) {
+            // The new kind or evidence counts for everybody, so the older statements end.
+            columns.end(fact, None).map_err(refused)?;
+            let private = privacy.keeps(claim, columns)?;
+            columns
+                .say(&fact_of(claim), private, &mut random)
+                .map_err(refused)?;
+        }
+    }
+    let known = old.is_some() && columns.is_known(fact);
+    if !known {
+        // New, or a file no command wrote: changing it is the first word about it.
+        let private = privacy.keeps(claim, columns)?;
+        columns
+            .say(&fact_of(claim), private, &mut random)
+            .map_err(refused)?;
+    }
+    let old = old.filter(|_| known).map(labels_of);
+    for (name, value) in labels_of(claim) {
+        let same = match &old {
+            Some(old) => old[name] == value,
+            None => is_default(&value),
+        };
+        if same {
+            continue;
+        }
+        if !columns.is_private(fact) && privacy.hides(&json(&value)?) {
+            return Err(refused(Refusal::AlreadyShared));
+        }
+        columns
+            .label(fact, name, value, &mut random)
+            .map_err(refused)?;
+    }
+    Ok(())
+}
+
+/// What a claim says, without how far its promotion on this computer is.
+fn comparable(claim: &CanonicalClaim) -> Fact {
+    let mut fact = fact_of(claim);
+    if let Some(scan) = &mut fact.scan {
+        scan.global_promotion_candidate = false;
+        scan.promotion_status = ScanPromotionStatus::NotCandidate;
+    }
+    fact
+}
+
+/// The claim that carries on for `ended`, when it is one of the same project.
+fn replacement<'a>(ended: &CanonicalClaim, after: &'a Claims) -> Option<&'a CanonicalClaim> {
     let now = after
         .values()
         .find(|claim| claim.claim_id == ended.claim_id)
@@ -383,7 +464,6 @@ fn replacement(ended: &CanonicalClaim, after: &Claims) -> Option<String> {
     after
         .values()
         .find(|claim| Some(&claim.claim_id) == named || claim.supersedes.contains(&ended.claim_id))
-        .map(|claim| fact_of(claim).id())
 }
 
 /// Say a current fact again although its file stays as it is (rule 4). Without this the words of
@@ -400,22 +480,31 @@ pub fn say_again(user_root: &Path, request: &RememberRequest) -> Result<(), Wiki
         return Ok(());
     }
     let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
-    reject_dirty(&root)?;
     let Some(mut columns) = load_columns(&root, collection)? else {
         return Ok(());
     };
     // The row carries what the claim says; the request only names it.
-    let id = fact_id(&request.claim_key, &request.normalized_fact);
+    let id = fact_id(&request.claim_key, request.normalized_fact.trim());
     let claims = claims_of(&root, collection)?;
-    let Some(claim) = current(&claims).get(&id).copied() else {
+    let active = current(&claims).get(&id).copied();
+    let ended = || claims.values().find(|claim| fact_of(claim).id() == id);
+    let Some(claim) = active.or_else(ended) else {
         return Ok(());
     };
     let registry = load_registry(&root_path, &root)?.registry;
-    let private = Privacy::new(&root_path, &registry).keeps(claim)?;
+    let private = Privacy::new(&root_path, &registry).keeps(claim, &columns)?;
     columns
         .say(&fact_of(claim), private, &mut random)
         .map_err(refused)?;
-    commit(&root_path, &root, collection, &columns, Vec::new())
+    let mut writes = Vec::new();
+    if active.is_none() {
+        // It was forgotten on another computer, and its file still says so.
+        reject_dirty(&root)?;
+        let path = Path::new(&claim.locator);
+        writes = claim_writes(collection, &columns, &BTreeMap::new(), &claims, "")?;
+        writes.retain(|(changed, _)| changed == path);
+    }
+    commit(&root_path, &root, collection, &columns, writes)
 }
 
 fn commit(
@@ -425,7 +514,8 @@ fn commit(
     columns: &Columns,
     claims: Vec<(PathBuf, Vec<u8>)>,
 ) -> Result<(), WikiError> {
-    let rebuild_index = !claims.is_empty() && wiki_indexing_enabled(root)?;
+    let state_only = claims.is_empty();
+    let rebuild_index = !state_only && wiki_indexing_enabled(root)?;
     let mut writes = Vec::new();
     for (relative, bytes) in claims.into_iter().chain(state_writes(collection, columns)?) {
         let write = planned(root, relative, bytes)?;
@@ -437,6 +527,23 @@ fn commit(
         return Ok(());
     }
     writes.sort_by(|left, right| left.relative.cmp(&right.relative));
+    if state_only {
+        // No knowledge changes, so there is nothing a journal could protect.
+        let mut snapshots = writes
+            .iter()
+            .map(|write| crate::CapabilityFileSnapshot::capture(root, &write.relative))
+            .collect::<Result<Vec<_>, _>>()?;
+        return crate::transactional_capability(root, &mut snapshots, |snapshots| {
+            for (snapshot, write) in snapshots.iter_mut().zip(&writes) {
+                if write.bytes.is_empty() {
+                    snapshot.remove(root)?;
+                } else {
+                    snapshot.install_staged(root, &write.bytes)?;
+                }
+            }
+            Ok(())
+        });
+    }
     let dir = root
         .try_clone()
         .map_err(|error| WikiError::Io(format!("cannot clone pinned user root: {error}")))?;
@@ -518,7 +625,7 @@ fn known_project(
 fn join(columns: &mut Columns, claims: &Claims, privacy: &Privacy) -> Result<(), WikiError> {
     for (fact, claim) in current(claims) {
         let said = fact_of(claim);
-        if privacy.keeps(claim)? {
+        if privacy.keeps(claim, columns)? {
             columns.keep_private(&said, &mut random);
         } else {
             let known = columns.is_shared(&fact);
@@ -584,7 +691,7 @@ pub fn sync_project_local(
     let before = columns.view();
     let mut here = Vec::new();
     for claim in current(&claims).values() {
-        if !privacy.keeps(claim)? {
+        if !privacy.keeps(claim, &columns)? {
             here.push(fact_of(claim));
         }
     }
@@ -673,7 +780,7 @@ fn is_sound(fact: &str, row: &Row, collection: &str) -> Result<bool, WikiError> 
             .collect(),
         unknown_author: false,
     };
-    let claim = received(collection, fact, &shown, None)?;
+    let claim = received(collection, fact, &shown, None, false)?;
     let Ok(text) = render_claim_markdown(&claim) else {
         return Ok(false);
     };
@@ -715,6 +822,14 @@ fn claim_writes(
         let same = by_fact.entry(fact_of(claim).id()).or_default();
         same.push((path, claim));
     }
+    let numbers = by_fact
+        .iter()
+        .map(|(fact, same)| {
+            let active = same.iter().find(|(_, claim)| !is_retired(claim));
+            let (_, claim) = active.unwrap_or(&same[0]);
+            (fact.clone(), claim.claim_id.clone())
+        })
+        .collect::<BTreeMap<_, _>>();
     let mut writes = Vec::new();
     for (fact, shown) in &view {
         let same = by_fact.remove(fact).unwrap_or_default();
@@ -724,12 +839,22 @@ fn claim_writes(
         if shown.is_current() {
             if active.is_empty() {
                 let old = same.first().map(|(_, claim)| *claim);
-                next.push(received(collection, fact, shown, old)?);
+                next.push(received(
+                    collection,
+                    fact,
+                    shown,
+                    old,
+                    columns.is_private(fact),
+                )?);
             } else {
                 next.extend(active.iter().map(|(_, claim)| labelled(claim, shown)));
             }
         } else {
-            next.extend(active.iter().map(|(_, claim)| ended(claim, shown, now)));
+            next.extend(
+                active
+                    .iter()
+                    .map(|(_, claim)| ended(claim, shown, &numbers, now)),
+            );
         }
         for claim in next {
             let path = PathBuf::from(&claim.locator);
@@ -758,6 +883,19 @@ fn labelled(claim: &CanonicalClaim, shown: &Shown) -> CanonicalClaim {
     let mut next = claim.clone();
     let mut lifetime = next.lifetime.take().unwrap_or_default();
     let text = |value: &Value| value.as_str().map(str::to_owned);
+    if !lifetime.keep_here && next.visibility != RagVisibility::Confidential {
+        next.kind = shown.fact.kind;
+        next.status = shown.fact.status;
+        let promotion = next
+            .scan_metadata
+            .as_ref()
+            .map(|scan| (scan.global_promotion_candidate, scan.promotion_status));
+        next.scan_metadata.clone_from(&shown.fact.scan);
+        if let (Some(scan), Some(here)) = (&mut next.scan_metadata, promotion) {
+            // How far the promotion is differs between computers.
+            (scan.global_promotion_candidate, scan.promotion_status) = here;
+        }
+    }
     for (name, value) in &shown.labels {
         match name.as_str() {
             "subject" => next.subject = text(value),
@@ -779,7 +917,12 @@ fn labelled(claim: &CanonicalClaim, shown: &Shown) -> CanonicalClaim {
 }
 
 /// `claim` marked as ended, the way tidying does it.
-fn ended(claim: &CanonicalClaim, shown: &Shown, now: &str) -> CanonicalClaim {
+fn ended(
+    claim: &CanonicalClaim,
+    shown: &Shown,
+    numbers: &BTreeMap<String, String>,
+    now: &str,
+) -> CanonicalClaim {
     let mut next = claim.clone();
     let mut lifetime = next.lifetime.take().unwrap_or_default();
     let by = shown.ended_by.as_deref().filter(|by| *by != FORGOTTEN);
@@ -790,7 +933,10 @@ fn ended(claim: &CanonicalClaim, shown: &Shown, now: &str) -> CanonicalClaim {
         } else {
             "forgotten on another computer".to_owned()
         },
-        replaced_by: by.map(|by| claim_id(&claim.collection_id, by)),
+        replaced_by: by.map(|by| {
+            let here = numbers.get(by).cloned();
+            here.unwrap_or_else(|| claim_id(&claim.collection_id, by))
+        }),
     });
     next.lifetime = Some(lifetime);
     next.digest = claim_digest(&next);
@@ -809,16 +955,20 @@ fn received(
     fact: &str,
     shown: &Shown,
     old: Option<&CanonicalClaim>,
+    private: bool,
 ) -> Result<CanonicalClaim, WikiError> {
     let said = &shown.fact;
     let mut claim = if let Some(old) = old {
         let mut claim = old.clone();
         if let Some(lifetime) = &mut claim.lifetime {
             lifetime.deprecated = None;
+            lifetime.keep_here &= private;
+        }
+        if !private {
+            claim.visibility = said.visibility;
         }
         claim.status = said.status;
         claim.replacement = None;
-        claim.scan_metadata.clone_from(&said.scan);
         claim
     } else {
         let claim_id = claim_id(collection, fact);
