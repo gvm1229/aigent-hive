@@ -147,7 +147,7 @@ fn the_remember_command_tells_the_other_computers() {
     assert!(computer.remember("Deploy on Friday").0);
     computer.sync(&mut cloud);
     let again = row(&cloud).unwrap();
-    assert!(!again.statement.as_ref().unwrap().before && again.n > first.n);
+    assert!(!again.statement.as_ref().unwrap().before && !again.former.is_empty());
 
     assert!(computer.remember("Deploy on Monday").0);
     computer.sync(&mut cloud);

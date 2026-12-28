@@ -148,6 +148,35 @@ impl Privacy {
         )
     }
 
+    /// `fact` without the notes of a scan that may not leave.
+    fn shareable(&self, mut fact: Fact) -> Fact {
+        if let Some(scan) = &mut fact.scan {
+            for note in [
+                &mut scan.version,
+                &mut scan.source_revision,
+                &mut scan.applicability,
+            ] {
+                if note
+                    .as_ref()
+                    .is_some_and(|note| self.hides(note.as_bytes()))
+                {
+                    *note = None;
+                }
+            }
+        }
+        fact
+    }
+
+    /// What a claim tells others, without how far its promotion on this computer is.
+    fn comparable(&self, claim: &CanonicalClaim) -> Fact {
+        let mut fact = self.shareable(fact_of(claim));
+        if let Some(scan) = &mut fact.scan {
+            scan.global_promotion_candidate = false;
+            scan.promotion_status = ScanPromotionStatus::NotCandidate;
+        }
+        fact
+    }
+
     /// A likely secret, or a path of a folder of this computer.
     fn hides(&self, said: &[u8]) -> bool {
         crate::reject_likely_credentials(said).is_err() || self.0.named_in(said)
@@ -374,10 +403,7 @@ fn tell(
             let id = fact_of(claim).id();
             // Choosing a file that no command wrote is the first word about it.
             if !columns.is_known(&id) && !is_retired(claim) {
-                let private = privacy.keeps(claim, columns)?;
-                columns
-                    .say(&fact_of(claim), private, &mut random)
-                    .map_err(refused)?;
+                tell_changed(columns, &id, None, claim, privacy)?;
             }
             by = (id != *fact && columns.is_known(&id)).then_some(id);
         }
@@ -401,26 +427,23 @@ fn tell_changed(
         if hold == Hold::Marked && !was_marked && !private && columns.is_shared(fact) {
             return Err(refused(Refusal::AlreadyShared));
         }
-        // Only taking a mark away lets a fact go (rule 15), not a folder that moved.
-        if was_marked && private && hold != Hold::Marked && !privacy.keeps(claim, columns)? {
+        // Only taking a mark away lets a fact go (rule 15), not a folder that moved. What stands
+        // beside the words goes along, so one hidden value keeps all of it here.
+        let hidden = || -> Result<bool, WikiError> { Ok(privacy.hides(&json(&labels_of(claim))?)) };
+        let goes = was_marked && private && hold != Hold::Marked;
+        if goes && !privacy.keeps(claim, columns)? && !hidden()? {
             columns.release(fact).map_err(refused)?;
         }
-        if comparable(old) != comparable(claim) && columns.is_known(fact) {
+        if privacy.comparable(old) != privacy.comparable(claim) && columns.is_known(fact) {
             // The new kind or evidence counts for everybody, so the older statements end.
             columns.end(fact, None).map_err(refused)?;
-            let private = privacy.keeps(claim, columns)?;
-            columns
-                .say(&fact_of(claim), private, &mut random)
-                .map_err(refused)?;
+            say(columns, claim, privacy)?;
         }
     }
     let known = old.is_some() && columns.is_known(fact);
     if !known {
         // New, or a file no command wrote: changing it is the first word about it.
-        let private = privacy.keeps(claim, columns)?;
-        columns
-            .say(&fact_of(claim), private, &mut random)
-            .map_err(refused)?;
+        say(columns, claim, privacy)?;
     }
     let old = old.filter(|_| known).map(labels_of);
     for (name, value) in labels_of(claim) {
@@ -441,14 +464,13 @@ fn tell_changed(
     Ok(())
 }
 
-/// What a claim says, without how far its promotion on this computer is.
-fn comparable(claim: &CanonicalClaim) -> Fact {
-    let mut fact = fact_of(claim);
-    if let Some(scan) = &mut fact.scan {
-        scan.global_promotion_candidate = false;
-        scan.promotion_status = ScanPromotionStatus::NotCandidate;
-    }
-    fact
+/// State what a claim says. Only a fact that stays here tells what would name a folder.
+fn say(columns: &mut Columns, claim: &CanonicalClaim, privacy: &Privacy) -> Result<(), WikiError> {
+    let private = privacy.keeps(claim, columns)?;
+    let fact = fact_of(claim);
+    let stays = private || columns.is_private(&fact.id());
+    let fact = if stays { fact } else { privacy.shareable(fact) };
+    columns.say(&fact, private, &mut random).map_err(refused)
 }
 
 /// The claim that carries on for `ended`, when it is one of the same project.
@@ -492,10 +514,7 @@ pub fn say_again(user_root: &Path, request: &RememberRequest) -> Result<(), Wiki
         return Ok(());
     };
     let registry = load_registry(&root_path, &root)?.registry;
-    let private = Privacy::new(&root_path, &registry).keeps(claim, &columns)?;
-    columns
-        .say(&fact_of(claim), private, &mut random)
-        .map_err(refused)?;
+    say(&mut columns, claim, &Privacy::new(&root_path, &registry))?;
     let mut writes = Vec::new();
     if active.is_none() {
         // It was forgotten on another computer, and its file still says so.
@@ -888,14 +907,16 @@ fn labelled(claim: &CanonicalClaim, shown: &Shown) -> CanonicalClaim {
     if !lifetime.keep_here && next.visibility != RagVisibility::Confidential {
         next.kind = shown.fact.kind;
         next.status = shown.fact.status;
-        let promotion = next
-            .scan_metadata
-            .as_ref()
-            .map(|scan| (scan.global_promotion_candidate, scan.promotion_status));
+        let here = next.scan_metadata.take();
         next.scan_metadata.clone_from(&shown.fact.scan);
-        if let (Some(scan), Some(here)) = (&mut next.scan_metadata, promotion) {
-            // How far the promotion is differs between computers.
-            (scan.global_promotion_candidate, scan.promotion_status) = here;
+        if let (Some(scan), Some(here)) = (&mut next.scan_metadata, here) {
+            // How far the promotion is differs between computers, and a note that names a folder
+            // of this one was not sent.
+            scan.global_promotion_candidate = here.global_promotion_candidate;
+            scan.promotion_status = here.promotion_status;
+            scan.version = scan.version.take().or(here.version);
+            scan.source_revision = scan.source_revision.take().or(here.source_revision);
+            scan.applicability = scan.applicability.take().or(here.applicability);
         }
     }
     for (name, value) in &shown.labels {

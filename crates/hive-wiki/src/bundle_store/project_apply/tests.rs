@@ -872,7 +872,7 @@ fn a_copied_user_folder_goes_on_in_its_own_column() {
 fn scanned_and_moved_facts_arrive() {
     use crate::scan::{ClaimEvidence, ClaimEvidenceKind, ReviewedClaim, ValidatedClaims};
     let (pc, mac, mut cloud) = pair();
-    let scanned = |statement: &str| ValidatedClaims {
+    let scanned = |statement: &str, applicability: Option<&str>| ValidatedClaims {
         inventory_digest: sha256_digest(statement.as_bytes()),
         collection_claims: vec![ReviewedClaim {
             schema_version: crate::scan::SCAN_SCHEMA_VERSION,
@@ -881,7 +881,7 @@ fn scanned_and_moved_facts_arrive() {
             statement: statement.to_owned(),
             version: None,
             revision: None,
-            applicability: None,
+            applicability: applicability.map(str::to_owned),
             evidence: vec![ClaimEvidence {
                 locator: "README.md".to_owned(),
                 content_digest: sha256_digest(b"evidence"),
@@ -892,19 +892,27 @@ fn scanned_and_moved_facts_arrive() {
         }],
         promotion_candidates: Vec::new(),
     };
-    let scan = |statement: &str| {
+    let scan = |statement: &str, applicability: Option<&str>| {
         let store = pc.store();
         store
-            .apply_reviewed_claims(&pc.collection, &scanned(statement))
+            .apply_reviewed_claims(&pc.collection, &scanned(statement, applicability))
             .unwrap();
     };
-    scan("the project draws maps");
+    scan("the project draws maps", None);
     sync_all(&[&pc, &mac], &mut cloud);
     assert_eq!(mac.screen(), ["the project draws maps"]);
     let evidence = |computer: &Computer| computer.active()[0].scan_metadata.clone();
     assert!(evidence(&mac).is_some());
     assert_eq!(evidence(&mac), evidence(&pc));
-    scan("the project prints maps");
+    // A note that names a folder of this computer stays here.
+    let note = format!("only in {SHOP}/maps");
+    move_project(&pc, SHOP);
+    scan("the project draws maps", Some(&note));
+    sync_all(&[&pc, &mac], &mut cloud);
+    let applies = |computer: &Computer| evidence(computer).unwrap().applicability;
+    assert_eq!([applies(&pc), applies(&mac)], [Some(note), None]);
+    assert!(!serde_json::to_string(&cloud).unwrap().contains(SHOP));
+    scan("the project prints maps", None);
     sync_all(&[&pc, &mac], &mut cloud);
     assert_eq!(mac.screen(), ["the project prints maps"]);
     assert_eq!(pc.screen(), mac.screen());
@@ -958,7 +966,8 @@ fn a_row_of_a_later_hive_is_not_replaced_by_its_older_copy() {
     sync_all(&[&pc, &mac], &mut cloud);
     for row in cloud.columns.values_mut().flat_map(BTreeMap::values_mut) {
         row.schema_version += 1;
-        row.n += 1;
+        row.ended
+            .insert("later".to_owned(), BTreeSet::from(["1".to_owned()]));
     }
     let done = mac.receive(&cloud);
     assert_eq!((done.damaged_rows, done.send), (1, Shared::default()));
@@ -979,6 +988,8 @@ fn what_leaves_the_project_leaves_the_folder() {
     // The PC gave its project another name.
     let heading = cloud.headings.get_mut(&own(&pc)).unwrap();
     heading.n += 1;
+    let before = std::mem::replace(&mut heading.id, "1".to_owned());
+    heading.saw.insert(before);
     heading.name = "elsewhere".to_owned();
     mac.receive(&cloud);
     assert_eq!(mac.screen(), ["from the mac"]);
@@ -1375,4 +1386,66 @@ fn two_copies_of_a_user_folder_lose_nothing() {
         assert_eq!(computer.screen(), screen);
     }
     assert_eq!(cloud.columns.len(), 2);
+}
+
+#[test]
+fn a_mark_taken_away_does_not_send_a_hidden_value() {
+    let (pc, mac, mut cloud) = pair();
+    move_project(&pc, SHOP);
+    let mut request = pc.request("a.x", "shared words");
+    request.lifetime = Some(ClaimLifetime {
+        keep_here: true,
+        aliases: vec![format!("{SHOP}/keys")],
+        ..ClaimLifetime::default()
+    });
+    pc.remember(&request).unwrap();
+    // The words alone are no secret any more.
+    mac.say("a.x", "shared words");
+    sync_all(&[&mac, &pc], &mut cloud);
+    pc.keep_here("shared words", false).unwrap();
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert!(!serde_json::to_string(&cloud).unwrap().contains("keys"));
+    let aliases = |computer: &Computer| {
+        let lifetime = computer.active()[0].lifetime.clone();
+        lifetime.unwrap_or_default().aliases
+    };
+    assert_eq!(aliases(&pc), [format!("{SHOP}/keys")], "it stays here");
+    assert_eq!(aliases(&mac), NONE);
+}
+
+#[test]
+fn a_foreign_file_brings_its_values_along() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    sync_all(&[&pc, &mac], &mut cloud);
+    let mut foreign = pc.active().remove(0);
+    foreign.normalized_fact = "from a backup".to_owned();
+    foreign.subject = Some("release".to_owned());
+    foreign.lifetime = Some(ClaimLifetime {
+        expires_at: Some("2027-01-31".to_owned()),
+        ..ClaimLifetime::default()
+    });
+    foreign.claim_id = claim_id(&pc.collection, "backup");
+    foreign.locator = format!(
+        "{CLAIMS_RELATIVE}/{}/{}.md",
+        pc.collection, foreign.claim_id
+    );
+    foreign.digest = claim_digest(&foreign);
+    let text = render_claim_markdown(&foreign).unwrap();
+    fs::write(pc.root.path().join(&foreign.locator), text).unwrap();
+    pc.store().rebuild().unwrap();
+    pc.edit("shared words", |claim| {
+        claim.lifetime.get_or_insert_default().deprecated = Some(ClaimDeprecation {
+            at: NOW.to_owned(),
+            reason: "the same".to_owned(),
+            replaced_by: Some(foreign.claim_id.clone()),
+        });
+    })
+    .unwrap();
+    sync_all(&[&pc, &mac], &mut cloud);
+    let seen = mac.active().remove(0);
+    assert_eq!(seen.normalized_fact, "from a backup");
+    assert_eq!(seen.subject.as_deref(), Some("release"));
+    let expires = seen.lifetime.unwrap().expires_at;
+    assert_eq!(expires.as_deref(), Some("2027-01-31"));
 }

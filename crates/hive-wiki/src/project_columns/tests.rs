@@ -507,6 +507,8 @@ fn headings_changed_twice_at_once_agree() {
     for (pc, name) in ["shop", "store"].into_iter().enumerate() {
         let heading = desk.pcs[pc].0.shared.headings.get_mut(&column).unwrap();
         heading.n += 1;
+        let before = std::mem::replace(&mut heading.id, name.to_owned());
+        heading.saw.insert(before);
         name.clone_into(&mut heading.name);
     }
     desk.sync_all();
@@ -694,14 +696,7 @@ fn a_row_keeps_its_form() {
     assert_eq!(serde_json::from_str::<Row>(&text).unwrap(), *row);
     let value = serde_json::to_value(row).unwrap();
     let names = value.as_object().unwrap().keys().collect::<Vec<_>>();
-    let expected = [
-        "ended",
-        "labels",
-        "n",
-        "schema_version",
-        "statement",
-        "text",
-    ];
+    let expected = ["ended", "labels", "schema_version", "statement", "text"];
     assert_eq!(names, expected, "empty parts are left out");
     let mut unknown = value;
     unknown["later"] = 1.into();
@@ -819,22 +814,125 @@ fn a_lost_answer_and_another_cloud_are_no_copy() {
 }
 
 #[test]
-fn a_copy_keeps_its_project_name_when_the_other_changes_it() {
+fn a_copy_follows_a_new_name_and_keeps_its_own() {
+    // One copy changed the name: the other goes along, or its folder would be empty.
     let mut desk = Desk::new(1);
     desk.say(0, &x()).unwrap();
     desk.sync(0);
     let copy = desk.pcs[0].clone();
-    desk.pcs.push(copy);
+    desk.pcs.push(copy.clone());
     desk.rename(0, "diary");
     desk.say(1, &fact("b", "y")).unwrap();
     desk.sync_all();
-    assert_eq!(
-        [desk.pcs[0].0.name(), desk.pcs[1].0.name()],
-        ["diary", "app"]
-    );
-    // What both had said before the copy went with the older column.
-    desk.assert_screens(&[&["x"], &["y"]]);
+    assert_eq!(desk.pcs[1].0.name(), "diary");
+    desk.assert_screens(&[&["x", "y"], &["x", "y"]]);
+    // A folder from a backup made before the change is the same case.
+    desk.pcs[0] = copy.clone();
+    desk.sync_all();
+    desk.assert_screens(&[&["x", "y"], &["x", "y"]]);
+
+    // Both changed it: each keeps its own.
+    let mut desk = Desk::new(1);
+    let copy = desk.pcs[0].clone();
+    desk.pcs.push(copy);
+    for (pc, name) in ["diary", "shop"].into_iter().enumerate() {
+        let Desk { pcs, tags, .. } = &mut desk;
+        let columns = &mut pcs[pc].0;
+        columns.rename(name, &BTreeSet::new(), &mut || random(tags));
+    }
+    desk.sync_all();
+    let names = [desk.pcs[0].0.name(), desk.pcs[1].0.name()];
+    assert_eq!(names, ["diary", "shop"]);
     assert_eq!(desk.pcs[1].0.split(), desk.pcs[1].0.earlier());
+}
+
+#[test]
+fn a_backup_and_another_cloud_do_not_bring_back_what_was_forgotten() {
+    for changes in 1..=2 {
+        for start in 0..40 {
+            let mut desk = Desk::new(2);
+            desk.tags += start * 100;
+            desk.say(0, &x()).unwrap();
+            desk.sync_all();
+            let backup = desk.pcs[0].clone();
+            desk.forget(0, &x()).unwrap();
+            desk.sync_all();
+            desk.pcs[0] = backup;
+            for day in 0..changes {
+                desk.label(0, &x(), EXPIRES_AT, format!("2027-01-1{day}").into());
+            }
+            // The new cloud knows nothing the folder could be compared with.
+            desk.clouds.push(Shared::default());
+            desk.pcs[0].1 = 1;
+            desk.sync(0);
+            desk.pcs[1].1 = 1;
+            desk.sync_all();
+            desk.assert_screens(&[&[], &[]]);
+        }
+    }
+}
+
+#[test]
+fn two_copies_that_send_at_once_lose_nothing_even_without_their_records() {
+    for start in 0..40 {
+        let mut desk = Desk::new(2);
+        desk.tags += start * 100;
+        desk.say(0, &x()).unwrap();
+        desk.sync_all();
+        let copy = desk.pcs[0].clone();
+        desk.pcs.push(copy);
+        desk.forget(0, &x()).unwrap();
+        desk.label(2, &x(), EXPIRES_AT, "2027-01-01".into());
+        for pc in [0, 2] {
+            assert!(!desk.receive(pc));
+        }
+        for pc in [0, 2] {
+            let sent = desk.send(pc);
+            desk.pcs[pc].0.confirm(&sent);
+        }
+        for pc in [0, 2] {
+            desk.pcs[pc].0.lose_copy();
+        }
+        desk.sync_all();
+        desk.assert_screens(&[&[], &[], &[]]);
+    }
+}
+
+#[test]
+fn rows_come_together_in_any_order() {
+    let base = |desk: &mut Desk| {
+        desk.say(0, &x()).unwrap();
+        desk.label(0, &x(), "subject", "base".into());
+        desk.sync(0);
+    };
+    let mut desk = Desk::new(1);
+    base(&mut desk);
+    let copy = desk.pcs[0].clone();
+    desk.pcs.extend([copy.clone(), copy]);
+    desk.say(0, &x()).unwrap();
+    desk.label(0, &x(), EXPIRES_AT, "2027-01-01".into());
+    desk.forget(1, &x()).unwrap();
+    desk.label(1, &x(), EXPIRES_AT, Value::Null);
+    desk.say(2, &x()).unwrap();
+    desk.label(2, &x(), "subject", "two".into());
+    let own = desk.pcs[0].0.own.clone();
+    let row = |pc: usize| desk.pcs[pc].0.shared.row(&own, &x().id()).unwrap();
+    let [a, b, c] = [row(0), row(1), row(2)];
+    let all = a.join(b).join(c);
+    for other in [a.join(&b.join(c)), c.join(a).join(b), b.join(c).join(a)] {
+        assert_eq!(other, all);
+    }
+    assert_eq!(all.join(a), all);
+    for one in [a, b, c] {
+        assert!(all.covers(one) && !one.covers(&all));
+    }
+    assert_eq!(all.open().count(), 2, "both new statements count");
+    assert_eq!(
+        all.labels[EXPIRES_AT].value,
+        Value::Null,
+        "no date is the latest"
+    );
+    assert_eq!(all.labels["subject"].value, "two");
 }
 
 #[test]
