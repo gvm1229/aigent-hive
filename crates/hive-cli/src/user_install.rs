@@ -411,6 +411,7 @@ const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
     "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
     // 0.17.0-test.39
     "sha256:c2b3de2cabc55103ac9bd29e2cc28ed9ba1afac5f07f093f5d4efcdb575ef3c9",
+    // 0.17.0-test.40
     "sha256:8400380f1fd09b435caadb9ba9be1ee2cc06fab2eb639559ea175341205cff03",
 ];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
