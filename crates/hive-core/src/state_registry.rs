@@ -457,6 +457,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         RetainDays(7),
         "worker start counts",
     ),
+    // Tasks the user approved (OV170-461). A `done` release or the user removes one; a damaged file
+    // is no approval, so the user is asked again.
+    derived(
+        ".hive/runtime/orchestrator/approvals/",
+        StartEmpty,
+        Keep,
+        "task approvals",
+    ),
     // Questions asked on Discord (OV170-417) and this computer's random mark. The longest wait is
     // one day. A lost mark only means that open questions are answered in the session.
     derived(

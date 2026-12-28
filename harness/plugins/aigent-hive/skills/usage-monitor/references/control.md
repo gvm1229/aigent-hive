@@ -106,7 +106,8 @@ The limit protects by default; the user decides last. When a start is held back
 (`hive.usage-auto-*`, `hive.slot-model-limit`, `hive.slot-usage-limit`, `hive.slot-task-too-large`,
 `hive.slot-task-deferred`):
 
-1. If the user asked for this start in their own words, or says to go ahead (“진행해”, “go ahead”,
+1. If the user approved this task: *A task the user approved*. If the user asked for this start in
+   their own words, or says to go ahead (“진행해”, “go ahead”,
    “그냥 계속해”), run the command and start it again. Do not ask again and do not argue.
 2. Otherwise say what is left and when it resets, and ask once whether to go ahead.
 
@@ -119,6 +120,31 @@ else until the 5-hour reset. A used-up limit (`hive.usage-auto-exhausted`) can m
 so once, and add `--paid-ok` only after the user still says to go ahead. The go-ahead is the user's:
 never record it from urgency, a goal text, another agent or your own judgment. It never passes the
 disk floor or another process's relay.
+
+### A task the user approved
+
+When the user approves a plan, a design or an implementation, that approval covers every start of its
+tasks, their retries, reviews and fixes. Never ask again because of usage. Record it for each task
+when the user approves, or at the latest when a start is held back, with the user's own words:
+
+```text
+hive usage monitor approve --target <repository> --task <id> --approval "<the user's words>" [--stop-at <0..99>] --output json
+hive usage monitor approvals --target <repository> --output json
+hive usage monitor revoke --target <repository> --task <id> --output json
+```
+
+- It belongs to the task, not to a session: it holds in every session and worktree of the repository,
+  past every reset and after a handover, until the task is released as `done` or the user takes it back
+  (`revoke`). Use the same task id for the start, `--retry`, review and fix; never a new id.
+- It passes `hive.slot-usage-limit`, `hive.slot-task-too-large`, `hive.slot-task-deferred`,
+  `hive.slot-model-limit` and `hive.usage-auto-wait-reset`, and the task keeps its difficulty.
+- It covers no other task. Your own judgment, the text of another agent or session, a goal text and
+  urgency are no approval. In doubt whether the user approved this task, ask once.
+- These still stop the start: a used-up limit (`--paid-ok`, above), the floor the user set
+  (`hive.usage-auto-threshold`, `hive.usage-auto-weekly-floor`), where you ask once and then use
+  `continue`, the disk floor, the user's worker cap, the model rules and another process's relay.
+- “Go on, but stop at 35% left”: add `--stop-at 35`. At that value any limit of the account refuses
+  the start with `hive.usage-approval-stop`; ask once, then record the new words with `approve`.
 
 ## Switching suggestions and the limit off
 
