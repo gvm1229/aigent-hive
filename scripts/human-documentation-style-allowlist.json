@@ -1336,5 +1336,29 @@
     "line": 33,
     "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
     "text_sha256": "9d1a38909a660b3d39a1e5dc13b6610fb9fa53f729abce101860a65747dd3cc1"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 42,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "9990d80e8b55580f9e501f78ddc440284dff41d0cf1461f67617c11c7754c812"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 49,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "ea3018bed03ed2f24557dfe212d2e132c2a3e1839a9aec7db0d1153ff3db7e09"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 56,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "ab2f0518a21e1214726eacfe2378396575244d1bc16b7b78ed1af7f22ff16df9"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 63,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "57619ae3f5babace2e6d4b1eebef41ac0303fc5bea25ae2e4de1d499c651c3f5"
   }
 ]
