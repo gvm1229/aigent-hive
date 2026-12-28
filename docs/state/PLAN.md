@@ -38,7 +38,7 @@
 
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
-| [0.17.0-trusted-workflow.md](../plans/active/0.17.0-trusted-workflow.md) | `OV170-417,431–440` | 믿고 맡기기 |
+| [0.17.0-trusted-workflow.md](../plans/active/0.17.0-trusted-workflow.md) | `OV170-417,431–440,460` | 믿고 맡기기 |
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027,053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019,064,270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023,367` | 자율 진행·정리 Skill·브라우저 |
@@ -49,7 +49,7 @@
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204,229–236,238–239,359` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228,241,305,307,362` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105,110,113–117,248,252,260,351,354,357–358,376,394` | 갱신 실패 안내·계획 밖 작업 등록 |
-| [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108,242,426–427` | 전역 지식 오염 방지·고정 규칙 전달·질문 규칙 |
+| [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108,242,426–427,459` | 전역 지식 오염 방지·고정 규칙 전달·질문 규칙 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112,377,416,418` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152,182,233,237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153,157–159,161–164,174,183–184,187–188,191–194,197,244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |

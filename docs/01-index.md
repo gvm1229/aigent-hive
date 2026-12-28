@@ -77,6 +77,7 @@ current catalog.
 | --- | --- |
 | [Guide 안내](guides/README.md) | Guide MOC |
 | [믿고 맡기기 안내](guides/trusted-workflow.md) | 처음 보는 사용자용: 작업 방식·앱별 시작·기다림·Discord·분담 |
+| [0.17.0 시험판 40 뒤 확인](guides/0.17.0-test40-checks.md) | 외부 증거를 기다리는 항목의 확인 순서와 담당 |
 | [Development](guides/development.md) | Dependency·build·test |
 | [Test lanes](guides/test-lanes.md) | Python 대장·실행 lane·fixture 경계 |
 | [CI 구성과 속도](guides/ci-pipeline.md) | 변경 분류·병합 관문·캐시·실행기 미할당 재실행 |
