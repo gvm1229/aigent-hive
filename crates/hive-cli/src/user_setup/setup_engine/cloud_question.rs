@@ -12,7 +12,7 @@
 //! cloud answers. The state is read again under the lock afterwards.
 
 use super::terminal::{Reply, Terminal};
-use super::{catalog, messages, update};
+use super::{catalog, messages, update, work_style_question};
 use crate::project_upgrade::is_older_package;
 use crate::user_install::setup_lock;
 use crate::user_setup::{
@@ -49,7 +49,9 @@ fn record(root: &Path) -> Result<Option<CloudCopyQuestion>, SetupError> {
 
 /// Whether the question would be asked now. Reads only; anything unreadable means no.
 fn is_due(root: &Path, package: &str) -> bool {
-    record(root).is_ok_and(|record| is_open(record.as_ref(), package))
+    // One new question at a time: the work style comes first (OV170-437).
+    !work_style_question::is_open(root)
+        && record(root).is_ok_and(|record| is_open(record.as_ref(), package))
         && knowledge::cloud_copy_possible(root)
         && !crate::upgrade::first_run::unfinished(root)
 }
@@ -136,7 +138,7 @@ pub(in crate::user_setup) fn ended(root: &Path) {
     });
 }
 
-fn catalog_question(id: &str) -> Result<Question, SetupError> {
+pub(super) fn catalog_question(id: &str) -> Result<Question, SetupError> {
     catalog()?
         .questions
         .into_iter()
@@ -188,7 +190,7 @@ fn start(root: &Path, answer: CloudCopyAnswer, service: &str) -> (bool, String) 
     knowledge::start_cloud_copy(root, service, answer == CloudCopyAnswer::OtherComputer)
 }
 
-/// The last step of `hive update`: everything else is finished, reported and unlocked, and the
+/// The last step of `hive update`, with at most one new question: everything else is finished, reported and unlocked, and the
 /// exit code is decided. So neither an error nor a panic in here can change the update.
 pub(in crate::user_setup) fn after_update(arguments: &[String]) {
     let Some(root) = update::terminal_root(arguments) else {
@@ -200,7 +202,11 @@ pub(in crate::user_setup) fn after_update(arguments: &[String]) {
             writer: io::stderr().lock(),
             language: messages::language_at(&root, None),
         };
-        let _ = ask(&root, PACKAGE, &mut terminal, &mut start);
+        if let Ok(false) =
+            work_style_question::ask(&root, &mut terminal, &mut work_style_question::apply)
+        {
+            let _ = ask(&root, PACKAGE, &mut terminal, &mut start);
+        }
     });
 }
 
@@ -502,7 +508,11 @@ fn run(request: &Request, package: &str) -> Result<ActionResult, SetupError> {
 }
 
 /// A question an agent can pass on as it is, with the command of every answer.
-fn question_value(question: &Question, ko: bool, command: impl Fn(&str) -> String) -> Value {
+pub(super) fn question_value(
+    question: &Question,
+    ko: bool,
+    command: impl Fn(&str) -> String,
+) -> Value {
     let choices: Vec<_> = question
         .options
         .iter()

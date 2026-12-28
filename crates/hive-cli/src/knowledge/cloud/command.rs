@@ -1605,6 +1605,18 @@ pub(crate) fn copy_possible(user_root: &Path) -> bool {
         })
 }
 
+/// Whether the cloud copy this computer is connected to holds a value of the setting `key`, as
+/// of the last sync. The user chose it on some computer (OV170-437). Reads only.
+pub(crate) fn setting_shared(user_root: &Path, key: &str) -> bool {
+    let records = Records::new(user_root);
+    records.connected()
+        && crate::user_setup::operational_wiki_preferences(user_root)
+            .ok()
+            .and_then(|wiki| wiki.cloud)
+            .and_then(|cloud| records.settings(&cloud))
+            .is_some_and(|state| state.holds(key))
+}
+
 /// The answer that setup still has to act on: the user wants the knowledge of another computer
 /// and this one is not connected yet.
 pub(crate) fn pending_join(user_root: &Path) -> Option<JoinAnswer> {

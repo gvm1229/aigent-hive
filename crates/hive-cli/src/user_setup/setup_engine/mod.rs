@@ -21,7 +21,8 @@ pub(in crate::user_setup) mod monitor_start;
 mod monitor_stop;
 mod project;
 pub(in crate::user_setup) mod vector_choice;
-pub(in crate::user_setup) use cloud_question::after_update as ask_cloud_copy_after_update;
+pub(in crate::user_setup) mod work_style_question;
+pub(in crate::user_setup) use cloud_question::after_update as ask_after_update;
 #[cfg(test)]
 pub(in crate::user_setup) use file_input::FileOptions;
 pub(in crate::user_setup) use file_input::{execute as execute_file, file_options};

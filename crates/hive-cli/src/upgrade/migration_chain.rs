@@ -76,7 +76,7 @@ const LINKS: [Link; 5] = [
 
 /// Adjacent versions `(kind, from)` that no rewrite joins: both stay as written and this Hive
 /// reads each (`schema_corpus`). The reason says why.
-const KEPT_AS_WRITTEN: [(&str, u64, &str); 5] = [
+const KEPT_AS_WRITTEN: [(&str, u64, &str); 6] = [
     (
         "user-setup",
         1,
@@ -86,6 +86,11 @@ const KEPT_AS_WRITTEN: [(&str, u64, &str); 5] = [
         "roster",
         0,
         "no writer adds schema_version to an existing roster; the [gods] rename (link above) keeps v0 and v0 reads as the same format",
+    ),
+    (
+        "user-feature-answers",
+        2,
+        "no command rewrites a v2 file by itself; it becomes v3 only when the work style question is written down (OV170-437), and until then an older Hive goes on reading it",
     ),
     (
         "knowledge-claim",

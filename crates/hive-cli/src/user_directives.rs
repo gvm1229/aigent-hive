@@ -159,6 +159,19 @@ pub(crate) fn work_style_line(
     format!("- {name} `{}`: {how} {change}\n", style.as_str())
 }
 
+/// The line that carries the work style question to an app without a session start hook, while
+/// nobody answered it (OV170-437). It takes the place of [`work_style_line`].
+pub(crate) fn work_style_ask_line(language: UserDirectiveLanguage) -> &'static str {
+    match language {
+        UserDirectiveLanguage::En => {
+            "- Before the first task, if the user can answer: run `hive setup feature claim --id work-style --output json` and follow it.\n"
+        }
+        UserDirectiveLanguage::Ko => {
+            "- 첫 작업 전, 사용자가 답할 수 있으면 `hive setup feature claim --id work-style --output json` 실행 후 따름.\n"
+        }
+    }
+}
+
 /// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
 /// Rule 1 names the backup folder the user chose (OV170-109); the default keeps the words.
 pub(crate) fn workspace_block(
