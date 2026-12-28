@@ -23,7 +23,7 @@ pub(crate) fn decorate(
     notice["display_prefix"] = prefix.clone().into();
     notice["announcement"] = announcement.clone().into();
     if !crate::display_options::quiet() {
-        eprintln!("{prefix} {announcement}");
+        errln!("{prefix} {announcement}");
     }
     Ok(())
 }
@@ -69,7 +69,7 @@ pub(crate) fn run_alias(sub_function: &SubFunction, args: &[String]) -> std::pro
             .and_then(|user| PinnedTarget::open_usage(&user).ok())
             .and_then(|root| load_operational_config(root.target_dir()).ok().flatten())
             .is_some_and(|config| config.interface_language == InterfaceLanguage::Ko);
-        eprintln!(
+        errln!(
             "{} {}",
             owner.prefix(),
             transfer_notice(&args[0], owner, korean)
@@ -81,7 +81,7 @@ pub(crate) fn run_alias(sub_function: &SubFunction, args: &[String]) -> std::pro
             if !crate::human_output::machine() {
                 return crate::human_output::error(&error);
             }
-            eprintln!("{} {error}", sub_function.prefix());
+            errln!("{} {error}", sub_function.prefix());
             return std::process::ExitCode::from(2);
         }
     };
@@ -99,7 +99,7 @@ pub(crate) fn run_alias(sub_function: &SubFunction, args: &[String]) -> std::pro
             if !crate::human_output::machine() {
                 return crate::human_output::error(&error);
             }
-            eprintln!("{error}");
+            errln!("{error}");
             std::process::ExitCode::from(2)
         }
     }

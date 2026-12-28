@@ -225,6 +225,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // Parses nothing: it reads Codex's answer about Hive's hooks.
     (&["codex_hook_trust.rs", "codex_hook_trust_tests.rs"], &[], &[]),
     (&["summon.rs"], &["summon"], &[]),
+    // Parses nothing: all output of the program goes through it.
+    (&["console.rs"], &[], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.
     (&["usage.rs", "usage"], &[], &["--all-accounts", "--format", "--json-only", "--provider",

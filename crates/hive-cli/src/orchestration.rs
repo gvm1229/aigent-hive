@@ -205,7 +205,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             .iter()
             .any(|argument| argument == "--help" || argument == "-h")
     {
-        print!("{ORCHESTRATION_USAGE}");
+        out!("{ORCHESTRATION_USAGE}");
         return ExitCode::SUCCESS;
     }
     let action = action_name(arguments.first().map_or("", String::as_str));

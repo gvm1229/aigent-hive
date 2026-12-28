@@ -20,6 +20,7 @@ mod old_owner;
 #[cfg(feature = "test-programs")]
 pub use old_owner::list_other_programs;
 use old_owner::Owner;
+pub use old_owner::{know_own_monitor, OwnMonitor};
 
 const MARKER: &[u8] = b"schema_version=2\n";
 /// Markers whose owner holds no kernel lock and names no process: earlier Hive versions, and the
@@ -644,7 +645,9 @@ mod tests {
         let message = refusal(acquire(&dir, &rules(&look, Duration::ZERO)));
         assert!(message.contains("which waits until"), "{message}");
         assert_eq!(marker(root.path()), LEGACY[0]);
-        let mut rules = rules(&look, Duration::from_millis(100));
+        // Longer than `LOOK_EVERY`, as in the product: a slow computer looks just before the end
+        // of the wait and must still get its next look.
+        let mut rules = rules(&look, LOCK_TIMEOUT);
         rules.wait = Duration::from_millis(500);
         rules.tell = Some(|_| {});
         let started = Instant::now();

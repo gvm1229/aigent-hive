@@ -1,5 +1,6 @@
 //! Exercise the actual build parser and its compiled inclusion boundary.
-#[allow(dead_code)]
+// A build script prints its orders to Cargo.
+#[allow(dead_code, clippy::print_stdout)]
 #[path = "../build.rs"]
 mod build_script;
 
