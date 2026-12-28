@@ -43,9 +43,9 @@ const MOVED: &str = "zz-hive-moved";
 const FROM: &str = "zz-hive-from-";
 /// The folder that used this collection last, as a digest of its path.
 const FOLDER: &str = "zz-hive-folder-";
-/// The user once called the folder here another project, or took it out of one. From then on
-/// evidence alone connects it in no cloud, until the user says that it is the same as some project.
-/// It names no project, connects nothing and moves nothing.
+/// The user once called the folder here another project, or took it out of one. From then on only
+/// answers connect it, in every cloud. "The same" is about one project, so it takes nothing back.
+/// The mark names no project, connects nothing and moves nothing.
 const CAREFUL: &str = "zz-hive-careful";
 /// The cloud that the marks of this record are about, as a digest. Only [`HERE`],
 /// [`ELSEWHERE`], [`FOLDER`] and [`CAREFUL`] say nothing about a cloud.
@@ -751,17 +751,7 @@ pub fn state(registry: &mut CollectionRegistry, own: &str, other: &str, answer: 
     {
         let mut links = ProjectLinks::of(record);
         links.say(other, answer, before);
-        links.careful = answer != ProjectAnswer::Same;
-        links.write(record);
-    }
-}
-
-/// The user said that the folder of `own` belongs to its project, so evidence counts again.
-pub fn trust(registry: &mut CollectionRegistry, own: &str) {
-    let mut records = registry.collections.iter_mut();
-    if let Some(record) = records.find(|record| record.collection_id == own) {
-        let mut links = ProjectLinks::of(record);
-        links.careful = false;
+        links.careful |= answer != ProjectAnswer::Same;
         links.write(record);
     }
 }

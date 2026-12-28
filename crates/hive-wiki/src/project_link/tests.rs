@@ -303,9 +303,11 @@ fn a_careful_folder_is_only_connected_by_an_answer() {
         enter_cloud(&mut registry, &cloud.repeat(64), &mut saved);
         assert!(ProjectLinks::of(&registry.collections[0]).careful);
     }
-    let id = registry.collections[0].collection_id.clone();
-    trust(&mut registry, &id);
-    assert!(!ProjectLinks::of(&registry.collections[0]).careful);
+    // "The same" is about one project and takes nothing back.
+    registry.collections.push(stranger);
+    let ids = [0, 1].map(|at: usize| registry.collections[at].collection_id.clone());
+    state(&mut registry, &ids[0], &ids[1], ProjectAnswer::Same);
+    assert!(ProjectLinks::of(&registry.collections[0]).careful);
 }
 
 /// The number of comparisons grows with the projects, not with their square.

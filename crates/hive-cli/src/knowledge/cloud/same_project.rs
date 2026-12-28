@@ -21,8 +21,8 @@ use hive_wiki::collection::{
     CollectionKind, CollectionRecord, CollectionRegistry, CollectionState,
 };
 use hive_wiki::project_link::{
-    claim_id_in, enter_cloud, listed_projects, trust, CloudProjects, ConfirmedProject,
-    ProjectAnswer, ProjectEvidence, ProjectIndex, ProjectLinks, ProjectRelation,
+    claim_id_in, enter_cloud, listed_projects, CloudProjects, ConfirmedProject, ProjectAnswer,
+    ProjectEvidence, ProjectIndex, ProjectLinks, ProjectRelation,
 };
 use hive_wiki::rag::{is_retired, RagVisibility};
 use hive_wiki::shared::{usable_registered_root, ProjectRegistry};
@@ -445,7 +445,6 @@ pub(super) fn connect(
     let mut changed = set_aside(job, &store, state, here)?;
     changed |= follow(&store, state)?;
     let mut moves = mapped(job, &store.load_registry()?)?;
-    let by_hand = moves.clone();
     let overview = Overview::read(&store)?;
     let known = Projects::new(&overview.registry, state);
     for id in overview.here.keys() {
@@ -482,9 +481,6 @@ pub(super) fn connect(
             continue;
         }
         here.doubt(cloud, from);
-        if by_hand.contains(&(from.clone(), to.clone())) {
-            store.update_project_links(|registry| trust(registry, to))?;
-        }
         // A project mapped by hand was read under the collection the user chose.
         let read = here.projects.evidence.remove(from);
         if let Some(read) = here.projects.evidence.get(to).cloned().or(read) {
@@ -1053,14 +1049,6 @@ pub(super) fn settle(
         store.update_project_links(|registry| {
             hive_wiki::project_link::state(registry, &found.own, &found.other, answer);
         })?;
-        if same {
-            // It says its address again, which is no change of the folder.
-            let links = overview
-                .find(&found.own)
-                .map_or_else(ProjectLinks::default, ProjectLinks::of);
-            here.confirm(cloud, &found.own, &links);
-            here.save(job, Some(cloud))?;
-        }
     } else if same {
         let cloud_record = state
             .records
@@ -1069,19 +1057,11 @@ pub(super) fn settle(
         let mut links = overview
             .find(&found.own)
             .map_or_else(ProjectLinks::default, ProjectLinks::of);
-        let mut others = false;
         if let Some(record) = cloud_record {
-            let there = ProjectLinks::from_aliases(&record.aliases);
-            others = !here.projects.others(&there).is_empty();
-            links.hear_left(&there);
+            links.hear_left(&ProjectLinks::from_aliases(&record.aliases));
         }
         here.confirm(cloud, &found.own, &links);
         here.save(job, Some(cloud))?;
-        // Without a folder of another computer it is only a copy of this very project that somebody
-        // brought. Then the answer says nothing about the projects this folder was kept apart from.
-        if others {
-            store.update_project_links(|registry| trust(registry, &found.own))?;
-        }
     } else {
         leave(
             job,

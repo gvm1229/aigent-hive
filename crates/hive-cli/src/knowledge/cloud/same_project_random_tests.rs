@@ -631,13 +631,7 @@ impl World {
         self.say(&format!(
             "computer {computer}: folder {mine} and {others:?} are the same: {same}"
         ));
-        // A copy that no folder of another computer belongs to is no other project.
-        let member = self.member(mine);
-        let records = self.records(self.clouds[computer]);
-        let stranger = records
-            .get(&other)
-            .is_some_and(|links| links.members.keys().any(|one| *one != member));
-        self.folders[mine].careful = !same || self.folders[mine].careful && !stranger;
+        self.folders[mine].careful |= !same;
         if same {
             let meant = |at: &usize| *at == mine || all.contains(at) || others.contains(at);
             self.cuts

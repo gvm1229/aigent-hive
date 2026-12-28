@@ -149,6 +149,7 @@ impl Computer {
     }
 
     /// The open question, answered: `true` for the same project.
+    #[track_caller]
     fn answer(&mut self, same: bool) {
         let screen = self.run("conflicts");
         assert_eq!(
@@ -156,9 +157,13 @@ impl Computer {
             "{}",
             screen.message
         );
-        assert!(screen
-            .message
-            .contains("the same one you use on another computer"));
+        assert!(
+            screen
+                .message
+                .contains("the same one you use on another computer"),
+            "{}",
+            screen.message
+        );
         assert_eq!(choices(&screen).len(), 3);
         let done = self.choose(&screen, usize::from(!same));
         assert_eq!(done.code, "hive.cloud-conflict-settled", "{}", done.message);

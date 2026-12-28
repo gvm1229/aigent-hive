@@ -437,17 +437,61 @@ fn a_separation_is_not_undone_by_another_cloud() {
             .registry()
             .iter()
             .any(|record| hive_wiki::project_link::ProjectLinks::of(record).careful);
-        assert_eq!(careful, !same);
-        // After "the same" the address counts again, in every cloud.
-        if same {
-            let third = another_cloud();
-            go_to(&mut two, &third);
-            go_to(&mut one, &third);
-            exchange(&mut one, &mut two);
-            assert_eq!(one.facts(&here), two.facts(&there));
-            assert!(!one.questions() && !two.questions());
-        }
+        // "The same" connects this one project and takes nothing back.
+        assert!(careful);
     }
+}
+
+/// "The same" about one project says nothing about the one the folder was kept apart from.
+#[test]
+fn an_answer_about_one_project_lets_no_other_one_in() {
+    let (mut one, here, mut two, there) = joined();
+    let line = format!("separate --target {} --confirm yes", there.display());
+    assert_eq!(two.run(&line).code, "hive.cloud-separated");
+    exchange(&mut one, &mut two);
+    let mut three = another_cloud();
+    let third = clone(&three, &here, "third", Some(APP));
+    three.set_up(&third);
+    three.note(&third, "third.tool", "The third one uses gazelle");
+    three.settle_down();
+    go_to(&mut two, &three);
+    two.answer(true);
+    exchange(&mut two, &mut three);
+    assert!(two.finds(&there, "gazelle") && three.finds(&third, "armadillo"));
+    assert!(!two.questions() && !three.questions());
+
+    // The first project shows up, with the same address as both.
+    one.note(&here, "late.one", "Late one uses pelican");
+    go_to(&mut one, &three);
+    // Its old copy of the facts that moved on with the other two goes away.
+    let mut screen = one.run("conflicts");
+    while screen.message.contains("was deleted on another computer") {
+        let delete = choices(&screen).iter().position(|choice| {
+            let command = choice.as_deref();
+            command.is_some_and(|command| command.contains("--answer cloud"))
+        });
+        one.choose(&screen, delete.unwrap());
+        screen = one.run("conflicts");
+    }
+    // The copy of its own project that came before.
+    one.answer(true);
+    for _ in 0..2 {
+        exchange(&mut one, &mut two);
+        three.settle_down();
+    }
+    assert!(!one.finds(&here, "gazelle") && !one.finds(&here, "armadillo"));
+    assert!(!two.finds(&there, "pelican") && !three.finds(&third, "pelican"));
+    assert!(one.questions() && two.questions());
+    assert!(two.finds(&there, "gazelle"));
+    // A no keeps the two connected ones together.
+    two.answer(false);
+    for _ in 0..2 {
+        exchange(&mut one, &mut two);
+        three.settle_down();
+    }
+    assert!(!one.finds(&here, "gazelle") && !two.finds(&there, "pelican"));
+    assert!(two.finds(&there, "gazelle") && three.finds(&third, "armadillo"));
+    assert!(!one.questions() && !two.questions() && !three.questions());
 }
 
 /// "Another project" as the answer to a question counts in the same way.

@@ -230,7 +230,7 @@ The answer applies to every connected computer.
 - When the address or the history of a shared folder changes, Hive stops sharing and asks once whether it is still the same project
 - The repository address is neither stored nor sent. Hive compares fingerprints only
 - Connections and answers count only for the cloud you use now. With another cloud Hive checks again and asks once for every project that is not certain. When you return to the first cloud, your earlier answers count again
-- A folder you called another project, or separated, is never connected by its address alone, in any cloud. Hive asks. After you answer "the same project", the address counts again
+- A folder you called another project, or separated, is never connected by its address alone, in any cloud. Hive always asks. The answer "the same project" counts only for that one project
 
 If two different projects were connected by mistake, run `hive knowledge cloud separate --target <project folder>` on the computer whose folder should leave. Hive shows first what goes where, and after your answer it makes a backup and separates them.
 
