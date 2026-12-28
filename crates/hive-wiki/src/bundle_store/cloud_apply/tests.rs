@@ -1634,3 +1634,58 @@ fn a_replacement_that_is_marked_counts_as_here() {
     let here = fs::read_to_string(second.root.path().join(&old.locator)).expect("claim");
     assert!(here.contains("status: superseded"), "{here}");
 }
+
+/// Moved and marked claims are no deletions, so many of them do not stop the sync.
+#[test]
+fn moving_many_marked_claims_is_no_mass_deletion() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    let facts = "0123456789ab"
+        .chars()
+        .map(|id| (id, global(id, &format!("Fact {id}."))))
+        .collect::<Vec<_>>();
+    for (_, fact) in &facts {
+        computer.write_claim(fact);
+    }
+    computer.sync(&mut cloud);
+    for (id, fact) in &facts {
+        fs::remove_file(computer.root.path().join(&fact.locator)).expect("move away");
+        computer.write_claim(&marked_claim(&project_id(), *id, &fact.normalized_fact));
+    }
+    let outcome = computer.sync(&mut cloud);
+    assert!(!outcome.mass_delete);
+    assert_eq!(outcome.uploads, Vec::new());
+}
+
+/// Either link of a replacement alone takes the mark along.
+#[test]
+fn marking_follows_each_replacement_link_by_itself() {
+    let computer = Computer::new();
+    let superseded = global('a', "Named by its successor only.");
+    let mut deprecated = global('b', "Names its successor only.");
+    let mut chosen = global('c', "The current way.");
+    chosen.supersedes.push(superseded.claim_id.clone());
+    chosen.digest = claim_digest(&chosen);
+    deprecated.lifetime = Some(ClaimLifetime {
+        deprecated: Some(ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "replaced".to_owned(),
+            replaced_by: Some(chosen.claim_id.clone()),
+        }),
+        ..ClaimLifetime::default()
+    });
+    deprecated.digest = claim_digest(&deprecated);
+    for claim in [&superseded, &deprecated, &chosen] {
+        computer.write_claim(claim);
+    }
+    RagStore::open(computer.root.path())
+        .expect("open store")
+        .keep_here_with_history(&BTreeSet::from([chosen.claim_id.clone()]), &BTreeSet::new())
+        .expect("mark");
+    for claim in [&superseded, &deprecated] {
+        let text = fs::read_to_string(computer.root.path().join(&claim.locator)).expect("claim");
+        assert!(text.contains("keep_here"), "{text}");
+    }
+}
