@@ -131,6 +131,7 @@ pub enum ProjectAnswer {
 
 /// The reserved aliases of one collection record.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // Each one is a separate mark of the record.
 pub struct ProjectLinks {
     /// The computers with a folder of this project.
     pub members: BTreeMap<String, ProjectEvidence>,
