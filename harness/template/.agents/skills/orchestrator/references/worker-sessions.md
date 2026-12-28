@@ -241,7 +241,8 @@ commanders; this order of steps. No secret. The file is a record, never an appro
    for `"self"`.
 3. The new session reads the file and, in this same first turn, starts its own guide session
    `> USER HERE <` as its side session: the app allows that only while it works on the brief you gave it,
-   so the brief names it. The new guide session reads the ledger, reports every open line it took over
+   so the brief names it. It then checks the title with `get_session`, because the app can change the
+   brackets, and corrects it with `set_session_title`. The new guide session reads the ledger, reports every open line it took over
    and asks the user nothing yet. Then the new session sends you "read" with its first three tasks.
 4. Answer "handed over" with everything that changed since the file. From then on you merge, push,
    start and record nothing.
