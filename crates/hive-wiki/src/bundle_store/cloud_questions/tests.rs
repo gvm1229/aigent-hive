@@ -19,8 +19,7 @@ fn ask(computer: &Computer, arrived: &BTreeSet<String>) -> Vec<CloudQuestion> {
 fn answer(computer: &mut Computer, cloud: &mut Cloud, question: &CloudQuestion, by: CloudAnswer) {
     let decisions = cloud_decisions(question, by);
     if decisions.is_empty() {
-        settle_same_topic(computer.root.path(), question, by, &Default::default())
-            .expect("settled");
+        settle_same_topic(computer.root.path(), question, by, &BTreeSet::new()).expect("settled");
         computer.sync(cloud);
     } else {
         computer.sync_with(cloud, &decisions, CloudPolicy::default());
@@ -107,15 +106,9 @@ fn the_same_answer_on_two_computers_ends_without_a_second_question() {
         sync(&mut first, &mut cloud, &mut first_new);
         let (mine, theirs) = (ask(&first, &first_new), ask(&second, &second_new));
         assert_eq!((mine.len(), theirs.len()), (1, 1));
-        settle_same_topic(first.root.path(), &mine[0], by_first, &Default::default())
-            .expect("first");
-        settle_same_topic(
-            second.root.path(),
-            &theirs[0],
-            by_second,
-            &Default::default(),
-        )
-        .expect("second");
+        settle_same_topic(first.root.path(), &mine[0], by_first, &BTreeSet::new()).expect("first");
+        settle_same_topic(second.root.path(), &theirs[0], by_second, &BTreeSet::new())
+            .expect("second");
         for _ in 0..2 {
             sync(&mut first, &mut cloud, &mut first_new);
             sync(&mut second, &mut cloud, &mut second_new);
@@ -317,5 +310,5 @@ fn nothing_is_asked_about_a_marked_claim() {
     assert_eq!(ask(&computer, &BTreeSet::new()).len(), 1);
     crate::rag::set_kept_here(&mut fact, true);
     computer.write_claim(&fact);
-    assert!(ask(&computer, &BTreeSet::new()).is_empty());
+    assert_eq!(ask(&computer, &BTreeSet::new()).len(), 0);
 }

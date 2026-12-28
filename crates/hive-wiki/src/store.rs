@@ -7950,7 +7950,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn a_rescanned_claim_keeps_its_mark() {
-        let (temporary, store) = store();
+        let (_temporary, store) = store();
         let scanned = tempfile::tempdir().expect("scanned root");
         let registration = store
             .register_collection(registration(scanned.path(), "incremental-inventory"))
@@ -7995,17 +7995,11 @@ mod tests {
             .filter(|claim| claim.collection_id == collection_id)
             .map(|claim| (claim.claim_key.clone(), claim.clone()))
             .collect::<BTreeMap<_, _>>();
-        let prior_keep = before_by_key.get("scan.keep").expect("prior keep");
-        let prior_moved = before_by_key.get("scan.moved").expect("prior moved");
-        let prior_deleted = before_by_key.get("scan.deleted").expect("prior deleted");
         let ids = before_by_key
             .values()
             .map(|claim| claim.claim_id.clone())
             .collect();
         store.set_keep_here(&ids, true).expect("mark");
-        let keep_bytes = std::fs::read(temporary.path().join(&prior_keep.locator))
-            .expect("prior unchanged claim bytes");
-
         let after = scan_inventory(&[
             ("docs/keep.md", b"stable evidence\n"),
             ("docs/new.md", b"movable evidence\n"),
@@ -8172,7 +8166,7 @@ mod tests {
             )
             .expect("repeat");
         assert!(crate::rag::is_kept_here(&again.promoted_claim));
-        assert!(!again.store.changed_paths.is_empty());
+        assert_ne!(again.store.changed_paths.len(), 0);
     }
 
     #[test]

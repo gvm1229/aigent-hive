@@ -1461,7 +1461,7 @@ fn a_marked_claim_the_cloud_has_stays_as_it_is() {
         },
     );
     let outcome = first.sync(&mut cloud);
-    assert!(outcome.uploads.is_empty());
+    assert_eq!(outcome.uploads, []);
     assert_eq!(cloud.live(), before);
     assert!(first.state.deferred.is_empty() && first.state.conflicts.is_empty());
 }

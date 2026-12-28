@@ -1026,6 +1026,7 @@ fn run_auto(job: &Job<'_>, switch: &str) -> Result<KnowledgeResult, Stop> {
 }
 
 /// Reads only this computer: no program starts and nothing goes over the network.
+#[allow(clippy::too_many_lines)] // One screen, line by line.
 fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
     let cloud = job.saved()?;
     let ko = job.language == InterfaceLanguage::Ko;
@@ -1096,14 +1097,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         .map_or_else(Vec::new, |cloud| job.records.computers(cloud));
     let held = cloud.as_ref().map_or(0, |cloud| held(job, cloud));
     lines.extend(sharing(job, &list, own.unwrap_or_default(), held));
-    let marked = marked(job);
-    if marked > 0 {
-        lines.push(if ko {
-            format!("- 이 컴퓨터에만 두기로 표시한 지식: {marked}개. 하나씩 풀려면 `hive knowledge cloud keep-here --claim <번호> --answer no`")
-        } else {
-            format!("- Knowledge marked to stay only here: {marked}. To remove one mark, run `hive knowledge cloud keep-here --claim <id> --answer no`")
-        });
-    }
+    lines.extend(marked_line(job));
     let (information, marks_to_send, marks_received) =
         kept_here_lines(job, cloud.as_ref(), connection.as_ref(), &notes, &mut lines);
     let problems = problem_lines(job, &notes, started, &mut lines);
@@ -1127,7 +1121,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "computer_id": own,
         "computers": list,
         "held": held,
-        "kept_here": marked,
+        "kept_here": marked(job),
     });
     Ok(done(
         STATUS,
@@ -1244,6 +1238,17 @@ fn marked(job: &Job<'_>) -> usize {
                 .filter(|claim| is_kept_here(claim) && !is_retired(claim))
                 .count()
         })
+}
+
+/// The line of `status` about the marked knowledge, when there is some.
+fn marked_line(job: &Job<'_>) -> Option<String> {
+    let marked = marked(job);
+    let text = if job.language == InterfaceLanguage::Ko {
+        format!("- 이 컴퓨터에만 두기로 표시한 지식: {marked}개. 하나씩 풀려면 `hive knowledge cloud keep-here --claim <번호> --answer no`")
+    } else {
+        format!("- Knowledge marked to stay only here: {marked}. To remove one mark, run `hive knowledge cloud keep-here --claim <id> --answer no`")
+    };
+    (marked > 0).then_some(text)
 }
 
 /// For `status`: the knowledge that stays only here.
