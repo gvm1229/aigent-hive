@@ -9,7 +9,7 @@ summary: "0.10.0 adds an explicit adversarial-judge step that prepares a clean-c
 tags: [judge, skills, v0-10]
 aliases: ["Adversarial review"]
 sources:
-  - "repo:crates/hive-cli/src/judge.rs#sha256:7b92e2d4323724bbb454fe7fdb4e2e7036bc3b7d5d90654a1b6ac9e25d7ad719"
+  - "repo:crates/hive-cli/src/judge.rs#sha256:400bb1aac0d2fec85cda614c2a80c71928c1eb3747d9815fcb4357228c24ca12"
   - "repo:docs/archive/plans/adversarial-judge-0.10.0.md#sha256:952b369d86a293d96c61f200379fac63590d70e66600bb6d43aea65bf4a130b8"
   - "repo:docs/decisions/ADR-0020-0.10.0-product-scope.md#sha256:ad9cb8515b898f2af4e7f196fcb5e9d147dede8f61b35df7987a79de511eaf56"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
@@ -22,7 +22,8 @@ status: active
 
 # Adversarial Judge Skill
 
-`adversarial-judge` prepares a clean-context request and provider-neutral dispatch envelope. The
+The `advisor` Skill (adversarial mode, formerly the `adversarial-judge` Skill) prepares a
+clean-context request and provider-neutral dispatch envelope. The
 active host launches the separate Judge. Read-only `hive judge receipt` binds the host launch and
 result to the exact package, assignment, slot, Judge identity, model, effort, and verdict digest.
 Findings remain diagnostic until the existing authenticated quorum authorizes acceptance. Hive
