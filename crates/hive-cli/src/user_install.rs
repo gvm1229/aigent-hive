@@ -900,7 +900,7 @@ pub(crate) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| error.message().to_owned())
 }
 
-const USER_UNINSTALL_USAGE: &str = "\
+pub(crate) const USER_UNINSTALL_USAGE: &str = "\
 Remove the user-scope Aigent Hive installation while preserving saved preferences and knowledge.
 
 USAGE:

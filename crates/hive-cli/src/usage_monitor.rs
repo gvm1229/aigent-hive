@@ -52,7 +52,8 @@ const CONFIG: &str = ".hive/runtime/usage-monitor/config.json";
 const STATE: &str = ".hive/runtime/usage-monitor/state.json";
 const STARTUP: &str = ".hive/runtime/usage-monitor/startup.json";
 
-const HELP: &str = "hive usage monitor preview|enable|disable --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
+pub(crate) const REMINDER_USAGE: &str = reminder::USAGE;
+pub(crate) const HELP: &str = "hive usage monitor preview|enable|disable --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
 
 // Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
 // long-running monitor must ignore instead of failing.

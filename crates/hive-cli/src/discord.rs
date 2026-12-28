@@ -31,7 +31,8 @@ use std::time::Duration;
 const DISCORD_API: &str = "https://discord.com/api/v10";
 const DISCORD_TIMEOUT: Duration = Duration::from_secs(5);
 const DELIVERY_ATTEMPTS: usize = 2;
-const DISCORD_USAGE: &str = "\
+pub(crate) use ask::HELP_EN as ASK_HELP_EN;
+pub(crate) const DISCORD_USAGE: &str = "\
 Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:

@@ -47,7 +47,7 @@ const ASK: &str = "AskDiscordQuestion";
 const WAIT: &str = "WaitDiscordQuestion";
 const ANSWER: &str = "AnswerDiscordQuestion";
 
-const HELP_EN: &str = "\
+pub(crate) const HELP_EN: &str = "\
 Ask one question on Discord and get its answer from an emoji, without a loop.
 
 USAGE:

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
-pub(super) const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 hive usage monitor remind --host claude|codex|antigravity --event PostToolBatch|PostToolUse|PreInvocation --stdin-json [--user-root <dir>]
 hive usage monitor continue --session <id> [--host claude|codex|antigravity] [--paid-ok] [--user-root <dir>] [--output json]
 ";
