@@ -153,6 +153,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Keep,
         "folder workspace choices",
     ),
+    // Shared projects: what was not sent yet and what must stay on this computer.
+    user(
+        ".hive/config/cloud-projects/",
+        PerRecord,
+        Keep,
+        "shared project state",
+    ),
     user(
         ".hive/config/custom-subagents/",
         PerRecord,

@@ -373,6 +373,9 @@ impl RagStore {
         journal: Journal,
         writes: &[(PathBuf, Vec<u8>)],
     ) -> Result<StoreCommit, WikiError> {
+        let mut writes = writes.to_vec();
+        writes.extend(self.shared_project_records(&writes)?);
+        let writes = writes.as_slice();
         crate::left_out::clear_claim_places(
             &self.root,
             writes.iter().map(|(path, _)| path.as_path()),

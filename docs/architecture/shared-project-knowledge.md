@@ -92,22 +92,25 @@
 - 줄의 내용
 
   ```json
-  {"schema_version":1,"n":3,"topic":"deploy.day","text":"배포는 금요일","kind":"decision","status":"user-stated",
-   "visibility":"project-private","scan":null,"tag":"9f2c61d07a3be845","former":["2b90..."],"before":false,"knows":[],
+  {"schema_version":1,"n":3,"text":"<글의 내용 번호>",
+   "statement":{"tag":"9f2c61d07a3be845","fact":{"topic":"deploy.day","text":"배포는 금요일","kind":"decision",
+    "status":"user-stated","visibility":"project-private"}},
+   "former":["2b90..."],
    "ended":{"forgotten":["9f2c61d07a3be845","41d7..."],"<대신한 글의 fact>":["41d7..."]},
    "labels":{"expires_at":{"value":"2026-12-31","id":"c07e5512aa90f3d4","saw":["7b1e..."]}}}
   ```
 
   - `ended`의 이름은 `forgotten`이나 대신한 글의 `fact`. 끝나지 않았으면 `ended` 생략
-  - 남의 글을 끝내기만 한 줄은 `tag`, `topic`, `text`를 생략. 남의 글의 값만 고친 줄도 같으며 `labels`만 보유
+  - 빈 값은 생략. `before`는 `statement` 안, `knows`는 줄에 저장
+  - 남의 글을 끝내기만 한 줄은 `statement`를 생략. 남의 글의 값만 고친 줄도 같으며 `labels`만 보유
   - `scan`: 훑기 지식의 `scan_metadata`. 파일의 위치는 저장소 안의 상대 경로만 허용하고, 아니면 규칙 13 적용. `validate_claim`이 `scan.` 주제에 이 값을 요구하며 이 PC의 427개 가운데 86개가 해당
   - 폴더 경로와 출처의 위치는 전송 제외. 받은 지식의 `provenance`는 "다른 컴퓨터에서 받음"과 줄의 해시
   - 컴퓨터 안의 지식과의 대응: 같은 글의 지식이 여럿이면 하나라도 현재일 때 현재. `supersedes`가 여럿이면 옛 글마다 끝냄 하나. 훑기의 원본이 사라진 지식과 전역으로 옮긴 지식은 `forgotten`. 주제 이름표나 승격 상태만 바뀐 저장은 적음도 끝냄도 아님
-- 컴퓨터 번호: 처음 연결할 때 만든 무작위 값. 클라우드 접속 key와 같은 운영체제의 보관소에 저장
-- `~/.hive/config/cloud-projects.json`: 컴퓨터 번호와, 폴더마다 묶음 번호, 칸 번호, 이름, "내 옛 칸" 목록. 보관소의 컴퓨터 번호와 다르면 다른 컴퓨터에 복사된 폴더라는 뜻이므로 옛 칸 목록을 비우고 새 칸으로 첫 연결부터 시작. key 파일을 쓰는 Linux에서 그 파일까지 복사한 경우는 구별 불가
-- `~/.hive/config/cloud-kept.json`: 이 컴퓨터만의 칸(규칙 13)과 아는 지운 표시(규칙 21)
-- `~/.hive/config/cloud-said.json`: 자기 칸에서 아직 전송이 확인되지 않은 줄. 번호표와 끝낸 번호표를 포함한 완성된 줄이며 지식 저장과 같은 거래에 포함. 같은 줄을 두 번 보내도 결과 동일
-- `~/.hive/runtime/cloud/projects.json`: 모든 칸의 사본과 머리글, 지운 표시, 프로젝트 자료만의 받은 번호, 마지막 화면. 없으면 0부터 다시 수신. 전역 지식의 `last_version`과 분리하므로, 이 기능을 나중에 켠 컴퓨터도 앞서 올라온 줄을 모두 수신
+- 이 컴퓨터의 상태는 프로젝트마다 파일 두 개. 두 파일의 이름은 묶음 번호이며, 파일이 없는 프로젝트는 공유하지 않는 프로젝트
+  - `~/.hive/config/cloud-projects/<묶음>.json`: 잃으면 안 되는 것. 자기 칸의 번호와 머리글, "내 옛 칸"의 머리글, 아직 전송이 확인되지 않은 완성된 줄, 이 컴퓨터만의 칸(규칙 13), 아는 지운 표시(규칙 21). 손상되면 명령을 멈추고 안내
+  - `~/.hive/runtime/cloud/projects/<묶음>.json`: 다시 받을 수 있는 것. 모든 칸의 사본과 머리글, 지운 표시. 없거나 손상되면 규칙 17에 따라 처음부터 다시 수신
+- 두 파일은 지식 파일과 같은 거래로 저장. 저장 도중 꺼지면 일부만 남을 수 있으나, 다음 동기화가 칸과 지식 파일을 다시 일치. 그래서 중단된 저장의 기록(`rag-dirty.json`)에는 지식 파일만 기재
+- 사용자 폴더 전체를 다른 컴퓨터에 복사한 경우: 먼저 동기화한 쪽이 칸을 유지. 다른 쪽은 클라우드의 자기 칸에 모르는 줄이 있으므로 규칙 17에 따라 새 칸으로 계속
 
 ## 독립 점검에서 바뀐 것
 

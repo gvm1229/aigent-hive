@@ -69,18 +69,21 @@ impl Desk {
         columns.receive(&clouds[*cloud], &files, &mut || random(tags))
     }
 
-    fn send(&mut self, pc: usize) {
+    /// Returns what arrived; the computer does not know it yet.
+    fn send(&mut self, pc: usize) -> Shared {
         let (columns, cloud) = &self.pcs[pc];
         let cloud = &mut self.clouds[*cloud];
         let send = columns.to_send(cloud);
         cloud.merge(&send);
         cloud.drop_erased();
+        send
     }
 
     fn sync(&mut self, pc: usize) {
         self.receive(pc);
-        self.send(pc);
-        self.pcs[pc].0.sent();
+        let sent = self.send(pc);
+        self.pcs[pc].0.confirm(&sent);
+        assert!(!self.pcs[pc].0.has_unsent());
     }
 
     fn sync_all(&mut self) {
@@ -585,6 +588,74 @@ fn an_old_copy_of_the_folder_goes_on_in_a_new_column() {
 }
 
 #[test]
+fn what_was_said_again_and_ended_stays_ended_in_a_new_column() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say(0, &x()).unwrap();
+    desk.forget(0, &x()).unwrap();
+    // The cloud still has the first statement, in the column that is given up now.
+    desk.pcs[0].0.lose_copy();
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+}
+
+#[test]
+fn a_command_during_a_transfer_still_waits_to_be_sent() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    let sent = desk.send(0);
+    desk.forget(0, &x()).unwrap();
+    desk.pcs[0].0.confirm(&sent);
+    assert!(desk.pcs[0].0.has_unsent());
+    // Only what was kept as not sent survives this.
+    desk.pcs[0].0.lose_copy();
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+}
+
+#[test]
+fn a_changed_value_remembers_what_its_older_form_saw() {
+    let mut desk = Desk::new(2);
+    let date = |desk: &Desk| {
+        let view = desk.pcs[0].0.view();
+        view[&x().id()].labels[EXPIRES_AT].clone()
+    };
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.label(1, &x(), EXPIRES_AT, "2027-03-01".into());
+    desk.sync_all();
+    desk.label(0, &x(), EXPIRES_AT, "2027-02-01".into());
+    desk.sync_all();
+    desk.rename(1, "elsewhere");
+    desk.sync_all();
+    desk.label(0, &x(), EXPIRES_AT, "2027-01-01".into());
+    desk.rename(1, "app");
+    desk.sync_all();
+    assert_eq!(date(&desk), "2027-01-01");
+}
+
+#[test]
+fn a_ring_keeps_one_of_its_own_facts() {
+    let mut ids = (0..64)
+        .map(|n| fact("a", &n.to_string()))
+        .collect::<Vec<_>>();
+    ids.sort_by_key(Fact::id);
+    // The smallest fact is only replaced by one of the ring; it must not come back instead.
+    let [outside, one, two] = [&ids[0], &ids[1], &ids[2]];
+    let mut desk = Desk::new(2);
+    for said in [outside, one, two] {
+        desk.say(0, said).unwrap();
+    }
+    desk.sync_all();
+    desk.pcs[0].0.end(&outside.id(), Some(&one.id())).unwrap();
+    desk.pcs[0].0.end(&one.id(), Some(&two.id())).unwrap();
+    desk.pcs[1].0.end(&two.id(), Some(&one.id())).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&[&one.text], &[&one.text]]);
+}
+
+#[test]
 fn a_fact_that_left_the_screen_takes_no_command() {
     let mut desk = Desk::new(2);
     desk.say(0, &x()).unwrap();
@@ -634,4 +705,24 @@ fn a_row_keeps_its_form() {
     assert!(serde_json::from_value::<Row>(unknown).is_err());
     let kept = serde_json::to_string(columns).unwrap();
     assert_eq!(serde_json::from_str::<Columns>(&kept).unwrap(), *columns);
+}
+
+#[test]
+fn the_two_files_make_the_same_state_and_one_alone_is_a_lost_copy() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.say(1, &fact("a", "y")).unwrap();
+    desk.sync_all();
+    desk.erase(1, "y");
+    desk.sync_all();
+    desk.say(0, &fact("a", "unsent")).unwrap();
+    desk.say_private(0, &fact("a", "own")).unwrap();
+    let columns = desk.pcs[0].0.clone();
+    let (kept, copy) = columns.parts();
+    let copy = copy.clone();
+    assert_eq!(Columns::from_parts(kept.clone(), Some(copy)), columns);
+    let alone = Columns::from_parts(kept, None);
+    let mut lost = columns;
+    lost.lose_copy();
+    assert_eq!(alone, lost);
 }

@@ -3553,6 +3553,10 @@ fn managed_file_maximum(relative: &Path) -> u64 {
         || relative.starts_with(".agents/work/semantic-graph")
     {
         MAX_DERIVED_INDEX_BYTES
+    } else if relative.starts_with(bundle_store::project_apply::KEPT_FOLDER)
+        || relative.starts_with(bundle_store::project_apply::COPY_FOLDER)
+    {
+        u64::try_from(bundle_store::project_apply::MAX_STATE_BYTES).expect("state limit fits u64")
     } else if relative.starts_with(Path::new(RAW_RELATIVE)) {
         u64::try_from(MAX_RAW_BYTES).expect("Raw byte limit fits u64")
     } else if relative.starts_with(Path::new(WIKI_RELATIVE)) {

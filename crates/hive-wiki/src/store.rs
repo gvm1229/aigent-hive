@@ -3332,6 +3332,19 @@ impl RagStore {
         Ok(documents)
     }
 
+    /// What other computers will hear about these writes; empty unless a project is shared.
+    fn shared_project_records(
+        &self,
+        writes: &[(PathBuf, Vec<u8>)],
+    ) -> Result<Vec<(PathBuf, Vec<u8>)>, WikiError> {
+        crate::bundle_store::project_apply::record_writes(
+            &self.root,
+            &self.root_path,
+            || self.load_registry(),
+            writes,
+        )
+    }
+
     fn commit_canonical_writes_locked(
         &self,
         writes: Vec<(PathBuf, Vec<u8>)>,
@@ -3356,6 +3369,7 @@ impl RagStore {
         scope: Option<&UserSetupIndexScope>,
         index_refused: &Cell<bool>,
     ) -> Result<StoreCommit, WikiError> {
+        writes.extend(self.shared_project_records(&writes)?);
         writes.sort_by(|left, right| left.0.cmp(&right.0));
         if writes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(WikiError::InvalidInput(
@@ -3551,6 +3565,7 @@ impl RagStore {
     ) -> Result<PersistentDirtyState, WikiError> {
         let mut entries = writes
             .iter()
+            .filter(|(path, _)| !crate::bundle_store::project_apply::is_state(path))
             .map(|(path, bytes)| PersistentDirtyEntry {
                 locator: path_to_locator(path),
                 target_digest: sha256_digest(bytes),
@@ -5485,6 +5500,12 @@ fn rag_error(error: RagError) -> WikiError {
 thread_local! {
     static FAIL_AFTER_CANONICAL_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FAIL_SHARED_CHECK: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The next canonical commit of this thread fails after its files were written.
+#[cfg(test)]
+pub(crate) fn fail_after_canonical_writes() {
+    FAIL_AFTER_CANONICAL_WRITES.with(|failure| failure.set(true));
 }
 
 #[cfg(test)]

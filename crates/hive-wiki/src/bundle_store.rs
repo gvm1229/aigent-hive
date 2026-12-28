@@ -44,6 +44,7 @@ use std::path::{Component, Path, PathBuf};
 pub mod cloud_apply;
 mod cloud_folders;
 pub mod cloud_questions;
+pub mod project_apply;
 
 /// Portable logical collection inventory carried by every Hive bundle.
 pub const PORTABLE_REGISTRY_PATH: &str = ".hive/portable/collections.json";
@@ -1084,6 +1085,8 @@ fn import_bundle_checked(
         return Err(WikiError::Conflict("bundle import has conflicting canonical entries; review them and use the explicit exclude-conflicts transfer option or cancel".to_owned()));
     }
     if mode != BundleImportMode::DryRun && !plan.writes.is_empty() {
+        let records = project_apply::record_import(&plan.roots[0].dir, &root_path, &plan.writes)?;
+        plan.writes.extend(records);
         result.changed_paths = activate_import(&root_path, &mut plan, rebuild_index)?;
         result.disposition = BundleImportDisposition::Applied;
         result.canonical_mutation = true;
@@ -2455,6 +2458,7 @@ fn activate_import(
         entries: plan
             .writes
             .iter()
+            .filter(|write| !project_apply::is_state(&write.relative))
             .map(|write| PersistentDirtyEntry {
                 locator: write.logical_locator.clone(),
                 target_digest: sha256_digest(&write.bytes),

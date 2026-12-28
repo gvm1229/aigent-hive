@@ -371,7 +371,7 @@ impl Pc {
             return false;
         }
         self.arrive(world, &send);
-        self.columns.sent();
+        self.columns.confirm(&send);
         true
     }
 

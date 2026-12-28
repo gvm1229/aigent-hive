@@ -16,6 +16,8 @@ test-programs = []
 [dependencies]
 cap-fs-ext.workspace = true
 cap-std.workspace = true
+# Random tags of shared project knowledge (OV170-411).
+getrandom.workspace = true
 hive-core = { path = "../hive-core" }
 rusqlite.workspace = true
 serde.workspace = true

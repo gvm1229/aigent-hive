@@ -420,6 +420,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         request.subject.as_deref(),
         SUBJECT_SUGGESTION_LIMIT,
     );
+    say_known_facts_again(&user_root, [(&request, &plan)])?;
     let (committed, pending) = store.apply_remember_plans_or_defer(std::slice::from_ref(&plan))?;
     super::index_state::note_recorded(pending);
     let graph_update = super::semantic_graph::after_capture(
@@ -452,6 +453,20 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
                "registered_project": project.and_then(|project| project.registered),
                "facts": [notice_fact(&request, &plan, named.as_ref().map(|named| named.name.as_str()))]}),
     ))
+}
+
+/// A fact that is already stored writes no file, yet in a shared project it now has one more
+/// author. This runs first, so a refusal leaves everything as it was.
+fn say_known_facts_again<'a>(
+    user_root: &Path,
+    facts: impl IntoIterator<Item = (&'a RememberRequest, &'a hive_wiki::rag::RememberPlan)>,
+) -> Result<(), WikiError> {
+    for (request, plan) in facts {
+        if plan.disposition == hive_wiki::rag::RememberDisposition::Noop {
+            hive_wiki::bundle_store::project_apply::say_again(user_root, request)?;
+        }
+    }
+    Ok(())
 }
 
 const fn visibility_label(visibility: RagVisibility) -> &'static str {
@@ -882,6 +897,7 @@ fn run_remember_batch(
             seen_claims.push(claim.clone());
         }
     }
+    say_known_facts_again(user_root, requests.iter().zip(&plans))?;
     let (committed, pending) = store.apply_remember_plans_or_defer(&plans)?;
     super::index_state::note_recorded(pending);
     let changed = plans
