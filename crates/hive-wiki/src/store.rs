@@ -291,16 +291,6 @@ struct UserSetupIndexScope {
     external_approved: bool,
 }
 
-impl RagStore {
-    pub(crate) const fn root(&self) -> &Dir {
-        &self.root
-    }
-
-    pub(crate) fn root_path(&self) -> &Path {
-        &self.root_path
-    }
-}
-
 pub(crate) mod index_repair;
 mod setup_index;
 pub use index_repair::{IndexReadiness, SetAsideIndexFile};
@@ -2840,7 +2830,7 @@ impl RagStore {
         Ok(())
     }
 
-    pub(crate) fn load_registry_optional(&self) -> Result<Option<CollectionRegistry>, WikiError> {
+    fn load_registry_optional(&self) -> Result<Option<CollectionRegistry>, WikiError> {
         read_bounded_optional(
             &self.root,
             Path::new(COLLECTION_REGISTRY_RELATIVE),
@@ -2865,7 +2855,7 @@ impl RagStore {
         Ok(canonical)
     }
 
-    pub(crate) fn canonicalize_registry(
+    fn canonicalize_registry(
         &self,
         registry: &CollectionRegistry,
     ) -> Result<CollectionRegistry, WikiError> {
@@ -2990,7 +2980,7 @@ impl RagStore {
         Ok(registry)
     }
 
-    pub(crate) fn validate_unique_locators(registry: &CollectionRegistry) -> Result<(), WikiError> {
+    fn validate_unique_locators(registry: &CollectionRegistry) -> Result<(), WikiError> {
         let mut locators = BTreeMap::<String, String>::new();
         for collection in registry
             .collections
@@ -3044,13 +3034,10 @@ impl RagStore {
             }
             // Recorded worktrees and copies of the project survive a re-registration.
             let extra_locators = std::mem::take(&mut existing.extra_locators);
-            // So does what Hive knows about the same project on other computers.
-            let links = crate::project_link::ProjectLinks::of(existing);
             *existing = CollectionRecord {
                 extra_locators,
                 ..record
             };
-            links.write(existing);
         } else {
             registry.collections.push(record);
         }
@@ -3152,7 +3139,7 @@ impl RagStore {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn load_claims_for_collection(
+    fn load_claims_for_collection(
         &self,
         registry: &CollectionRegistry,
         transient_claim_paths: &BTreeSet<PathBuf>,
@@ -3299,7 +3286,7 @@ impl RagStore {
         Ok(documents)
     }
 
-    pub(crate) fn commit_canonical_writes_locked(
+    fn commit_canonical_writes_locked(
         &self,
         writes: Vec<(PathBuf, Vec<u8>)>,
     ) -> Result<StoreCommit, WikiError> {
@@ -3768,7 +3755,7 @@ impl RagStore {
 
     /// Refuse a new canonical write over an interrupted one. A journal nobody can read is
     /// moved aside and the index is built again instead (OV170-300).
-    pub(crate) fn reject_dirty_mutation(&self) -> Result<(), WikiError> {
+    fn reject_dirty_mutation(&self) -> Result<(), WikiError> {
         self.heal_unreadable_journal_locked()?;
         self.reject_journal()
     }
@@ -4835,11 +4822,11 @@ fn insert_claim_write(
     Ok(())
 }
 
-pub(crate) fn claim_locator(collection_id: &str, claim_id: &str) -> String {
+fn claim_locator(collection_id: &str, claim_id: &str) -> String {
     format!("{CLAIMS_RELATIVE}/{collection_id}/{claim_id}.md")
 }
 
-pub(crate) fn registry_bytes(registry: &CollectionRegistry) -> Result<Vec<u8>, WikiError> {
+fn registry_bytes(registry: &CollectionRegistry) -> Result<Vec<u8>, WikiError> {
     let bytes = serde_yaml::to_string(registry)
         .map_err(|error| WikiError::Io(format!("cannot serialize collection registry: {error}")))?
         .into_bytes();
@@ -5395,7 +5382,7 @@ fn semantic_authority_digest(
         .map_err(|_| WikiError::Verification("semantic authority is invalid".to_owned()))
 }
 
-pub(crate) fn rag_error(error: RagError) -> WikiError {
+fn rag_error(error: RagError) -> WikiError {
     match error {
         RagError::InvalidInput(message) => WikiError::InvalidInput(message),
         RagError::Conflict(message) => WikiError::Conflict(message),

@@ -36,8 +36,6 @@ pub enum CloudQuestionKind {
     OtherPlace,
     /// Forgotten pages of another computer are still in use here.
     ForgottenPage,
-    /// A project here may be a project of another computer.
-    SameProject,
 }
 
 /// An answer the user can give.

@@ -73,15 +73,13 @@ fn register_record_target(target: &Path, user_root: &Path) -> Result<Value, Wiki
         ));
     }
     let registration =
-        crate::project_upgrade::project_registration(&folder, &harness, &canonical_user).map_err(
-            |reason| {
-                refusal(
-                    &format!("its Hive project file is not usable: {reason}"),
-                    &folder,
-                    &canonical_user,
-                )
-            },
-        )?;
+        crate::project_upgrade::project_registration(&folder, &harness).map_err(|reason| {
+            refusal(
+                &format!("its Hive project file is not usable: {reason}"),
+                &folder,
+                &canonical_user,
+            )
+        })?;
     if !registration.enabled {
         return Err(refusal(
             "its project Wiki is turned off (wiki_enabled = false)",

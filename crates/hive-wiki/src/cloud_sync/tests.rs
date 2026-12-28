@@ -250,7 +250,7 @@ fn mass_deletion_is_noticed_on_both_sides() {
             decisions: &BTreeMap::new(),
             policy: CloudPolicy::default(),
         })
-        .is_mass_delete(kept, &state, &|_| false)
+        .is_mass_delete(kept, &state)
     };
     assert!(!plan(30), "ten deletions pass");
     assert!(plan(29), "eleven of forty need a confirmation");
@@ -270,7 +270,7 @@ fn mass_deletion_is_noticed_on_both_sides() {
         decisions: &BTreeMap::new(),
         policy: CloudPolicy::default(),
     })
-    .is_mass_delete(40, &state, &|_| false));
+    .is_mass_delete(40, &state));
 }
 
 /// Small model of the cloud tables and of computers that hold plain text by path.

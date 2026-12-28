@@ -1006,23 +1006,6 @@ pub(crate) fn before_catalog_move(user_root: &Path) -> Result<Option<PathBuf>, S
         .map_err(|error| error.message().to_owned())
 }
 
-/// A verified copy of both project lists taken before a project joins the same project of another
-/// computer (OV170-411).
-pub(crate) fn before_project_join(user_root: &Path) -> Result<Option<PathBuf>, String> {
-    open_canonical_user_root(user_root)
-        .and_then(|(_, root)| {
-            create(
-                &root,
-                "project-join",
-                vec![
-                    PathBuf::from(".hive/config/collections.yml"),
-                    PathBuf::from(".hive/config/projects.yml"),
-                ],
-            )
-        })
-        .map_err(|error| error.message().to_owned())
-}
-
 /// A verified copy of the user roster taken before `hive update` renames its old `[gods]`
 /// table (OV170-072).
 pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, String> {
