@@ -90,12 +90,13 @@ mod overclock;
 pub(crate) use slot::permit::{permit_problem as review_permit_problem, subagent_refusal};
 pub(crate) use slot::start::{judge_start, StartGate, SET_MODEL_TOOL};
 
+pub(crate) use identity::calling_session;
 pub(crate) use overclock::{human as overclock_human, slot_notice as overclock_slot_notice};
 pub(crate) use overclock::{run as run_overclock, USAGE as OVERCLOCK_USAGE};
 pub(crate) use slot::approval as slot_approval;
 pub(crate) use slot::context as slot_context;
-pub(crate) use slot::held_slot_tasks;
 pub(crate) use slot::main_checkout as slot_main_checkout;
+pub(crate) use slot::{commanding_session, held_slot_tasks, same_repository};
 
 pub(crate) use slot::USAGE as SLOT_USAGE;
 

@@ -102,7 +102,14 @@ pub(crate) fn answers_a_host(arguments: &[String]) -> bool {
                 | (Some("session"), Some("title-hook"))
                 | (Some("msg"), Some("hook"))
         )
-        || (word(0), word(1), word(2)) == (Some("run"), Some("auto-handoff"), Some("hook"))
+        || matches!(
+            (word(0), word(1), word(2)),
+            (
+                Some("run"),
+                Some("auto-handoff" | "open-work"),
+                Some("hook")
+            )
+        )
         || ((word(0), word(1)) == (Some("project"), Some("sync"))
             && arguments.iter().any(|argument| argument == "--hook"))
 }

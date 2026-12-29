@@ -695,9 +695,8 @@ pub(super) fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
     })
 }
 
-/// The tasks that hold a worker slot in the repository around `folder`. Writes nothing: without a
-/// record nobody holds a slot.
-pub(crate) fn held_slot_tasks(folder: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+/// The folder of the shared slot record in the repository around `folder`, whether it exists or not.
+fn record_folder(folder: &Path) -> Result<PathBuf, String> {
     let inside = resolve_checkout(folder)?;
     let root = inside
         .git_common
@@ -705,7 +704,47 @@ pub(crate) fn held_slot_tasks(folder: &Path) -> Result<std::collections::BTreeSe
         .and_then(Path::parent)
         .unwrap_or(&inside.target);
     let checkout = resolve_checkout(root)?;
-    let slots = checkout.main.join(checkout.ledger()).join(SLOTS);
+    Ok(checkout.main.join(checkout.ledger()))
+}
+
+/// Whether both paths lie in one repository, whichever worktree, or below one plain folder.
+pub(crate) fn same_repository(folder: &Path, plan: &Path) -> bool {
+    let common = |path: &Path| {
+        resolve_checkout(path)
+            .ok()
+            .and_then(|checkout| checkout.git_common)
+            // Windows folder names may differ in letter case only.
+            .map(|common| std::fs::canonicalize(&common).unwrap_or(common))
+    };
+    let parent = if plan.is_dir() {
+        plan
+    } else {
+        plan.parent().unwrap_or(plan)
+    };
+    match (common(folder), common(parent)) {
+        (Some(here), Some(there)) => here == there,
+        (None, None) => parent.starts_with(folder) || folder.starts_with(parent),
+        _ => false,
+    }
+}
+
+/// The session that commands the workers of the repository around `folder`. Writes nothing.
+pub(crate) fn commanding_session(folder: &Path) -> Option<String> {
+    let generations = record_folder(folder).ok()?.join(GENERATIONS);
+    let newest = std::fs::read_dir(&generations)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| parse_generation_folder(entry.file_name().to_str()?))
+        .max()?;
+    let owner = generations.join(generation_folder(newest)).join(OWNER_FILE);
+    let owner: OwnerRecord = serde_json::from_str(&read_small(&owner).ok()?).ok()?;
+    Some(owner.session_id)
+}
+
+/// The tasks that hold a worker slot in the repository around `folder`. Writes nothing: without a
+/// record nobody holds a slot.
+pub(crate) fn held_slot_tasks(folder: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+    let slots = record_folder(folder)?.join(SLOTS);
     let entries = match std::fs::read_dir(&slots) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

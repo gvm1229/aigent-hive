@@ -104,9 +104,10 @@ fn read_only(arguments: &[String]) -> bool {
                 arguments.get(2).map(String::as_str),
                 Some("remind" | "hook")
             ))
-        // The end-of-turn save writes its own handoff record only (OV170-239).
+        // The end-of-turn save writes its own handoff record only (OV170-239), and the check of
+        // the work left its own count (OV170-468).
         || (first == Some("run")
-            && second == Some("auto-handoff")
+            && matches!(second, Some("auto-handoff" | "open-work"))
             && arguments.get(2).map(String::as_str) == Some("hook"))
 }
 

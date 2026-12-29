@@ -54,6 +54,15 @@
               "timeout": 10
             }
           ]
+        },
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive run open-work hook --host codex --stdin-json",
+              "timeout": 90
+            }
+          ]
         }
       ]
     }
