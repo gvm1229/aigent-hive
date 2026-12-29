@@ -55,13 +55,32 @@ rule of the Skill stays.
 
 ## Wait
 
-First write the line: what you wait for and the next action.
+First prove that nothing is left to do. Write a record with one line per open plan item and per thing
+you put off: `- <id>: ready`, `running <job>`, `needs <open id> <why its result is needed>`,
+`user <question>` or `outside <event>`. Then run
+`hive run open-work --plan <file or folder> --record <file>`. Exit 0: nothing is ready. Otherwise
+start what it names or correct the record. It cannot tell whether a reason is true, so read old
+reasons again. If the command is missing or fails, go through the items by hand and say so.
+
+Then write the line: what you wait for and the next action.
 
 | App | Wait with |
 | --- | --- |
 | Claude Code | A background command that ends with the job, or `/loop` when no command can wait for it |
 | Codex | A foreground command that blocks until the job ends |
 | Antigravity | Only the waiting the app itself offers |
+
+## Questions while the user is away
+
+Seen in the Claude desktop app: while a question tool was open, messages from other sessions arrived
+only after the answer, seven hours later. Codex and Antigravity: not tested; treat them the same.
+
+- The user wrote in this turn, or asked for the questions: use the question tool.
+- The user is away and a job, a worker, another session or another question can still arrive: list all
+  open questions at the end of the turn as a notice. The host's end-of-turn buttons may carry it. When
+  the user next writes, correct the list first and ask all of it in one tool call.
+- The user is away and nothing can arrive any more: the question tool may stay open.
+- A changed fact changes the question. Confirm an answer to old facts once before you act on it.
 
 ## End
 

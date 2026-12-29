@@ -27,9 +27,9 @@ reporting plan progress as "63% (24/38)" and the biggest item left. Add section 
   worker, answer in its next brief.
 - Default, manual control: never decide for the user, who manages only this session. Make each question stand alone, name its worker
   and task, and batch all workers' questions in one question tool call (`AskUserQuestion`, `request_user_input`, `ask_question`;
-  else numbered options): at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers. User
-  away and Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no
-  approval.
+  else numbered options): at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.
+  [User away](references/worker-sessions.md#questions-while-the-user-is-away): open no question tool; it blocks messages. With
+  Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval.
 - Only while `autonomous-workflow` is also active, answer them yourself by its three classes; otherwise the default applies. What it
   keeps for the user waits for the end of the stage unless it blocks all later work or the user tells you to ask or show the open
   questions. Log each answer: worker and task, question, options, choice, reason. Workers report choices and postponed questions;
@@ -82,7 +82,8 @@ branch and build output folder.
   the overclock Skill says.
 - Ready set: at start and every wake sort all open items of the plan files, not memory: ready, blocked, the user's, awaiting only
   outside evidence (as a check after install), running or done in the ledger. Ready: all start prerequisites done, no other group
-  fits. Prefer a command for it.
+  fits. Before any "waiting 0" and any rest, `hive run open-work` must exit 0
+  ([record](references/worker-sessions.md#open-work-record)); report its numbers, not yours.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots delay the plan. Tasks that unblock
   others go first. While a slot is free, a ready task waits only for these reasons, stated each time: a running task heavily
   rewrites the same core logic; another live session keeps its files; a measured disk or usage limit or spent run budget; the host

@@ -35,6 +35,41 @@ last report. Take the numbers from the plan files, never from session memory, an
 after a context compaction. Reason: the user follows a long run by this line, and it was dropped once
 after a compaction. If the project has its own rule for this report, that rule's details win.
 
+## Open work record
+
+Reason: a commander once reported "waiting 0" from memory and idled for hours while one question was
+open. The plan still held work that took minutes, put off "until task X ends" although it did not
+need X.
+
+1. Keep one record file beside the decision log. At every wake, before a rest and before you say that
+   nothing is ready, read the plan's open items again and write one line for each: `- <id>: ready`,
+   `running <worker, job or PR>`, `needs <open id> <why its result is needed>`, `user <question>` or
+   `outside <event>`. Work you put off that no plan names, such as a suspected defect in the decision
+   log, gets a line too.
+2. `needs` counts only when the work cannot be done without that result. The same files, a possible
+   conflict or a tidier order is no reason: the item is ready.
+3. A question holds only the items that need its answer.
+4. Run `hive run open-work --plan <plan file or folder> --record <file>`. Exit 0 means that nothing is
+   ready. Otherwise start what it names or correct the record. It proves that every item was sorted,
+   not that a reason is true: doubt a reason you wrote more than one wake ago.
+5. Without that exit 0, in this wake, never write "0" and never rest. If the command is missing or
+   fails, say "not checked" and go through the items by hand.
+
+## Questions while the user is away
+
+An open question tool holds its session until the answer. Seen in the Claude desktop app: messages
+from other sessions arrived only after the answer, so corrected facts and a second question waited
+seven hours. Codex and Antigravity: not tested; treat them the same.
+
+- **The user is there** (they wrote in this turn, or asked for the questions): use the question tool.
+- **The user is away** and a message, a worker, a job or another question can still arrive: do not open
+  the tool, neither you nor the guide session. Keep the questions in one list, end the turn with a
+  short notice of all of them (the host's end-of-turn buttons may carry it), and use Discord where it is
+  set up. When the user next writes, first correct the list, then ask all of it in one tool call.
+- Ask only after the checks a question rests on have ended. If its facts change later, change the
+  question or withdraw it. An answer to old facts is confirmed once before you act on it.
+- Send the guide session all open questions together, and new facts at once.
+
 ## Long background jobs
 
 - Every command a worker runs in the background has a time limit fitting its measured time, at most

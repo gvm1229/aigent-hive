@@ -524,6 +524,35 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             ):
                 self.assertIn(rule, section)
 
+    def test_one_open_question_never_stops_the_other_work(self) -> None:
+        """OV170-466: "nothing is ready" is a checked number, and an away user's question holds no session."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            texts = {
+                name: " ".join((root / name).read_text(encoding="utf-8").split())
+                for name in ("orchestrator/SKILL.md", "orchestrator/references/worker-sessions.md",
+                             "autonomous-workflow/SKILL.md", "autonomous-workflow/references/goal-mode.md")
+            }
+            for name, rule in (
+                ("orchestrator/SKILL.md", 'Before any "waiting 0" and any rest, `hive run open-work` must exit 0'),
+                ("orchestrator/SKILL.md", "references/worker-sessions.md#open-work-record"),
+                ("orchestrator/SKILL.md", "references/worker-sessions.md#questions-while-the-user-is-away"),
+                ("orchestrator/SKILL.md", "open no question tool; it blocks messages"),
+                ("orchestrator/references/worker-sessions.md", "## Open work record"),
+                ("orchestrator/references/worker-sessions.md", "A question holds only the items that need its answer."),
+                ("orchestrator/references/worker-sessions.md", "is no reason: the item is ready"),
+                ("orchestrator/references/worker-sessions.md", "hive run open-work --plan <plan file or folder> --record <file>"),
+                ("orchestrator/references/worker-sessions.md", "neither you nor the guide session"),
+                ("orchestrator/references/worker-sessions.md", "Ask only after the checks a question rests on have ended."),
+                ("autonomous-workflow/SKILL.md", "from the files and not from memory: a question holds only what needs its answer"),
+                ("autonomous-workflow/SKILL.md", "With a plan file, `hive run open-work` must exit 0"),
+                ("autonomous-workflow/SKILL.md", "**An open question tool cuts the session off**"),
+                ("autonomous-workflow/SKILL.md", "open the tool with all of them as soon as the user writes"),
+                ("autonomous-workflow/references/goal-mode.md", "hive run open-work --plan <file or folder> --record <file>"),
+                ("autonomous-workflow/references/goal-mode.md", "The user is away and nothing can arrive any more"),
+            ):
+                with self.subTest(root=root, rule=rule):
+                    self.assertIn(rule, texts[name])
+
     def test_a_long_command_hands_over_to_one_independent_session(self) -> None:
         """OV170-458: automatic handover, a top-level session, and never two commanders at once."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
@@ -771,7 +800,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                         "blocked, the user's, awaiting only outside evidence (as a check after install), running or "
                         "done in the ledger."),
                 (slots, "Ready: all start prerequisites done, no other group fits."),
-                (slots, "Prefer a command for it."),
+                (slots, "`hive run open-work` must exit 0"),
                 (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
                 (slots, "Tasks that unblock others go first."),
                 # C: the closed list of reasons; a possible file conflict is not on it.

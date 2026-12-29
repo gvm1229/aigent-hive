@@ -89,20 +89,28 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`. A question
    written as closing text, or placed only in a host's end-of-turn summary box or buttons, does not
    count; while a goal runs it only wastes turns and can end the goal as `blocked`. Only when the
-   host offers no question tool in this session, write numbered options. When the user is away and
-   Discord is set up, use `hive discord ask` and then `hive discord wait` as rule 6 says; that
-   answer never approves anything. Give two to four concrete
-   options per question, recommended option first and marked as recommended. Each question stands
-   alone: say what is decided, why it matters and what each option does, explain any unfamiliar
-   term, and never refer only to an item number, file or earlier message.
+   host offers no question tool in this session, write numbered options. **An open question tool
+   cuts the session off**: later questions, corrected facts and other sessions' messages wait behind
+   it. So while the user is away and anything can still arrive, only list the open questions at the
+   end of the turn, and open the tool with all of them as soon as the user writes
+   ([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after the checks
+   a question rests on have ended. When the user is away and Discord is set up, use `hive discord
+   ask` and then `hive discord wait` as rule 6 says; that answer never approves anything. Give two
+   to four concrete options per question, recommended option first and marked as recommended. Each
+   question stands alone: say what is decided, why it matters and what each option does, explain any
+   unfamiliar term, and never refer only to an item number, file or earlier message.
 6. **Never wait without a wake-up.** While CI, another session or another long job runs, first do
-   your own remaining work. Before you rest, write one line: what you wait for and your next action.
-   Then start one background command that blocks until that job ends, such as
-   `gh pr checks <PR> --watch`, so its end wakes this session again, and never poll. If the host
-   cannot wake a session, run the watch in the foreground. A turn that only reports "waiting" or "nothing new" is not a
-   valid stop unless a wake-up is armed and none of your own work remains. On waking, fix failures
-   in a new commit, rerun jobs the host cancelled for lack of capacity, start a new watch and wait
-   again. When everything passes or only the user can unblock it, end the stage as rule 4 says.
+   your own remaining work. Before you rest, sort every open item of the plan and of your log again,
+   from the files and not from memory: a question holds only what needs its answer, and "after X"
+   counts only when X's result is needed. With a plan file, `hive run open-work` must exit 0
+   ([record](references/goal-mode.md#wait)); never say that nothing is left without it. Then write
+   one line: what you wait for and your next action. Then start one background command that blocks
+   until that job ends, such as `gh pr checks <PR> --watch`, so its end wakes this session again,
+   and never poll. If the host cannot wake a session, run the watch in the foreground. A turn that
+   only reports "waiting" or "nothing new" is not a valid stop unless a wake-up is armed and none of
+   your own work remains. On waking, fix failures in a new commit, rerun jobs the host cancelled for
+   lack of capacity, start a new watch and wait again. When everything passes or only the user can
+   unblock it, end the stage as rule 4 says.
 7. **Prove the end.** After your last change run the check command yourself and report its exit
    code; an older result or the app's own verdict proves nothing. If you would still do something in
    scope were the user to say only "continue", do it first. At the turn limit, report the work as

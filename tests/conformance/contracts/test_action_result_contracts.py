@@ -35,6 +35,7 @@ EXPECTED_ACTIONS = {
     "EvaluatePolicy",
     "ConfigurePolicyHooks",
     "ReviewPolicyCandidate",
+    "CheckOpenWork",
     "UnknownAction",
     "ProtectRealUserFolder",
     "SetupHarness",

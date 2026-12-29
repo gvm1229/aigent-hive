@@ -383,9 +383,10 @@ fn save(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     let note = (note != Note::default()).then_some(note);
     let (target, place) = command_place(&options)?;
     let work = Work::read(&target).map_err(AdapterError::Internal)?;
-    let changed = place
-        .save(&target, &work, note)
-        .map_err(AdapterError::Internal)?;
+    let changed = match place.save(&target, &work, note) {
+        Ok(changed) => changed,
+        Err(error) => return refused_write(&place, &error).ok_or(AdapterError::Internal(error)),
+    };
     let record = place.read();
     Ok(ActionResult {
         schema_version: 1,
@@ -406,6 +407,25 @@ fn save(arguments: &[String]) -> Result<ActionResult, AdapterError> {
         evidence: Vec::new(),
         next_action: None,
         data: Some(json!({"handoff": record.and_then(|record| record.handoff)})),
+    })
+}
+
+/// A failed save in a user root this process may only read, as in a sandbox (OV170-396).
+fn refused_write(place: &Place, step: &str) -> Option<ActionResult> {
+    let error = crate::unwritable::refusal(&place.user_root)?;
+    Some(ActionResult {
+        schema_version: 1,
+        action: "SaveAutoHandoff",
+        status: "error",
+        exit_code: 10,
+        code: crate::unwritable::CODE,
+        message: format!(
+            "Hive may not write its data folder here: {error}. The step that failed: {step}"
+        ),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(crate::unwritable::text()),
+        data: None,
     })
 }
 

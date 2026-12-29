@@ -596,11 +596,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Discord is set up, use `hive discord ask` and then `hive discord wait` as rule 6 says; that"
+      "text": "([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after the checks"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "answer never approves anything. Give two to four concrete"
+      "text": "ask` and then `hive discord wait` as rule 6 says; that answer never approves anything. Give two"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -692,11 +692,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "away and Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no"
-    },
-    {
-      "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "approval."
+      "text": "Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval."
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

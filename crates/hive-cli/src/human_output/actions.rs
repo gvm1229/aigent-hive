@@ -104,6 +104,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("AutoHandoff", "자동 인계 요청 처리 완료", "Automatic handoff processed"),
     ("SaveAutoHandoff", "인계 기록 저장 확인 완료", "Handoff record checked"),
     ("ShowAutoHandoff", "저장된 인계 기록 확인 완료", "Saved handoff read"),
+    ("CheckOpenWork", "남은 일 확인 완료", "Open work checked"),
     ("DeveloperReport", "문제 보고 자료 처리 완료", "Problem report processed"),
     ("PreviewDeveloperReport", "문제 보고 자료 미리보기 완료", "Problem report previewed"),
     ("CollectDeveloperReport", "문제 보고 자료 수집 완료", "Problem report collected"),
