@@ -2960,3 +2960,277 @@ fn an_upload_decision_sends_no_old_claim_the_cloud_never_had() {
     assert!(!cloud.items.contains_key(&claim_path(&old)));
     assert_quiet(&mut computer, &mut cloud);
 }
+
+// Step 0 of the older-versions design: what a receiving computer does today with a claim that
+// was edited or forgotten on the sender before a sync. States come from the store functions the
+// commands use.
+
+thread_local! {
+    /// The case letter of each claim the store functions made, by its ID.
+    static LETTERS: std::cell::RefCell<BTreeMap<String, char>> = std::cell::RefCell::default();
+}
+
+fn chain_id(letter: char) -> String {
+    LETTERS.with_borrow(|letters| {
+        letters
+            .iter()
+            .find(|(_, known)| **known == letter)
+            .map(|(id, _)| id.clone())
+            .expect("a claim of this case")
+    })
+}
+
+fn letter(id: &str) -> String {
+    LETTERS.with_borrow(|letters| letters[id].to_uppercase().to_string())
+}
+
+fn current_claims(computer: &Computer) -> Vec<CanonicalClaim> {
+    RagStore::open(computer.root.path())
+        .expect("open store")
+        .load_canonical_snapshot(1)
+        .expect("snapshot")
+        .claims
+}
+
+/// What `remember` does: a new claim that replaces `old` under the same key, or a first claim.
+fn remember(computer: &Computer, letter: char, old: Option<char>, fact: &str, kind: &str) {
+    let key = match old {
+        _ if kind == "other-key" => format!("tests.chain-{letter}"),
+        _ => "tests.chain".to_owned(),
+    };
+    let request = crate::rag::RememberRequest {
+        collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+        claim_key: key,
+        claim_id: None,
+        locator: format!("tests/{letter}"),
+        kind: ClaimKind::Decision,
+        status: AssertionStatus::UserStated,
+        visibility: if kind == "confidential" {
+            RagVisibility::Confidential
+        } else {
+            RagVisibility::ProjectPrivate
+        },
+        normalized_fact: fact.to_owned(),
+        subject: None,
+        provenance: global('a', "x").provenance,
+        sources: Vec::new(),
+        supersedes: old.into_iter().map(chain_id).collect(),
+        expected_active_digest: None,
+        observed_at: None,
+        verified_at: None,
+        lifetime: None,
+    };
+    let store = RagStore::open(computer.root.path()).expect("open store");
+    let plan = crate::rag::plan_remember(&current_claims(computer), &request, 1).expect("plan");
+    let id = plan.new_claim.as_ref().expect("new claim").claim_id.clone();
+    store.apply_remember_plan(&plan).expect("remember");
+    LETTERS.with_borrow_mut(|letters| letters.insert(id, letter));
+}
+
+/// What `optimize apply` does for a deprecation: forgetting, or merging into `by`.
+fn deprecate(computer: &Computer, letter: char, by: Option<char>) {
+    let original = current_claims(computer)
+        .into_iter()
+        .find(|claim| claim.claim_id == chain_id(letter))
+        .expect("claim");
+    let mut next = original.clone();
+    let mut lifetime = next.lifetime.take().unwrap_or_default();
+    lifetime.deprecated = Some(ClaimDeprecation {
+        at: "2026-08-02T00:00:00Z".to_owned(),
+        reason: "forgotten".to_owned(),
+        replaced_by: by.map(chain_id),
+    });
+    next.lifetime = Some(lifetime);
+    next.digest = claim_digest(&next);
+    RagStore::open(computer.root.path())
+        .expect("open store")
+        .replace_active_claims(&[(original, next)])
+        .expect("deprecate");
+}
+
+/// What `keep-here --answer yes` does when nothing says the cloud has the claim.
+fn keep_here_yes(computer: &Computer, letter: char, published: &[char]) {
+    RagStore::open(computer.root.path())
+        .expect("open store")
+        .keep_here_with_history(
+            &BTreeSet::from([chain_id(letter)]),
+            &published.iter().map(|letter| chain_id(*letter)).collect(),
+        )
+        .expect("keep here");
+}
+
+fn letter_of(path: &str) -> Option<String> {
+    let id = path.rsplit_once("/Claims/")?.1.strip_suffix(".md")?;
+    Some(letter(id))
+}
+
+fn shown(path: &str, text: &str) -> String {
+    let name = path.rsplit('/').next().expect("name");
+    let claim =
+        checked_portable_claim(USER_ROOT_COLLECTION_ID, name, text.as_bytes()).expect("claim");
+    let mut out = letter_of(path).expect("letter");
+    if claim.status == AssertionStatus::Superseded {
+        out.push_str("(superseded");
+        if let Some(by) = claim.replacement.as_deref() {
+            out.push_str(&format!("→{}", letter(by)));
+        }
+        out.push(')');
+    } else if crate::rag::is_retired(&claim) {
+        out.push_str("(forgotten");
+        if let Some(by) = crate::rag::replaced_by(&claim) {
+            out.push_str(&format!("→{}", letter(by)));
+        }
+        out.push(')');
+    }
+    if is_kept_here(&claim) {
+        out.push_str("[marked]");
+    }
+    out
+}
+
+fn current_on(computer: &Computer) -> String {
+    computer
+        .files()
+        .iter()
+        .filter(|(path, text)| letter_of(path).is_some() && is_active(path, text))
+        .map(|(path, _)| letter_of(path).expect("letter"))
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn measure(name: &str, start: char, edit: impl Fn(&Computer)) -> String {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, start, None, &format!("Fact {start}."), "");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    edit(&first);
+    let sent = first.sync(&mut cloud);
+    let uploads = sent
+        .uploads
+        .iter()
+        .filter(|upload| letter_of(&upload.path).is_some())
+        .map(|upload| shown(&upload.path, &upload.content))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let again = first.sync(&mut cloud);
+    let received = second.sync(&mut cloud);
+    let back = second.sync(&mut cloud);
+    let receiver = format!(
+        "count {}, deferred {}, waiting {:?}",
+        received.marks_held_back,
+        second.state.deferred.len(),
+        second
+            .state
+            .conflicts
+            .values()
+            .map(|conflict| conflict.kind)
+            .collect::<Vec<_>>()
+    );
+    second.state.compare_all();
+    second.sync(&mut cloud);
+    let compared = current_on(&second);
+    let mut fresh = Computer::new();
+    fresh.sync(&mut cloud);
+    first.sync(&mut cloud);
+    let start_path = format!(
+        "{PORTABLE_COLLECTIONS}{USER_ROOT_COLLECTION_ID}/Claims/{}.md",
+        chain_id(start)
+    );
+    let still = is_active(&start_path, &second.files()[&start_path]);
+    let files = second
+        .files()
+        .iter()
+        .filter(|(path, _)| letter_of(path).is_some())
+        .map(|(path, text)| shown(path, text))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{name} | receiver: {receiver}, after compare_all: {compared} | sent: {uploads} | second has: {files} | second current: {} | fresh current: {} | \
+         first current: {} | {} still current: {still} | questions: {:?}/{:?} | held count: {}/{} | \
+         held: {:?} | second sends: {} | repeat: {}",
+        current_on(&second),
+        current_on(&fresh),
+        current_on(&first),
+        start.to_uppercase(),
+        asked(&first),
+        asked(&second),
+        sent.marks_held_back,
+        again.marks_held_back,
+        sent.state.held,
+        received.uploads.len() + back.uploads.len(),
+        again.uploads.len(),
+    )
+}
+
+#[test]
+fn what_a_receiver_does_today_with_edits_made_before_a_sync() {
+    let chain = |c: &Computer, letters: &[char], middle: &str, text: &str| {
+        for pair in letters.windows(2) {
+            let odd = pair[1] == 'm';
+            let fact = if odd && !text.is_empty() {
+                text.to_owned()
+            } else {
+                format!("Fact {}.", pair[1])
+            };
+            remember(
+                c,
+                pair[1],
+                Some(pair[0]),
+                &fact,
+                if odd { middle } else { "" },
+            );
+        }
+    };
+    let path_text = "Notes are in /Users/someone/notes.";
+    let two = ['g', 'm', 'h'];
+    let three = ['g', 'm', 'n', 'h'];
+    let rows = [
+        measure("a", 'g', |c| chain(c, &two, "", "")),
+        measure("b", 'g', |c| chain(c, &three, "", "")),
+        measure("c", 'g', |c| {
+            chain(c, &['g', 'm'], "", "");
+            deprecate(c, 'm', None);
+        }),
+        measure("d", 'g', |c| {
+            chain(c, &two, "", "");
+            deprecate(c, 'h', None);
+        }),
+        measure("e", 'g', |c| {
+            chain(c, &two, "", "");
+            keep_here_yes(c, 'm', &['g']);
+        }),
+        measure("f", 'g', |c| {
+            chain(c, &three, "", "");
+            // N, then M's own mark removed again: an old version takes nothing with it.
+            keep_here_yes(c, 'n', &['g']);
+            RagStore::open(c.root.path())
+                .expect("open store")
+                .remove_keep_here(&chain_id('m'))
+                .expect("no");
+        }),
+        measure("g-a confidential", 'g', |c| {
+            chain(c, &two, "confidential", "")
+        }),
+        measure("g-b confidential", 'g', |c| {
+            chain(c, &three, "confidential", "")
+        }),
+        measure("g-a path", 'g', |c| chain(c, &two, "", path_text)),
+        measure("g-b path", 'g', |c| chain(c, &three, "", path_text)),
+        measure("h", 'g', |c| {
+            remember(c, 'h', None, "Fact h.", "other-key");
+            deprecate(c, 'g', Some('h'));
+            remember(c, 'i', None, "Fact i.", "other-key");
+            deprecate(c, 'h', Some('i'));
+        }),
+        measure("i", 'm', |c| {
+            chain(c, &['m', 'h'], "", "");
+            // Only without a connection or a readable state: `published` is empty then.
+            keep_here_yes(c, 'm', &[]);
+        }),
+    ];
+    for row in rows {
+        println!("ROW {row}");
+    }
+}
