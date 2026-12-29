@@ -2920,7 +2920,7 @@ fn a_receiver_that_cannot_follow_a_chain_never_sends_the_old_claim_back() {
     let path = claim_path(&shared);
     let retired = cloud.live()[&path].clone();
     assert!(!is_active(&path, &retired));
-    let mut quiet = |second: &mut Computer, cloud: &mut Cloud| {
+    let quiet = |second: &mut Computer, cloud: &mut Cloud| {
         for _ in 0..2 {
             let outcome = second.sync(cloud);
             assert!(outcome.uploads.iter().all(|upload| upload.path != path));

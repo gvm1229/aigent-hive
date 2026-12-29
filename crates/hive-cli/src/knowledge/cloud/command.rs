@@ -1932,39 +1932,39 @@ fn unmark(
         )
         .to_owned()
     };
+    let mut also = |korean: String, english: String| {
+        text.push(' ');
+        text.push_str(&if ko { korean } else { english });
+    };
     let older = report.removed.len() - 1;
     if older > 0 {
-        text.push_str(&if ko {
-            format!(" 이전 글의 표시도 풀었습니다: {older}개.")
-        } else {
-            format!(" Marks on earlier versions removed too: {older}.")
-        });
+        also(
+            format!("이전 글의 표시도 풀었습니다: {older}개."),
+            format!("Marks on earlier versions removed too: {older}."),
+        );
     }
     if !report.left.is_empty() {
         let left = report.left.join(", ");
-        text.push_str(&if ko {
-            format!(" 다음 이전 글의 표시는 다른 지식을 남기고 있어 그대로 두었습니다: {left}.")
-        } else {
+        also(
+            format!("다음 이전 글의 표시는 다른 지식을 남기고 있어 그대로 두었습니다: {left}."),
             format!(
-                " Marks on earlier versions stay, because they keep other knowledge here: {left}."
-            )
-        });
+                "Marks on earlier versions stay, because they keep other knowledge here: {left}."
+            ),
+        );
     }
     if !report.freed.is_empty() {
         let (count, freed) = (report.freed.len(), report.freed.join(", "));
-        text.push_str(&if ko {
-            format!(" 이 표시가 함께 남기던 지식도 이제 이 컴퓨터 밖으로 나갈 수 있습니다: {count}개 ({freed}).")
-        } else {
-            format!(" Other knowledge this mark held can leave this computer now: {count} ({freed}).")
-        });
+        also(
+            format!("이 표시가 함께 남기던 지식도 이제 이 컴퓨터 밖으로 나갈 수 있습니다: {count}개 ({freed})."),
+            format!("Other knowledge this mark held can leave this computer now: {count} ({freed})."),
+        );
     }
     let retired = report.freed_retired;
     if retired > 0 {
-        text.push_str(&if ko {
-            format!(" 함께 남기던 옛 지식은 내보내기 파일에만 들어갈 수 있습니다: {retired}개.")
-        } else {
-            format!(" Old knowledge it held can now go into export files only: {retired}.")
-        });
+        also(
+            format!("함께 남기던 옛 지식은 내보내기 파일에만 들어갈 수 있습니다: {retired}개."),
+            format!("Old knowledge it held can now go into export files only: {retired}."),
+        );
     }
     Ok(keep_result(id, false, &text, report.changed_paths, &more))
 }

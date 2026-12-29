@@ -1,8 +1,7 @@
 //! "Keep only on this computer" as a mark in the knowledge itself (OV170-428).
 
 use super::*;
-use hive_wiki::collection::{CollectionKind, CollectionState, CollectionVisibility};
-use hive_wiki::store::{CollectionRegistration, RagStore};
+use hive_wiki::store::RagStore;
 
 const SECRET: &str = "small mouse";
 const EDITED: &str = "huge mouse";
@@ -785,14 +784,11 @@ fn removing_one_of_two_marks_leaves_the_other_and_says_it_still_holds() {
     let wage = id_under(&computer, "wage");
     answer(&mut computer, &pay, "yes");
     answer(&mut computer, &salary, "yes");
-    let mut both = vec![pay.clone(), salary.clone()];
-    both.sort();
     let first = answer(&mut computer, &pay, "no");
     assert!(has_mark(&computer, &salary), "an unchosen mark stays");
     assert!(first.message.contains(&salary), "{}", first.message);
     assert_eq!(holders(&mut computer, &pay), vec![salary.clone()]);
     assert_eq!(holders(&mut computer, &wage), vec![salary.clone()]);
-    assert_eq!(both.len(), 2);
     let last = answer(&mut computer, &salary, "no");
     for freed in [&pay, &wage] {
         assert!(last.message.contains(freed), "{}", last.message);
