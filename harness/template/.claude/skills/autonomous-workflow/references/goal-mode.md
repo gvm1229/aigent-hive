@@ -72,7 +72,7 @@ was refused in this wake, or could not be checked; work you can do yourself is n
 means that the pull request is open: look at its checks yourself before a rest. Exit 5: start what it names as ready, ask what it says to ask, and correct
 what it could not read or check. In Claude Code and Codex a hook repeats this check at the end of each
 turn; when the user tells you to stop or only wants an answer, run `hive run open-work --off --reason "<their words>"` and end,
-and never use `--off` for any other reason. Go through the items by hand only when the command does not exist or
+and never use `--off` for any other reason. After an answer only, run the check again when you next wake. Go through the items by hand only when the command does not exist or
 crashes, and say so.
 
 Then write the line: what you wait for and the next action.

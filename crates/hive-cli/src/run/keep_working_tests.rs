@@ -76,12 +76,21 @@ fn a_list_the_user_was_told_about_holds_no_later_turn() {
     }
     assert_eq!(rounds, 2);
     // Something new to do is another matter, up to the limit of a day.
-    let mut rounds = 0;
+    let (mut rounds, mut notices) = (0, 0);
     for wake in 0..100 {
         (state.rounds, state.same) = (0, 0);
-        while goes_on(&mut state, &checked(5, "ready", &[&wake.to_string()])) {
-            rounds += 1;
+        loop {
+            match decide(&mut state, Some(&checked(5, "ready", &[&wake.to_string()]))) {
+                Decision::GoOn(_) => rounds += 1,
+                Decision::GiveWay(_) => {
+                    notices += 1;
+                    break;
+                }
+                Decision::Rest => break,
+            }
         }
     }
     assert!(rounds <= 30, "{rounds}");
+    // Past the limit of the day the user hears of it once, not at every wake.
+    assert!(notices <= 12, "{notices}");
 }

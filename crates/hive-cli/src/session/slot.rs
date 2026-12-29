@@ -713,8 +713,14 @@ pub(crate) fn same_repository(folder: &Path, plan: &Path) -> bool {
         resolve_checkout(path)
             .ok()
             .and_then(|checkout| checkout.git_common)
+            // Windows folder names may differ in letter case only.
+            .map(|common| std::fs::canonicalize(&common).unwrap_or(common))
     };
-    let parent = plan.parent().unwrap_or(plan);
+    let parent = if plan.is_dir() {
+        plan
+    } else {
+        plan.parent().unwrap_or(plan)
+    };
     match (common(folder), common(parent)) {
         (Some(here), Some(there)) => here == there,
         (None, None) => parent.starts_with(folder) || folder.starts_with(parent),

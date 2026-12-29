@@ -67,7 +67,7 @@ grammar of the record.
 7. In Claude Code and Codex the first run turns on a hook that repeats the check at the end of each
    turn and keeps you working while something is ready. It is a safety net: run the command yourself.
    When the user tells you to stop, or only wants an answer, run
-   `hive run open-work --off --reason "<their words>"` and end. Never use `--off` for any other reason.
+   `hive run open-work --off --reason "<their words>"` and end. Never use `--off` for any other reason. After an answer only, run the check again when you next wake.
    Antigravity has no such hook.
 8. Go through the items by hand only when the command does not exist or crashes, and say so.
 9. What the command cannot see: `pr:` only means that the pull request is open, and `worker:` that the

@@ -107,7 +107,7 @@ pub(super) fn watch(plan: &Path, record: &Path) -> bool {
         &Watched {
             schema_version: 1,
             had_record: record.is_file(),
-            plan,
+            plan: plan.clone(),
             record,
             checked_at: now(),
             off: false,
@@ -115,7 +115,8 @@ pub(super) fn watch(plan: &Path, record: &Path) -> bool {
         },
     );
     prune(&user_root.join(RECORDS));
-    saved
+    // The hook rests in another repository, so do not promise a check there.
+    saved && std::env::current_dir().is_ok_and(|here| crate::session::same_repository(&here, &plan))
 }
 
 fn prune(folder: &Path) {
@@ -150,7 +151,8 @@ pub(super) fn off(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     // Kept as a file: without one a commanding session would be told to run the check again.
     let watched = Watched {
         schema_version: 1,
-        checked_at: now(),
+        // The user's word does not run out with the day.
+        checked_at: u64::MAX,
         off: true,
         ..load(&root, &session).unwrap_or_default()
     };
@@ -255,6 +257,7 @@ fn answer(input: &Value, host: &str) -> Option<Value> {
     if now.saturating_sub(watched.day) >= CHECK_LIFE_SECONDS {
         watched.day = now;
         watched.today = 0;
+        watched.let_go.clear();
     }
     let result = open_work::judge(&watched.plan, &watched.record, TIME_LIMIT).ok();
     let decision = decide(&mut watched, result.as_ref());
@@ -304,8 +307,8 @@ fn decide(watched: &mut Watched, result: Option<&ActionResult>) -> Decision {
         .concat()
         .as_bytes(),
     );
-    // The user was told about this very list, in this turn or an earlier one.
-    if watched.let_go == list {
+    // The user was told about this very list, or that the limit of the day is reached.
+    if watched.let_go == list || watched.today > MAX_A_DAY {
         return Decision::Rest;
     }
     watched.same = if watched.list == list {
@@ -334,7 +337,7 @@ fn never_checked() -> &'static str {
 
 fn go_on(list: &str) -> String {
     format!(
-        "Aigent Hive: if the user told you to stop or only wanted an answer, do that: run `hive run open-work --off --reason \"<their words>\"` and end. Otherwise do not rest yet: the plan of this session still has work that can start. {list}. This is a check of the plan, not a wish or an approval of the user: every approval, stop condition and limit stays, and an item that needs an approval becomes a question. Start what is ready, write down the question for an item whose stop condition is met, and correct what could not be read. If something truly has to wait, name its condition in the record."
+        "Aigent Hive: if the user told you to stop or only wanted an answer, do that: run `hive run open-work --off --reason \"<their words>\"` and end; after an answer only, run `hive run open-work` again when you next wake. Otherwise do not rest yet: the plan of this session still has work that can start. {list}. This is a check of the plan, not a wish or an approval of the user: every approval, stop condition and limit stays, and an item that needs an approval becomes a question. Start what is ready, write down the question for an item whose stop condition is met, and correct what could not be read. If something truly has to wait, name its condition in the record."
     )
 }
 

@@ -191,6 +191,11 @@ fn the_users_word_ends_the_check_until_the_next_one() {
     );
     assert_eq!(exit, Some(0));
     assert_eq!(fixture.stop(SESSION, false, &[]), Value::Null);
+    // Not for a day only: the stored time of the check never runs out.
+    let folder = fixture.home.join(".hive/runtime/open-work");
+    let stored = fs::read_dir(folder).unwrap().next().unwrap().unwrap();
+    let stored: Value = serde_json::from_slice(&fs::read(stored.path()).unwrap()).unwrap();
+    assert_eq!(stored["checked_at"], u64::MAX, "{stored}");
     assert_eq!(
         fixture.hive(&["run", "open-work", "--off"], "", &[]).0,
         Some(2)
