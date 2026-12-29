@@ -235,6 +235,7 @@ fn a_record_line_nobody_understands_is_named() {
         "- problem Z: names nothing",
         "- settled Z: \"names nothing\"",
         "- settled A: I decided to go on",
+        "- settled A: \"\"",
         // A misspelt or finished item would lose the user's words without a sign.
         "- stop [A]: \"ask on a leak\"",
         "- stop AA: \"ask on a leak\"",
@@ -313,7 +314,10 @@ fn a_worktree_with_commits_only_here_must_be_named() {
         &folder.path().join("here"),
         &["commit", "-q", "--allow-empty", "-m", "two"],
     );
-    assert_eq!(World::new(&main).unpushed_worktrees(), ["here"]);
+    assert_eq!(
+        World::new(&main, Duration::from_secs(60)).unpushed_worktrees(),
+        ["here"]
+    );
 }
 
 #[test]
@@ -323,8 +327,10 @@ fn a_worker_condition_reads_the_slot_record_of_the_main_checkout() {
     let slot = main.join(".hive/runtime/orchestrator/slots/slot-1");
     fs::create_dir_all(main.join("docs")).expect("docs");
     git(&main, &["init", "-q"]);
-    let holds =
-        |task: &str| World::new(&main.join("docs")).holds(&Outside::Worker(task.to_owned()));
+    let holds = |task: &str| {
+        World::new(&main.join("docs"), Duration::from_secs(60))
+            .holds(&Outside::Worker(task.to_owned()))
+    };
     assert_eq!(holds("T-1"), Ok(false));
     fs::create_dir_all(&slot).expect("slot");
     fs::write(slot.join("task.json"), r#"{"task_id": "T-1"}"#).expect("task");

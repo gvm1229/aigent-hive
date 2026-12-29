@@ -7,7 +7,8 @@
 //!
 //! It gives way at once when the user interrupts (hosts run no `Stop` hook then), when the agent
 //! passes on the user's word to stop (`--off`), when the usage monitor asks to wrap up, when the
-//! same list came back unchanged, after a few rounds, and on any failure of its own. It reads the
+//! same list came back unchanged, after a few rounds of a turn or of a day, in another repository,
+//! and on any failure of its own. It reads the
 //! session id and the folder of the hook input only, never the conversation.
 
 use super::{open_work, parse_options, required, AdapterError};
@@ -26,24 +27,45 @@ const OFF_SWITCH: &str = "HIVE_OPEN_WORK_HOOK";
 const RECORDS: &str = ".hive/runtime/open-work";
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 const MAX_RECORDS: usize = 256;
-/// A session that old has another task now, or none.
-const RECORD_LIFE: Duration = Duration::from_hours(14 * 24);
+/// A plan the session has not checked for a day says nothing about what it does now.
+const CHECK_LIFE_SECONDS: u64 = 24 * 3600;
 /// Rounds of one turn: with the same list, and at all.
 const MAX_SAME: u32 = 2;
 const MAX_ROUNDS: u32 = 6;
+/// Rounds of all turns in one day. Notices of other sessions wake a session again and again.
+const MAX_A_DAY: u32 = 30;
+/// The turn waits for this check, so it asks GitHub and Git only this long.
+const TIME_LIMIT: Duration = Duration::from_secs(20);
 
-/// What one session said it works on.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+/// What one session said it works on. Later versions may add fields.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
 struct Watched {
     schema_version: u32,
+    /// Empty when the session was only told to run the check.
     plan: PathBuf,
     record: PathBuf,
-    /// Rounds this turn went on, and how often the last list came back.
+    /// The record existed at the last check. Without it every item would look ready.
+    had_record: bool,
+    /// Last run of the command by the session itself.
+    checked_at: u64,
+    /// The user said to stop, or the session was already told to run the check.
+    off: bool,
+    /// Rounds this turn went on, and how often the last list came back in it.
     rounds: u32,
     same: u32,
-    /// Digest of the last list.
+    /// Digest of the last list, and of the one the hook gave way to.
     list: String,
+    let_go: String,
+    /// Rounds since `day`, over all turns.
+    today: u32,
+    day: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn user_root() -> Option<PathBuf> {
@@ -60,12 +82,7 @@ fn relative(session: &str) -> String {
 }
 
 fn load(user_root: &Path, session: &str) -> Option<Watched> {
-    let path = user_root.join(relative(session));
-    let age = fs::metadata(&path).ok()?.modified().ok()?.elapsed();
-    if age.is_ok_and(|age| age > RECORD_LIFE) {
-        return None;
-    }
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    serde_json::from_slice(&fs::read(user_root.join(relative(session))).ok()?).ok()
 }
 
 fn save(user_root: &Path, session: &str, watched: &Watched) -> bool {
@@ -75,7 +92,8 @@ fn save(user_root: &Path, session: &str, watched: &Watched) -> bool {
     crate::workspace::write_user_file(user_root, &relative(session), &bytes).is_ok()
 }
 
-/// Remember what the calling session works on. A failure only means that nothing is watched.
+/// Remember what the calling session works on. A failure only means that nothing is watched. The
+/// counts stay: running the command, as the hook asks, must not start them anew.
 pub(super) fn watch(plan: &Path, record: &Path) -> bool {
     let (Some(user_root), Some(session)) = (user_root(), crate::session::calling_session()) else {
         return false;
@@ -83,23 +101,17 @@ pub(super) fn watch(plan: &Path, record: &Path) -> bool {
     let (Ok(plan), Ok(record)) = (std::path::absolute(plan), std::path::absolute(record)) else {
         return false;
     };
-    let before = load(&user_root, &session);
-    if before
-        .as_ref()
-        .is_some_and(|before| before.plan == plan && before.record == record)
-    {
-        return true;
-    }
     let saved = save(
         &user_root,
         &session,
         &Watched {
             schema_version: 1,
+            had_record: record.is_file(),
             plan,
             record,
-            rounds: 0,
-            same: 0,
-            list: String::new(),
+            checked_at: now(),
+            off: false,
+            ..load(&user_root, &session).unwrap_or_default()
         },
     );
     prune(&user_root.join(RECORDS));
@@ -135,10 +147,18 @@ pub(super) fn off(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     })?;
     let root = user_root()
         .ok_or_else(|| AdapterError::Input("no Hive setup in this user root".to_owned()))?;
-    match fs::remove_file(root.join(relative(&session))) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(AdapterError::Internal(format!("cannot stop: {error}"))),
+    // Kept as a file: without one a commanding session would be told to run the check again.
+    let watched = Watched {
+        schema_version: 1,
+        checked_at: now(),
+        off: true,
+        ..load(&root, &session).unwrap_or_default()
+    };
+    if !save(&root, &session, &watched) {
+        return Err(AdapterError::Internal(
+            "cannot store that this session may rest; HIVE_OPEN_WORK_HOOK=off also stops the check"
+                .to_owned(),
+        ));
     }
     let message = if korean() {
         "이 세션은 이제 할 일이 남아도 쉴 수 있음. 다음 `hive run open-work`부터 다시 확인"
@@ -197,38 +217,59 @@ fn answer(input: &Value, host: &str) -> Option<Value> {
     if input["agent_id"].as_str().is_some() {
         return None;
     }
+    let folder = Path::new(input["cwd"].as_str()?);
     let user_root = user_root()?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    if crate::usage_monitor::asks_to_wrap_up(&user_root, host, session, now) {
+    let now = now();
+    let again = input["stop_hook_active"].as_bool() == Some(true);
+    let known = load(&user_root, session)
+        .filter(|watched| now.saturating_sub(watched.checked_at) <= CHECK_LIFE_SECONDS);
+    if known.as_ref().is_some_and(|watched| watched.off)
+        || crate::usage_monitor::asks_to_wrap_up(&user_root, host, session, now)
+    {
         return None;
     }
-    let again = input["stop_hook_active"].as_bool() == Some(true);
-    let Some(mut watched) = load(&user_root, session) else {
-        let folder = Path::new(input["cwd"].as_str()?);
-        // The commander is the session this check is for, so it cannot forget to start it.
+    let Some(mut watched) = known else {
+        // The commander is the session this check is for, so it cannot forget to start it. It is
+        // told once a day, not at every wake.
+        let told = Watched {
+            schema_version: 1,
+            checked_at: now,
+            off: true,
+            ..Watched::default()
+        };
         let commands = !again
-            && crate::session::commanding_session(folder).is_some_and(|owner| owner == session);
+            && crate::session::commanding_session(folder).is_some_and(|owner| owner == session)
+            && save(&user_root, session, &told);
         return commands.then(|| block(never_checked()));
     };
+    // Another repository, or a record that is gone with its questions and stop conditions.
+    if !crate::session::same_repository(folder, &watched.plan)
+        || (watched.had_record && !watched.record.is_file())
+    {
+        return None;
+    }
     if !again {
         watched.rounds = 0;
         watched.same = 0;
-        watched.list.clear();
     }
-    let result = open_work::judge(&watched.plan, &watched.record).ok();
+    if now.saturating_sub(watched.day) >= CHECK_LIFE_SECONDS {
+        watched.day = now;
+        watched.today = 0;
+    }
+    let result = open_work::judge(&watched.plan, &watched.record, TIME_LIMIT).ok();
     let decision = decide(&mut watched, result.as_ref());
-    let changed = again || decision != Decision::Rest;
-    if changed && !save(&user_root, session, &watched) {
+    if decision == Decision::Rest {
+        return None;
+    }
+    if !save(&user_root, session, &watched) {
         // Without the count the turn could go on for ever.
         return None;
     }
-    match decision {
-        Decision::Rest => None,
-        Decision::GoOn(list) => Some(block(&go_on(&list))),
-        Decision::GiveWay(list) => Some(json!({ "systemMessage": give_way(&list) })),
-    }
+    Some(match decision {
+        Decision::GoOn(list) => block(&go_on(&list)),
+        Decision::GiveWay(list) => json!({ "systemMessage": give_way(&list) }),
+        Decision::Rest => return None,
+    })
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -249,13 +290,9 @@ fn decide(watched: &mut Watched, result: Option<&ActionResult>) -> Decision {
         data.and_then(|data| data[key].as_array())
             .is_some_and(|items| !items.is_empty())
     };
-    // What only could not be checked, such as GitHub without a network, holds nobody awake.
-    let left = [
-        "ready",
-        "ask_user_first",
-        "record_not_understood",
-        "missing_from_record",
-    ];
+    // What only could not be checked, such as GitHub without a network, holds nobody awake, nor
+    // does a pull request or a worktree, which may be another session's.
+    let left = ["ready", "ask_user_first", "record_not_understood"];
     if result.exit_code == 0 || !left.into_iter().any(named) {
         return Decision::Rest;
     }
@@ -267,14 +304,20 @@ fn decide(watched: &mut Watched, result: Option<&ActionResult>) -> Decision {
         .concat()
         .as_bytes(),
     );
+    // The user was told about this very list, in this turn or an earlier one.
+    if watched.let_go == list {
+        return Decision::Rest;
+    }
     watched.same = if watched.list == list {
         watched.same + 1
     } else {
         1
     };
-    watched.list = list;
+    watched.list.clone_from(&list);
     watched.rounds += 1;
-    if watched.same > MAX_SAME || watched.rounds > MAX_ROUNDS {
+    watched.today += 1;
+    if watched.same > MAX_SAME || watched.rounds > MAX_ROUNDS || watched.today > MAX_A_DAY {
+        watched.let_go = list;
         Decision::GiveWay(result.message.clone())
     } else {
         Decision::GoOn(result.message.clone())
@@ -286,12 +329,12 @@ fn block(reason: &str) -> Value {
 }
 
 fn never_checked() -> &'static str {
-    "Aigent Hive: this session commands the workers of this repository, and it has not run `hive run open-work --plan <plan> --record <file>` yet, so nobody checked what can start now. Run it before you rest. If the user told you to stop, run `hive run open-work --off --reason \"<their words>\"` instead."
+    "Aigent Hive: this session commands the workers of this repository, and it has not run `hive run open-work --plan <plan> --record <file>` in the last day, so nobody checked what can start now. Run it before you rest. If the user told you to stop, run `hive run open-work --off --reason \"<their words>\"` instead."
 }
 
 fn go_on(list: &str) -> String {
     format!(
-        "Aigent Hive: the plan of this session still has work that can start, so do not rest yet. {list}. Start what is ready, write down the question for an item whose stop condition is met, and correct what could not be read. If something truly has to wait, name its condition in the record. This is a check of the plan, not a new wish of the user: every approval, stop condition and limit stays. If the user told you to stop or only wanted an answer, do that: run `hive run open-work --off --reason \"<their words>\"` and end."
+        "Aigent Hive: if the user told you to stop or only wanted an answer, do that: run `hive run open-work --off --reason \"<their words>\"` and end. Otherwise do not rest yet: the plan of this session still has work that can start. {list}. This is a check of the plan, not a wish or an approval of the user: every approval, stop condition and limit stays, and an item that needs an approval becomes a question. Start what is ready, write down the question for an item whose stop condition is met, and correct what could not be read. If something truly has to wait, name its condition in the record."
     )
 }
 

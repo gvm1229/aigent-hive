@@ -142,8 +142,42 @@ fn the_same_list_lets_go_and_tells_the_user() {
         .as_str()
         .unwrap()
         .contains("rests with work left"));
-    // The next turn counts anew.
+    // Running the command, as the hook asks, starts no new count, and a later turn stays quiet.
+    fixture.check();
+    for _ in 0..5 {
+        assert_eq!(fixture.stop(SESSION, false, &[]), Value::Null);
+    }
+    fs::write(fixture.work.join("plan.md"), "- [ ] [NEW] n\n").unwrap();
     assert_eq!(fixture.stop(SESSION, false, &[])["decision"], "block");
+}
+
+#[test]
+fn a_record_that_is_gone_starts_nothing() {
+    let fixture = Fixture::new();
+    let record = "- question q since 2026-01-01T00:00:00Z: which\n- A: waits question:q\n- B: waits question:q\n";
+    fs::write(fixture.work.join("record.md"), record).unwrap();
+    fixture.check();
+    fs::remove_file(fixture.work.join("record.md")).unwrap();
+    assert_eq!(fixture.stop(SESSION, false, &[]), Value::Null);
+}
+
+#[test]
+fn a_session_that_moved_to_another_folder_is_left_alone() {
+    let fixture = Fixture::new();
+    fixture.check();
+    let elsewhere = fixture.home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let input = json!({"session_id": SESSION, "cwd": elsewhere, "stop_hook_active": false});
+    let hook = [
+        "run",
+        "open-work",
+        "hook",
+        "--host",
+        "claude",
+        "--stdin-json",
+    ];
+    let answer = fixture.hive(&hook, &input.to_string(), &[]);
+    assert_eq!(answer, (Some(0), String::new()));
 }
 
 #[test]
@@ -178,15 +212,20 @@ fn a_commanding_session_that_never_checked_is_told_once() {
     });
     fs::write(owner.join("owner.json"), record.to_string()).unwrap();
     let answer = fixture.stop(SESSION, false, &[]);
-    assert!(
-        answer["reason"]
-            .as_str()
-            .unwrap()
-            .contains("nobody checked"),
-        "{answer}"
-    );
-    assert_eq!(fixture.stop(SESSION, true, &[]), Value::Null);
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains("nobody checked"), "{reason}");
+    for again in [true, false, false] {
+        assert_eq!(fixture.stop(SESSION, again, &[]), Value::Null);
+    }
     assert_eq!(fixture.stop(OTHER, false, &[]), Value::Null);
+    // The user's word to stop holds for the commander too.
+    fixture.check();
+    assert_eq!(fixture.stop(SESSION, false, &[])["decision"], "block");
+    let off = ["run", "open-work", "--off", "--reason", "stop for today"];
+    assert_eq!(fixture.hive(&off, "", &[]).0, Some(0));
+    for again in [true, false, false] {
+        assert_eq!(fixture.stop(SESSION, again, &[]), Value::Null);
+    }
 }
 
 #[test]

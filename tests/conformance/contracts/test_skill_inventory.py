@@ -862,6 +862,7 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/run/keep_working.rs").read_text(encoding="utf-8")
         for needed in (
             "HIVE_OPEN_WORK_HOOK", '"stop_hook_active"', "asks_to_wrap_up", "MAX_SAME: u32 = 2", "MAX_ROUNDS: u32 = 6",
+            "MAX_A_DAY: u32 = 30",
         ):
             with self.subTest(needed=needed):
                 self.assertIn(needed, text)

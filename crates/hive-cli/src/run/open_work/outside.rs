@@ -47,10 +47,10 @@ pub(super) struct World<'a> {
 }
 
 impl<'a> World<'a> {
-    pub(super) fn new(folder: &'a Path) -> Self {
+    pub(super) fn new(folder: &'a Path, time: Duration) -> Self {
         Self {
             folder,
-            deadline: Instant::now() + Duration::from_secs(60),
+            deadline: Instant::now() + time,
         }
     }
 

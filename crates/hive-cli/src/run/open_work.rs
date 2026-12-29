@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod outside;
 
@@ -96,7 +96,7 @@ fn check(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     let options = super::parse_options(arguments, &["--plan", "--record"])?;
     let plan = PathBuf::from(required(&options, "--plan")?);
     let record = PathBuf::from(required(&options, "--record")?);
-    let mut result = judge(&plan, &record)?;
+    let mut result = judge(&plan, &record, Duration::from_secs(60))?;
     let watched = keep_working::watch(&plan, &record);
     if let Some(data) = &mut result.data {
         data["checked_at_the_end_of_each_turn"] = json!(watched);
@@ -105,7 +105,11 @@ fn check(arguments: &[String]) -> Result<ActionResult, AdapterError> {
 }
 
 /// What the plan and the record say now. Writes nothing.
-pub(super) fn judge(plan: &Path, record: &Path) -> Result<ActionResult, AdapterError> {
+pub(super) fn judge(
+    plan: &Path,
+    record: &Path,
+    time: Duration,
+) -> Result<ActionResult, AdapterError> {
     let mut items = Items::default();
     for file in plan_files(plan)? {
         items
@@ -131,7 +135,7 @@ pub(super) fn judge(plan: &Path, record: &Path) -> Result<ActionResult, AdapterE
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
     };
-    let world = World::new(folder);
+    let world = World::new(folder, time);
     let mut work = compute(&items, &record, now(), &|outside| world.holds(outside));
     match world.open_pull_requests() {
         Ok(numbers) => work.unlisted = unnamed_pull_requests(&record, &numbers),
@@ -326,7 +330,8 @@ fn conditions(text: &str) -> Vec<&str> {
 fn quoted(words: &str) -> Option<&str> {
     words
         .strip_prefix('"')
-        .is_some_and(|rest| rest.contains('"'))
+        .and_then(|rest| rest.split_once('"'))
+        .is_some_and(|(said, _)| !said.trim().is_empty())
         .then_some(words)
 }
 

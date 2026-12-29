@@ -2,12 +2,8 @@ use super::*;
 
 fn watched() -> Watched {
     Watched {
-        schema_version: 1,
         plan: PathBuf::from("plan"),
-        record: PathBuf::from("record"),
-        rounds: 0,
-        same: 0,
-        list: String::new(),
+        ..Watched::default()
     }
 }
 
@@ -32,19 +28,16 @@ fn goes_on(watched: &mut Watched, result: &ActionResult) -> bool {
 
 #[test]
 fn only_work_that_somebody_can_do_keeps_a_turn_going() {
-    for key in [
-        "ready",
-        "ask_user_first",
-        "record_not_understood",
-        "missing_from_record",
-    ] {
+    for key in ["ready", "ask_user_first", "record_not_understood"] {
         assert!(goes_on(&mut watched(), &checked(5, key, &["A"])), "{key}");
     }
     assert_eq!(
         decide(&mut watched(), Some(&checked(0, "ready", &[]))),
         Decision::Rest
     );
-    // GitHub without a network, and a plan that is gone.
+    // GitHub without a network, another session's pull request, and a plan that is gone.
+    let others = checked(5, "missing_from_record", &["pr:7"]);
+    assert_eq!(decide(&mut watched(), Some(&others)), Decision::Rest);
     assert_eq!(
         decide(&mut watched(), Some(&checked(5, "unchecked", &["A"]))),
         Decision::Rest
@@ -67,4 +60,28 @@ fn the_same_list_stops_after_two_rounds_and_any_list_after_six() {
         .take_while(|round| goes_on(&mut moving, &checked(5, "ready", &[&round.to_string()])))
         .count();
     assert_eq!(rounds, 6);
+}
+
+/// Notices of other sessions wake a session again and again, each time as a fresh turn.
+#[test]
+fn a_list_the_user_was_told_about_holds_no_later_turn() {
+    let mut state = watched();
+    let list = checked(5, "ready", &["A"]);
+    let mut rounds = 0;
+    for _ in 0..20 {
+        (state.rounds, state.same) = (0, 0);
+        while goes_on(&mut state, &list) {
+            rounds += 1;
+        }
+    }
+    assert_eq!(rounds, 2);
+    // Something new to do is another matter, up to the limit of a day.
+    let mut rounds = 0;
+    for wake in 0..100 {
+        (state.rounds, state.same) = (0, 0);
+        while goes_on(&mut state, &checked(5, "ready", &[&wake.to_string()])) {
+            rounds += 1;
+        }
+    }
+    assert!(rounds <= 30, "{rounds}");
 }

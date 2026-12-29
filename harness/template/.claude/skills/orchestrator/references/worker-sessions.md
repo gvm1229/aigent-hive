@@ -94,6 +94,7 @@ middle of the work, and nobody had asked the user.
   item: `- question <name> since <time>: ...` and `- <id>: waits question:<name>`.
 - The user's answer goes in as `- settled <id>: "<their words>" <time>`. Earlier problems are then over.
 - Before you tell the user that you broke or kept a promise, read these lines and your log.
+- When you close such an item, copy its `stop` and `settled` lines to the decision log, then delete them.
 - When you hand over, the record goes along.
 
 ## Questions while the user is away

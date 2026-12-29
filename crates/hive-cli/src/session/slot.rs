@@ -707,6 +707,21 @@ fn record_folder(folder: &Path) -> Result<PathBuf, String> {
     Ok(checkout.main.join(checkout.ledger()))
 }
 
+/// Whether both paths lie in one repository, whichever worktree, or below one plain folder.
+pub(crate) fn same_repository(folder: &Path, plan: &Path) -> bool {
+    let common = |path: &Path| {
+        resolve_checkout(path)
+            .ok()
+            .and_then(|checkout| checkout.git_common)
+    };
+    let parent = plan.parent().unwrap_or(plan);
+    match (common(folder), common(parent)) {
+        (Some(here), Some(there)) => here == there,
+        (None, None) => parent.starts_with(folder) || folder.starts_with(parent),
+        _ => false,
+    }
+}
+
 /// The session that commands the workers of the repository around `folder`. Writes nothing.
 pub(crate) fn commanding_session(folder: &Path) -> Option<String> {
     let generations = record_folder(folder).ok()?.join(GENERATIONS);
