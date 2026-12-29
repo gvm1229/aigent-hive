@@ -5,7 +5,7 @@
 - `docs/state/PLAN.md`: 목표 버전과 `Active fragments` 표의 등록 문서만 현재 범위
 - 상세 계획: 항목 ID·상태·의존성·완료 근거의 유일한 소유 위치
 - 과거 완료 문서·보관 자료·미등록 파일: 현재 집계와 출시 허가에서 제외
-- 파서: `scripts/plan_state.py`, 검사·집계 명령: `scripts/check-plan-state.py`, 시작 가능한 항목 계산: `scripts/plan-ready.py`
+- 파서: `scripts/plan_state.py`, 검사·집계 명령: `scripts/check-plan-state.py`, 시작 가능한 항목 계산: `hive run open-work`
 
 ## 상세 계획 형식
 
@@ -55,22 +55,14 @@ python scripts/check-plan-state.py --summary
 ## 지금 시작할 수 있는 항목
 
 ```sh
-python scripts/plan-ready.py
-python scripts/plan-ready.py --output json
+hive run open-work --plan docs/plans/active --record .agents/work/orchestrator/open-work.md
 ```
 
-| 묶음(JSON 이름) | 들어가는 항목 |
-| --- | --- |
-| 지금 시작 가능(`ready`) | `agent-owned`·`reopened`이고 `depends`가 모두 완료 |
-| 다른 항목 대기(`waiting_items`) | `depends`에 미완료 항목 존재. 기다리는 ID와 상태 표시 |
-| 외부 확인 대기(`waiting_evidence`) | `awaiting-external-evidence`·`blocked`. `reason` 표시 |
-| 사용자 몫(`user`) | `awaiting-user-authority`. `reason` 표시 |
-| 작업자 자리 기록에 이미 있음(`in_ledger`) | `hive session slot status`에서 실행 중이거나 끝난 작업. 새로 시작 금지 |
-
-- 파일 변경 없음. 작업자가 끝났는데 계획이 `agent-owned`인 항목은 상태 줄 갱신 대상
-- 실패·취소로 끝난 작업은 시작 가능에 남고 이유에 직전 결과 표시
-- 자리 기록을 읽지 못하면 계획만으로 계산하고 첫머리에 주의 표시, JSON은 `ledger.status: unavailable`. `--no-ledger`는 일부러 읽지 않는 선택
-- 종료 번호: 결과 출력 0(시작 가능 0개 포함), 잘못된 계획 1, 잘못된 인수 2
+- 열린 항목은 모두 시작 가능. 기록에 Hive가 확인할 수 있는 조건(다른 항목, PR, 태그, 작업자, 질문, 시각)을 적은 항목만 대기
+- 시작 가능한 항목이나 물을 것이 있으면 종료 5, 없으면 0. 0이 아니면 휴식과 "준비된 일 0" 보고 금지
+- 기록 문법: orchestrator Skill의 [작업자 세션](../../.agents/skills/orchestrator/references/worker-sessions.md#open-work-record)과 `hive run open-work --help`
+- 이 명령이 없는 39번 이하에서는 `cargo run -q -p hive-cli --bin hive -- run open-work …`로 소스에서 실행
+- `depends`, `completes-after`, 상태 줄은 사람이 읽는 계획의 순서. 명령은 기록의 조건만 확인
 - 한계: 파일 겹침, 디스크·사용량 여유, 승인 필요 여부는 미판정. 지휘 세션이 별도로 확인
 
 ## 출시 연결
