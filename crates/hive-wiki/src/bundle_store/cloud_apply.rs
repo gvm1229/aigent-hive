@@ -31,7 +31,7 @@ use crate::collection::{
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::rag::{
     claim_digest, is_kept_here, is_retired, render_claim_markdown, replaced_by, AssertionStatus,
-    CanonicalClaim, RagVisibility,
+    CanonicalClaim,
 };
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
@@ -93,7 +93,6 @@ impl CloudUpload {
     }
 }
 
-/// Result of one comparison.
 /// A replaced claim that stays current elsewhere, because the other computers could not follow
 /// its line of replacements to the end.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,10 +101,11 @@ pub struct HeldLine {
     pub claim_id: String,
     /// The marked claims that keep a step of the line here.
     pub held_by: Vec<String>,
-    /// A step holds a password or a folder of a computer, or is a retired confidential claim.
+    /// A step holds a password or a folder of a computer.
     pub cannot_be_sent: bool,
 }
 
+/// Result of one comparison.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CloudSyncOutcome {
     /// State to save. Equal to the input state when [`Self::mass_delete`] stopped the run.
@@ -607,11 +607,6 @@ fn lines_from<'a>(
     line
 }
 
-/// A retired confidential claim the cloud never had stays here (open decision, OV170-428).
-fn retired_confidential_stays(claim: &CanonicalClaim) -> bool {
-    claim.visibility == RagVisibility::Confidential
-}
-
 /// The claims as the cloud holds them, which is all a receiving computer can follow.
 #[derive(Clone, Default)]
 struct CloudView {
@@ -708,10 +703,8 @@ fn gate_uploads(
     );
     uploads.retain(|upload| {
         had.contains_key(&upload.path)
-            || claim_of(&upload.path, upload.content.as_bytes()).is_none_or(|claim| {
-                !is_retired(&claim)
-                    || (!retired_confidential_stays(&claim) && line.contains(&claim.claim_id))
-            })
+            || claim_of(&upload.path, upload.content.as_bytes())
+                .is_none_or(|claim| !is_retired(&claim) || line.contains(&claim.claim_id))
     });
     hold_back_replaced(uploads, &claims, &cloud, local, withheld)
 }
@@ -868,13 +861,7 @@ fn hold_broken_lines(
                     }
                 })
                 .collect::<BTreeSet<_>>();
-            let cannot_be_sent = line.iter().any(|id| {
-                withheld.contains(id.as_str())
-                    || (!cloud.has(id)
-                        && claims.get(id).is_some_and(|claim| {
-                            is_retired(claim) && retired_confidential_stays(claim)
-                        }))
-            });
+            let cannot_be_sent = line.iter().any(|id| withheld.contains(id.as_str()));
             HeldLine {
                 claim_id: start.to_owned(),
                 held_by: held_by.into_iter().collect(),

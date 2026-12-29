@@ -438,12 +438,13 @@ You can mark one piece of knowledge to stay only here. Tell your AI tool which p
 - Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
 - Note: an older Hive on this computer cannot read a marked knowledge file
 
-A first connection sends current knowledge only. After that, the steps in between and a forgotten last text that follow from knowledge in the cloud are sent too, as replaced or forgotten, so your other computers reach the same answer. Marked knowledge, old confidential text, and text that holds a password or a folder of a computer are not sent.
+A first connection sends current knowledge only. After that, the steps in between and a forgotten last text that follow from knowledge in the cloud are sent too, as replaced or forgotten, so your other computers reach the same answer. Marked knowledge and text that holds a password or a folder of a computer are not sent.
 
 - Note: personal text you wrote by mistake can reach the cloud even if you correct or forget it right away. Mark what must stay on this computer before the next sync
+- Note: a confidential label does not stop sending. Confidential text you wrote by mistake can reach the cloud even if you correct or forget it right away. Mark it to stay on this computer first
 - Held back: when your other computers could not follow a history to its newest text (marked knowledge in it, or texts in a row that cannot be sent), Hive holds back the newest text together with the record that the old one was replaced. Until then they keep using the old one. `status` names the knowledge and the reason
 - Releasing it: when a mark holds it, remove the mark, which also sends that text to the cloud. When text that cannot be sent holds it, forget the old knowledge on another computer; the newest text then goes
-- Note: when the forgotten last text is confidential, your other computers keep using the old one. The same happens when forgotten knowledge passed its end date and was deleted before it was first sent
+- Note: when forgotten knowledge passed its end date and was deleted before it was first sent, your other computers keep using the old one
 - Note: when marked knowledge passes its end date and is deleted, other knowledge with the same text no longer stays here
 
 To stop your other computers using the old text, forget it on one of them. If this computer then asks which content to use, either answer leaves it forgotten everywhere; "Use the cloud's" is the simple one.

@@ -1252,9 +1252,9 @@ fn held_line_texts(job: &Job<'_>, held: &[HeldLine]) -> Vec<String> {
         }
         if line.cannot_be_sent {
             lines.push(if ko {
-                format!("  - {id}: 이력에 비밀번호, 폴더 경로, 기밀 표시 때문에 보낼 수 없는 글이 있음. 다른 컴퓨터에서도 그만 쓰려면 그 컴퓨터에서 이 지식을 잊기로 표시")
+                format!("  - {id}: 이력에 비밀번호나 폴더 경로 때문에 보낼 수 없는 글이 있음. 다른 컴퓨터에서도 그만 쓰려면 그 컴퓨터에서 이 지식을 잊기로 표시")
             } else {
-                format!("  - {id}: its history holds text that cannot be sent (a password, a folder of a computer or a confidential mark). To stop using it on your other computers, forget it there")
+                format!("  - {id}: its history holds text that cannot be sent (a password or a folder of a computer). To stop using it on your other computers, forget it there")
             });
         }
         if line.held_by.is_empty() && !line.cannot_be_sent {

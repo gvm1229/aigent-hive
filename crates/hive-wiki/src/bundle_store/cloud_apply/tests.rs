@@ -2755,9 +2755,12 @@ fn a_retired_claim_the_cloud_never_had_is_not_sent() {
     let [old, never, current] = replaced_twice();
     // No line from the cloud leads to these two.
     let mut apart = global('d', "Apart.");
+    apart.visibility = RagVisibility::Confidential;
     let mut after = global('e', "After.");
     replace(&mut apart, &mut after);
     let mut forgotten = global('f', "Forgotten.");
+    forgotten.visibility = RagVisibility::Confidential;
+    forgotten.digest = claim_digest(&forgotten);
     moved_mark(&mut forgotten, None);
     for claim in [&old, &never, &current, &apart, &after, &forgotten] {
         first.write_claim(claim);
@@ -2860,9 +2863,9 @@ fn replaced_then_forgotten() -> (Cloud, Computer, Computer, CanonicalClaim, Cano
     first.write_claim(&shared);
     first.sync(&mut cloud);
     second.sync(&mut cloud);
-    // Confidential, so the forgotten end does not go either.
+    // It names a folder, so the forgotten end does not go either.
     let mut next = global('b', "Next.");
-    next.visibility = RagVisibility::Confidential;
+    keep_back(&mut next);
     replace(&mut shared, &mut next);
     moved_mark(&mut next, None);
     first.write_claim(&shared);
@@ -3250,20 +3253,30 @@ fn replacements_made_before_a_sync_leave_one_current_answer_everywhere() {
         &["G(superseded→M)", "M(superseded→N)", "H"],
         "H",
     );
-    for kind in ["confidential", "path"] {
-        case(
-            kind,
-            &|c| chain(c, &two, "m", kind),
-            &["G(superseded→M)", "H"],
-            "H",
-        );
-        case(
-            kind,
-            &|c| chain(c, &three, "m", kind),
-            &["G(superseded→M)", "N(superseded→H)", "H"],
-            "H",
-        );
-    }
+    case(
+        "path",
+        &|c| chain(c, &two, "m", "path"),
+        &["G(superseded→M)", "H"],
+        "H",
+    );
+    case(
+        "path",
+        &|c| chain(c, &three, "m", "path"),
+        &["G(superseded→M)", "N(superseded→H)", "H"],
+        "H",
+    );
+    case(
+        "confidential middle",
+        &|c| chain(c, &two, "m", "confidential"),
+        &["G(superseded→M)", "M(superseded→H)", "H"],
+        "H",
+    );
+    case(
+        "two confidential middles",
+        &|c| chain(c, &three, "mn", "confidential"),
+        &["G(superseded→M)", "M(superseded→N)", "N(superseded→H)", "H"],
+        "H",
+    );
     case(
         "merged twice",
         &|c| {
@@ -3332,7 +3345,7 @@ fn new_computer_has(cloud: &mut Cloud) -> String {
 
 #[test]
 fn a_line_a_receiver_cannot_follow_stays_here_whole() {
-    for kind in ["path", "confidential", "marked"] {
+    for kind in ["path", "marked"] {
         let (mut cloud, mut first, mut second) = blocked_line(kind);
         let held = HeldLine {
             claim_id: chain_id('g'),
@@ -3367,34 +3380,42 @@ fn a_line_a_receiver_cannot_follow_stays_here_whole() {
     }
 }
 
+#[test]
+fn a_line_over_two_confidential_middles_arrives_whole() {
+    let (mut cloud, mut first, mut second) = blocked_line("confidential");
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.held_lines, Vec::new());
+    assert_eq!(outcome.marks_held_back, 0);
+    second.sync(&mut cloud);
+    assert_quiet(&mut first, &mut cloud);
+    assert_quiet(&mut second, &mut cloud);
+    assert_eq!(current_on(&first), "H");
+    assert_eq!(current_on(&second), "H");
+    assert_eq!(new_computer_has(&mut cloud), "H");
+}
+
 /// The way out: the other computer forgets G. Each answer to the question ends with no old
 /// answer, and H arrives.
 #[test]
 fn forgetting_the_old_claim_elsewhere_lets_the_new_one_go() {
-    for kind in ["path", "confidential"] {
-        for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
-            let (mut cloud, mut first, mut second) = blocked_line(kind);
-            first.sync(&mut cloud);
-            deprecate(&second, 'g', None);
-            second.sync(&mut cloud);
-            first.sync(&mut cloud);
-            assert_eq!(
-                asked(&first),
-                vec![CloudQuestionKind::BothChanged],
-                "{kind}"
-            );
-            let path = start_path('g');
-            let answers = BTreeMap::from([(path.clone(), answer)]);
-            first.sync_with(&mut cloud, &answers, CloudPolicy::default());
-            first.sync(&mut cloud);
-            second.sync(&mut cloud);
-            assert_eq!(asked(&first), Vec::new());
-            assert_eq!(current_on(&first), "H", "{kind} {answer:?}");
-            assert_eq!(current_on(&second), "H", "{kind} {answer:?}");
-            assert_eq!(new_computer_has(&mut cloud), "H", "{kind} {answer:?}");
-            assert_quiet(&mut first, &mut cloud);
-            assert_quiet(&mut second, &mut cloud);
-        }
+    for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
+        let (mut cloud, mut first, mut second) = blocked_line("path");
+        first.sync(&mut cloud);
+        deprecate(&second, 'g', None);
+        second.sync(&mut cloud);
+        first.sync(&mut cloud);
+        assert_eq!(asked(&first), vec![CloudQuestionKind::BothChanged]);
+        let path = start_path('g');
+        let answers = BTreeMap::from([(path.clone(), answer)]);
+        first.sync_with(&mut cloud, &answers, CloudPolicy::default());
+        first.sync(&mut cloud);
+        second.sync(&mut cloud);
+        assert_eq!(asked(&first), Vec::new());
+        assert_eq!(current_on(&first), "H", "{answer:?}");
+        assert_eq!(current_on(&second), "H", "{answer:?}");
+        assert_eq!(new_computer_has(&mut cloud), "H", "{answer:?}");
+        assert_quiet(&mut first, &mut cloud);
+        assert_quiet(&mut second, &mut cloud);
     }
 }
 
@@ -3453,22 +3474,67 @@ fn a_claim_merged_from_two_lines_waits_for_both() {
 /// The answer is in the cloud already, so holding "replaced" would hide nothing.
 #[test]
 fn a_line_whose_end_the_cloud_has_is_not_held() {
-    let (mut cloud, mut first, mut second) = blocked_line("path");
-    let end = current_claims(&first)
-        .into_iter()
-        .find(|claim| claim.claim_id == chain_id('h'))
-        .expect("H");
-    overwrite(&mut cloud, &end);
-    let outcome = first.sync(&mut cloud);
-    assert_eq!(outcome.held_lines, Vec::new());
-    assert!(!is_active(
-        &start_path('g'),
-        &cloud.live()[&start_path('g')]
-    ));
-    second.sync(&mut cloud);
-    // A receiver still cannot follow the two missing steps.
-    assert_eq!(current_on(&second).len(), 3, "G and H");
-    assert_eq!(new_computer_has(&mut cloud), "H");
+    for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
+        let (mut cloud, mut first, mut second) = blocked_line("path");
+        let end = current_claims(&first)
+            .into_iter()
+            .find(|claim| claim.claim_id == chain_id('h'))
+            .expect("H");
+        overwrite(&mut cloud, &end);
+        let outcome = first.sync(&mut cloud);
+        assert_eq!(outcome.held_lines, Vec::new());
+        assert!(!is_active(
+            &start_path('g'),
+            &cloud.live()[&start_path('g')]
+        ));
+        second.sync(&mut cloud);
+        // A receiver still cannot follow the two missing steps.
+        assert_eq!(current_on(&second).len(), 3, "G and H");
+        assert_eq!(new_computer_has(&mut cloud), "H");
+        forget_g_there(&mut cloud, &mut first, &mut second, answer);
+    }
+}
+
+/// The way out where G stays in use: forget it on that computer. That computer is then asked
+/// once, and either answer ends with no old answer.
+fn forget_g_there(
+    cloud: &mut Cloud,
+    first: &mut Computer,
+    second: &mut Computer,
+    answer: CloudDecision,
+) {
+    deprecate(second, 'g', None);
+    second.sync(cloud);
+    assert_eq!(asked(second), vec![CloudQuestionKind::BothChanged]);
+    let answers = BTreeMap::from([(start_path('g'), answer)]);
+    second.sync_with(cloud, &answers, CloudPolicy::default());
+    for _ in 0..2 {
+        first.sync(cloud);
+        second.sync(cloud);
+    }
+    for computer in [&*first, &*second] {
+        assert_eq!(asked(computer), Vec::new(), "{answer:?}");
+        assert_eq!(current_on(computer), "H", "{answer:?}");
+    }
+    assert_eq!(new_computer_has(cloud), "H", "{answer:?}");
+}
+
+/// An older version sent only the "replaced", and the middles cannot go: the other computer
+/// keeps G until it forgets it.
+#[test]
+fn a_retirement_sent_over_blocked_middles_ends_when_forgotten_there() {
+    for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
+        let (mut cloud, mut first, mut second) = blocked_line("path");
+        for claim in current_claims(&first) {
+            if claim.claim_id == chain_id('g') {
+                overwrite(&mut cloud, &claim);
+            }
+        }
+        first.sync(&mut cloud);
+        second.sync(&mut cloud);
+        assert_eq!(current_on(&second), "G+H");
+        forget_g_there(&mut cloud, &mut first, &mut second, answer);
+    }
 }
 
 #[test]
@@ -3505,11 +3571,39 @@ fn a_claim_the_cloud_deleted_leads_no_middles_up() {
 }
 
 #[test]
-#[ignore = "open decision: whether a retired confidential claim the cloud never had may go"]
 fn a_confidential_forgotten_end_leaves_no_old_answer() {
     let seen = edited_before_a_sync('g', |c| {
         chain(c, &['g', 'm'], "m", "confidential");
         deprecate(c, 'm', None);
     });
     assert_eq!(seen.second, "");
+    assert_eq!(seen.fresh, "");
+    assert_eq!(seen.held, 0);
+}
+
+/// Confidentiality travels with the claim: the other computer keeps it out of export files.
+#[test]
+fn a_received_retired_confidential_claim_stays_confidential() {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, 'g', None, "Fact g.", "");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    chain(&first, &['g', 'm', 'h'], "m", "confidential");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let received = current_claims(&second)
+        .into_iter()
+        .find(|claim| claim.claim_id == chain_id('m'))
+        .expect("M");
+    assert_eq!(received.visibility, RagVisibility::Confidential);
+    assert_eq!(received.status, AssertionStatus::Superseded);
+    let export = crate::bundle_store::preview_export_bundle(
+        second.root.path(),
+        BundleScope::AllPortable,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    assert_eq!(export.confidential_excluded_count, 1);
 }
