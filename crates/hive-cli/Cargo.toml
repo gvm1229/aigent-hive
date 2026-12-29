@@ -32,9 +32,11 @@ serde.workspace = true
 serde_json.workspace = true
 serde_json_canonicalizer.workspace = true
 serde_yaml.workspace = true
-# Hades reads running processes' working folders before it removes an agent worktree; the
-# disk floor (OV170-188) reads each drive's free and total bytes.
-sysinfo = { version = "=0.39.6", default-features = false, features = ["system", "disk"] }
+# The disk floor (OV170-188) reads the free and total bytes of the one drive that holds a path.
+fs4 = { version = "=1.1.1", default-features = false, features = ["sync"] }
+# Hades reads running processes' working folders before it removes an agent worktree. Without the
+# `disk` feature: its list asks every drive, and one that does not answer stops Hive (OV170-469).
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 # The Postgres protocol for the Neon cloud copy (OV170-278). The TLS library, its ring provider
 # and the root certificates are the ones ureq already brings.
 tokio = { version = "=1.55.0", default-features = false, features = ["net", "rt", "time"] }

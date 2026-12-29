@@ -8,7 +8,7 @@ use crate::bilingual::either;
 use hive_core::disk_floor::{DiskSpace, DISK_FLOOR_CODE, DISK_UNMEASURED_CODE};
 use hive_core::held_lock::write_shared_file;
 use serde_json::{json, Value};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Discord notices for the floor are sent at most this often per user root.
 const NOTICE_INTERVAL_SECONDS: u64 = 6 * 3_600;
@@ -108,29 +108,27 @@ pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
         .map_or_else(|| path.to_path_buf(), PathBuf::from)
 }
 
-/// Compare path parts; Windows drive letters and folder names ignore case.
-fn same_part(left: Component<'_>, right: Component<'_>) -> bool {
-    if cfg!(windows) {
-        left.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
-    } else {
-        left == right
-    }
+/// Where the drive that holds `path` is mounted. Asks no other drive.
+#[cfg(unix)]
+fn mount_point(path: &Path) -> PathBuf {
+    use std::os::unix::fs::MetadataExt as _;
+    let device = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.dev()).ok();
+    let own = device(path);
+    path.ancestors()
+        .take_while(|folder| device(folder) == own)
+        .last()
+        .unwrap_or(path)
+        .to_path_buf()
 }
 
-fn holds(mount_point: &Path, path: &Path) -> Option<usize> {
-    let mount: Vec<Component<'_>> = mount_point.components().collect();
-    let mut parts = path.components();
-    for part in &mount {
-        if !same_part(*part, parts.next()?) {
-            return None;
-        }
-    }
-    Some(mount.len())
+/// Where the drive that holds `path` is mounted: its letter or share.
+#[cfg(not(unix))]
+fn mount_point(path: &Path) -> PathBuf {
+    path.ancestors().last().unwrap_or(path).to_path_buf()
 }
 
-/// Measure the drive that holds `path`: the mounted drive with the longest matching mount point.
+/// Measure the drive that holds `path`, and only that one: another drive that does not answer,
+/// such as a failing disk, must not stop Hive (OV170-469).
 pub(crate) fn measure(path: &Path) -> Result<Measured, String> {
     if let Some(fake) = fake() {
         return fake.map(|space| Measured {
@@ -140,27 +138,22 @@ pub(crate) fn measure(path: &Path) -> Result<Measured, String> {
         });
     }
     let target = resolved(path)?;
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let disk = disks
-        .list()
-        .iter()
-        .filter_map(|disk| holds(disk.mount_point(), &target).map(|depth| (depth, disk)))
-        .max_by_key(|(depth, _)| *depth)
-        .map(|(_, disk)| disk)
-        .ok_or_else(|| format!("no mounted drive holds {}", target.display()))?;
+    let drive = fs4::statvfs(&target)
+        .map_err(|error| format!("cannot measure the drive of {}: {error}", target.display()))?;
+    let mount_point = mount_point(&target);
     let space = DiskSpace {
-        available_bytes: disk.available_space(),
-        total_bytes: disk.total_space(),
+        available_bytes: drive.available_space(),
+        total_bytes: drive.total_space(),
     };
     if space.total_bytes == 0 {
         return Err(format!(
             "the drive at {} reports no size",
-            disk.mount_point().display()
+            mount_point.display()
         ));
     }
     Ok(Measured {
         path: strip_verbatim(path),
-        mount_point: disk.mount_point().to_path_buf(),
+        mount_point,
         space,
     })
 }
@@ -323,7 +316,12 @@ mod tests {
         let measured = measure(&folder.path().join("not-yet-created")).unwrap();
         assert!(measured.space.total_bytes > 0, "{measured:?}");
         assert!(measured.space.available_bytes <= measured.space.total_bytes);
-        assert!(holds(&measured.mount_point, &resolved(folder.path()).unwrap()).is_some());
+        let inside = resolved(folder.path()).unwrap();
+        assert!(inside.starts_with(&measured.mount_point), "{measured:?}");
+        assert!(
+            measured.mount_point.parent().is_none() || cfg!(unix),
+            "{measured:?}"
+        );
     }
 
     #[test]
@@ -401,14 +399,6 @@ mod tests {
         let shown = report(&[Path::new(r"\\?\C:\Users\me")]);
         set_fake(None);
         assert_eq!(shown["drives"][0]["path"], r"C:\Users\me");
-    }
-
-    #[test]
-    fn mount_points_match_whole_path_parts() {
-        assert_eq!(holds(Path::new("/"), Path::new("/home/user")), Some(1));
-        assert_eq!(holds(Path::new("/home"), Path::new("/home/user")), Some(2));
-        assert_eq!(holds(Path::new("/ho"), Path::new("/home/user")), None);
-        assert_eq!(holds(Path::new("/mnt/data"), Path::new("/mnt")), None);
     }
 
     /// OV170-356: first notices at the same moment save the time once and lose none.
