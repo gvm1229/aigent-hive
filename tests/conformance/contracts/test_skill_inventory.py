@@ -795,13 +795,15 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         # Documented exception (OV170-053 fix 3): the usage-monitor stop hook on every tool.
         usage = "hive usage monitor hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
         handoff = "hive run auto-handoff hook --host claude --event Stop --stdin-json 2>/dev/null || true"
+        # Documented exception (OV170-468): the check of the work left at the end of a turn.
+        work_left = "hive run open-work hook --host claude --stdin-json 2>/dev/null || true"
         for event, command in expected.items():
             with self.subTest(event=event):
                 commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
                 # Documented exception (OV170-239): the automatic handoff at the end of a turn.
                 wanted = {
                     "PreToolUse": [command, reminder, usage],
-                    "Stop": [command, handoff],
+                    "Stop": [command, handoff, work_left],
                 }.get(event, [command])
                 self.assertEqual(commands, wanted)
         self.assertEqual(
@@ -854,6 +856,21 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
+
+    def test_the_check_of_the_work_left_is_bounded_and_reads_no_conversation(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-468).
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/run/keep_working.rs").read_text(encoding="utf-8")
+        for needed in (
+            "HIVE_OPEN_WORK_HOOK", '"stop_hook_active"', "asks_to_wrap_up", "MAX_SAME: u32 = 2", "MAX_ROUNDS: u32 = 6",
+            "MAX_A_DAY: u32 = 30",
+        ):
+            with self.subTest(needed=needed):
+                self.assertIn(needed, text)
+        for forbidden in ('"continue"', "last_assistant_message", "transcript_path", "Command::new("):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        antigravity = (REPOSITORY_ROOT / "harness/plugins/aigent-hive/hooks.json").read_text(encoding="utf-8")
+        self.assertNotIn("open-work", antigravity)
 
     def test_scanner_detects_executable_and_activation_dependencies(self) -> None:
         hostile = "\n".join(

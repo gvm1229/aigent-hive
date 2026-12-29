@@ -436,6 +436,30 @@ fn update<T>(
     unreachable!("the loop returns within four attempts")
 }
 
+/// Whether the user's own setting asks this session to end its work now (stage 2 or 3) and the
+/// user did not say to go on. Nothing may then push the session to do more.
+pub(crate) fn asks_to_wrap_up(user_root: &Path, host: &str, session: &str, now: u64) -> bool {
+    let tool = match host {
+        "claude" => SelectedHost::Claude,
+        "codex" => SelectedHost::Codex,
+        _ => return false,
+    };
+    let (Some(config), Some(reading)) = (load_config(user_root), reading::read(user_root, host))
+    else {
+        return false;
+    };
+    let Some(due) = due(&config, tool, &reading, now) else {
+        return false;
+    };
+    let continued = reading::open_root(user_root)
+        .and_then(|root| {
+            root.snapshot_bounded(&record_path(session), MAX_RECORD_BYTES)
+                .ok()
+        })
+        .and_then(|snapshot| Record::parse(snapshot.bytes(), user_root, now).continued);
+    due.stage >= Stage::WrapUp && continued.is_none_or(|continued| due.stage > continued.stage)
+}
+
 /// One session's switches and go-ahead, read only.
 pub(super) fn session_choices(
     user_root: &Path,

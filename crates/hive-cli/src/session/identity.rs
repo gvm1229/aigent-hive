@@ -112,6 +112,12 @@ fn parse(arguments: &[String]) -> Result<Option<String>, String> {
     Ok(host)
 }
 
+/// The session of the agent that runs this command, when its host says so.
+pub(crate) fn calling_session() -> Option<String> {
+    let lookup = |name: &str| std::env::var(name).ok();
+    session_of(only_named_host(&lookup)?, &lookup)
+}
+
 /// `programs` lists what runs on this computer, `this` command included.
 fn identify(
     host: Option<&str>,

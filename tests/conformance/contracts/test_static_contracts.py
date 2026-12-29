@@ -165,7 +165,12 @@ class Phase3SchemaContract(unittest.TestCase):
                         }
                     ],
                 )
-        self.assertEqual(len(events["Stop"]), 1)
+        # OV170-468: the check of the work left at the end of a turn.
+        self.assertEqual(
+            events["Stop"][1]["hooks"],
+            [{"type": "command", "command": "hive run open-work hook --host codex --stdin-json", "timeout": 90}],
+        )
+        self.assertEqual(len(events["Stop"]), 2)
 
     def test_current_catalog_is_machine_readable_and_exact(self) -> None:
         catalog = yaml.safe_load((SKILLS / "catalog.yml").read_text(encoding="utf-8"))
