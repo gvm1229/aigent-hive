@@ -20,16 +20,16 @@ other step. A short name for the work may follow. The app asks the user before r
 ## 2. What you do yourself
 Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the user, fix a few lines in one
 file. Workers handle large documents: all share your context. End every turn, wake-up turns and turns with no merge too, by
-reporting plan progress as "63% (24/38)" and the biggest item left. Add section 5 counts: "running 3, ready but waiting 2, blocked
-7". A waiting count above zero goes first, bold, with reasons. If nothing needs the user, send only that line.
+reporting plan progress as "63% (24/38)" and the biggest item left. Add the counts of `hive run open-work` (section 5). Ready work
+that does not run goes first, bold, with the refusal that holds it. If nothing needs the user, send only that line.
 - Worker questions come to you. At every wake check each worker for open questions and for a stop waiting for input, not only
   progress. Answer pure fact lookups (a file's place, a PR's state) yourself: they are not decisions. If the host cannot message a
   worker, answer in its next brief.
 - Default, manual control: never decide for the user, who manages only this session. Make each question stand alone, name its worker
   and task, and batch all workers' questions in one question tool call (`AskUserQuestion`, `request_user_input`, `ask_question`;
-  else numbered options): at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers. User
-  away and Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no
-  approval.
+  else numbered options): at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.
+  [User away](references/worker-sessions.md#questions-while-the-user-is-away): open no question tool; it blocks messages. With
+  Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval.
 - Only while `autonomous-workflow` is also active, answer them yourself by its three classes; otherwise the default applies. What it
   keeps for the user waits for the end of the stage unless it blocks all later work or the user tells you to ask or show the open
   questions. Log each answer: worker and task, question, options, choice, reason. Workers report choices and postponed questions;
@@ -80,9 +80,10 @@ branch and build output folder.
 - Writing slots: `claim` applies the user's cap (default 3), cut by project and usage monitor. Up to 2 read-only helpers are extra.
   Never run `hive overclock on`; only the overclock Skill does, at the user's explicit request. While it is on, renew the lease as
   the overclock Skill says.
-- Ready set: at start and every wake sort all open items of the plan files, not memory: ready, blocked, the user's, awaiting only
-  outside evidence (as a check after install), running or done in the ledger. Ready: all start prerequisites done, no other group
-  fits. Prefer a command for it.
+- Ready set: at start, every wake and before any rest or "waiting 0", `hive run open-work` computes it from the plan files, not
+  memory: an item is ready unless a condition it can check holds ([record](references/worker-sessions.md#open-work-record)). Report
+  its numbers, not yours. No rest without exit 0, unless all that is left needs a worker you were refused. A user's [stop
+  condition](references/worker-sessions.md#stop-conditions) stops only its own item, and only their words end it.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots delay the plan. Tasks that unblock
   others go first. While a slot is free, a ready task waits only for these reasons, stated each time: a running task heavily
   rewrites the same core logic; another live session keeps its files; a measured disk or usage limit or spent run budget; the host

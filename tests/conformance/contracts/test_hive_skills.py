@@ -368,7 +368,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             (rules, "At the turn limit, report the work as unfinished."),
             (rules, "the exit code from rule 7, and all that failed or is undone, skipped or unverified;"),
             # Waiting.
-            (rules, "Before you rest, write one line: what you wait for and your next action."),
+            (rules, "Then write one line: what you wait for and your next action."),
             (reference, "| Claude Code | A background command that ends with the job, or `/loop`"),
             (reference, "| Codex | A foreground command that blocks until the job ends |"),
             (reference, "| Antigravity | Only the waiting the app itself offers |"),
@@ -432,7 +432,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             # End-of-stage timing, once.
             "runs from a clear request until nothing is left that you can do alone",
             "the decision log, one line per choice with its four parts",
-            "Show the log and the questions once, not every turn",
+            "Show the log and the full questions once, not every turn",
             # Question tool only.
             "**Ask only through the host's question tool.**",
             "Claude Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`",
@@ -523,6 +523,47 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "are not asked again",
             ):
                 self.assertIn(rule, section)
+
+    def test_one_open_question_never_stops_the_other_work(self) -> None:
+        """OV170-466: "nothing is ready" is a checked number, and an away user's question holds no session."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            texts = {
+                name: " ".join((root / name).read_text(encoding="utf-8").split())
+                for name in ("orchestrator/SKILL.md", "orchestrator/references/worker-sessions.md",
+                             "autonomous-workflow/SKILL.md", "autonomous-workflow/references/goal-mode.md")
+            }
+            for name, rule in (
+                ("orchestrator/SKILL.md", "stops only its own item, and only their words end it"),
+                ("orchestrator/SKILL.md", "references/worker-sessions.md#stop-conditions"),
+                ("orchestrator/references/worker-sessions.md", "Words alone hold nothing back."),
+                ("orchestrator/references/worker-sessions.md", "**It outranks every general rule and wish**"),
+                ("orchestrator/references/worker-sessions.md", "Your announcement changes nothing, and silence is no consent."),
+                ("orchestrator/references/worker-sessions.md", "**It stops only its own item.**"),
+                ("orchestrator/references/worker-sessions.md", "Work you can do yourself is never refused: do it."),
+                ("autonomous-workflow/references/goal-mode.md", "work you can do yourself is never refused"),
+                ("orchestrator/references/worker-sessions.md", "A general wish that came later does not end it"),
+                ("orchestrator/references/worker-sessions.md", "Write `- problem <id>: <what was found>` for each problem"),
+                ("orchestrator/references/worker-sessions.md", "After each compaction Hive tells how many it counted"),
+                ("orchestrator/references/worker-sessions.md", "Put off nothing in the decision log alone"),
+                ("autonomous-workflow/SKILL.md", "**A stop condition the user set outranks these rules**, also the self-check below."),
+                ("orchestrator/SKILL.md", "references/worker-sessions.md#open-work-record"),
+                ("orchestrator/SKILL.md", "references/worker-sessions.md#questions-while-the-user-is-away"),
+                ("orchestrator/SKILL.md", "open no question tool; it blocks messages"),
+                ("orchestrator/references/worker-sessions.md", "## Open work record"),
+                ("orchestrator/references/worker-sessions.md", "A question holds only the items that name it."),
+                ("orchestrator/references/worker-sessions.md", "a tidier order is no such condition"),
+                ("orchestrator/references/worker-sessions.md", "hive run open-work --plan <plan file or folder> --record <file>"),
+                ("orchestrator/references/worker-sessions.md", "neither you nor the guide session"),
+                ("orchestrator/references/worker-sessions.md", "Ask only after the checks a question rests on have ended."),
+                ("autonomous-workflow/SKILL.md", "let a command and not your memory decide what is left"),
+                ("autonomous-workflow/SKILL.md", "with a plan file, `hive run open-work` must exit 0"),
+                ("autonomous-workflow/SKILL.md", "**An open question tool cuts the session off**"),
+                ("autonomous-workflow/SKILL.md", "open the tool with all of them as soon as the user writes"),
+                ("autonomous-workflow/references/goal-mode.md", "hive run open-work --plan <file or folder> --record <file>"),
+                ("autonomous-workflow/references/goal-mode.md", "The user is away and nothing can arrive any more"),
+            ):
+                with self.subTest(root=root, rule=rule):
+                    self.assertIn(rule, texts[name])
 
     def test_a_long_command_hands_over_to_one_independent_session(self) -> None:
         """OV170-458: automatic handover, a top-level session, and never two commanders at once."""
@@ -767,11 +808,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             slots = text.split("## 5. Slots and ledger", 1)[1].split("## 6.", 1)[0]
             for section, rule in (
                 # C: every open item is sorted from the plan files, with one exact meaning of "ready".
-                (slots, "at start and every wake sort all open items of the plan files, not memory: ready, "
-                        "blocked, the user's, awaiting only outside evidence (as a check after install), running or "
-                        "done in the ledger."),
-                (slots, "Ready: all start prerequisites done, no other group fits."),
-                (slots, "Prefer a command for it."),
+                (slots, 'at start, every wake and before any rest or "waiting 0", `hive run open-work` computes it '
+                        "from the plan files, not memory: an item is ready unless a condition it can check holds"),
+                (slots, "Report its numbers, not yours. No rest without exit 0, unless all that is left needs a worker you were refused."),
                 (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
                 (slots, "Tasks that unblock others go first."),
                 # C: the closed list of reasons; a possible file conflict is not on it.
@@ -788,8 +827,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # OV170-329: only measured usage holds a worker back.
                 (slots, "Usage unmeasured never blocks: just `claim`."),
                 # F: the every-turn line carries the counts, and waiting work stands out.
-                (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
-                (duties, "A waiting count above zero goes first, bold, with reasons."),
+                (duties, 'Add the counts of `hive run open-work` (section 5).'),
+                (duties, "Ready work that does not run goes first, bold, with the refusal that holds it."),
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
                     self.assertIn(rule, section)

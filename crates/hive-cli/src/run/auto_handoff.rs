@@ -2,6 +2,7 @@
 //!
 //! - `hook --event SessionStart`: remember the starting point of a folder Hive has not seen, and
 //!   give a new session the last saved handoff as data.
+//!   After a summary of the conversation it also tells how many there were (OV170-466).
 //! - `hook --event Stop`: when the durable result (branch, commit, changed files) differs from the
 //!   saved one, replace the folder's handoff record; an active run also gets a checkpoint.
 //! - `save`: the same record with a short note from the agent (task, pull request, next step).
@@ -43,6 +44,9 @@ save records the folder's Git state now, with an optional short note for the nex
 show reads the record of this worktree; --all reads every worktree of the repository.
 ";
 
+/// Folder of the summary counts, one small file per conversation.
+const SUMMARIES: &str = "summaries";
+const MAX_SUMMARY_COUNTS: usize = 256;
 const OFF_SWITCH: &str = "HIVE_AUTO_HANDOFF";
 const RECORDS: &str = ".hive/runtime/handoffs";
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
@@ -202,8 +206,16 @@ fn hook_output(arguments: &HookArguments) -> Option<Value> {
         .unwrap_or("");
     let outcome = match arguments.event {
         Event::SessionStart => {
-            let resumed = input["source"].as_str() == Some("resume");
-            session_start(arguments, &folder).map(|text| text.filter(|_| !resumed))
+            let source = input["source"].as_str();
+            let counted = (source == Some("compact"))
+                .then(|| count_summary(arguments, session))
+                .flatten();
+            session_start(arguments, &folder)
+                .map(|text| text.filter(|_| source != Some("resume")))
+                .map(|text| match (counted, text) {
+                    (Some(counted), Some(text)) => Some(format!("{counted}\n{text}")),
+                    (counted, text) => counted.or(text),
+                })
         }
         Event::Stop => stop(arguments, &folder, session).map(|()| None),
     };
@@ -211,6 +223,50 @@ fn hook_output(arguments: &HookArguments) -> Option<Value> {
         Ok(None) => None,
         Ok(Some(text)) => Some(session_context(arguments.host, &text)),
         Err(reason) => failure_notice(arguments, session, &reason),
+    }
+}
+
+/// Count the summaries of one conversation, so that no agent counts them from memory (OV170-466).
+/// Claude Code and Codex start a summarized session again with the source `compact`; Antigravity
+/// has no such event. A summary before this version of Hive is not in the number.
+fn count_summary(arguments: &HookArguments, session: &str) -> Option<String> {
+    if session.is_empty() {
+        return None;
+    }
+    let user_root = arguments
+        .user_root
+        .clone()
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+        .filter(|root| root.join(".hive").is_dir())?;
+    let relative = format!(
+        "{RECORDS}/{SUMMARIES}/{}",
+        &sha256_digest(session.as_bytes())[7..39]
+    );
+    let count = fs::read_to_string(user_root.join(&relative))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+        .saturating_add(1);
+    crate::workspace::write_user_file(&user_root, &relative, count.to_string().as_bytes()).ok()?;
+    prune_summaries(&user_root.join(RECORDS).join(SUMMARIES));
+    Some(format!(
+        "Summaries of this conversation counted by Hive: {count}."
+    ))
+}
+
+/// Keep the newest counts only; a conversation that old does not go on.
+fn prune_summaries(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    files.sort();
+    let old = files.len().saturating_sub(MAX_SUMMARY_COUNTS);
+    for (_, path) in &files[..old] {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -383,9 +439,10 @@ fn save(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     let note = (note != Note::default()).then_some(note);
     let (target, place) = command_place(&options)?;
     let work = Work::read(&target).map_err(AdapterError::Internal)?;
-    let changed = place
-        .save(&target, &work, note)
-        .map_err(AdapterError::Internal)?;
+    let changed = match place.save(&target, &work, note) {
+        Ok(changed) => changed,
+        Err(error) => return refused_write(&place, &error).ok_or(AdapterError::Internal(error)),
+    };
     let record = place.read();
     Ok(ActionResult {
         schema_version: 1,
@@ -406,6 +463,25 @@ fn save(arguments: &[String]) -> Result<ActionResult, AdapterError> {
         evidence: Vec::new(),
         next_action: None,
         data: Some(json!({"handoff": record.and_then(|record| record.handoff)})),
+    })
+}
+
+/// A failed save in a user root this process may only read, as in a sandbox (OV170-396).
+fn refused_write(place: &Place, step: &str) -> Option<ActionResult> {
+    let error = crate::unwritable::refusal(&place.user_root)?;
+    Some(ActionResult {
+        schema_version: 1,
+        action: "SaveAutoHandoff",
+        status: "error",
+        exit_code: 10,
+        code: crate::unwritable::CODE,
+        message: format!(
+            "Hive may not write its data folder here: {error}. The step that failed: {step}"
+        ),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(crate::unwritable::text()),
+        data: None,
     })
 }
 

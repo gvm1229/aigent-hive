@@ -35,6 +35,77 @@ last report. Take the numbers from the plan files, never from session memory, an
 after a context compaction. Reason: the user follows a long run by this line, and it was dropped once
 after a compaction. If the project has its own rule for this report, that rule's details win.
 
+## Open work record
+
+Reason: a commander once reported "waiting 0" from memory and idled for hours while one question was
+open. The plan still held work that took minutes, put off "until task X ends" although it did not
+need X. So `hive run open-work` decides what is ready, not you. Without options it prints the whole
+grammar of the record.
+
+1. Every open plan item is ready unless the record names a condition that the command can check:
+   `- <id>: waits <condition>, <condition> | <note>`. Conditions: another open `<id>`, `pr:<number>`,
+   `tag:<name>` (a release), `worker:<task>` (its slot is held), `question:<name>`, and
+   `until:<UTC time>` for a job it cannot see, two hours at most. To extend a time, add the new one
+   and keep the old: one extension counts, a second does not. Words alone hold nothing back.
+2. Name a condition only when the work cannot be done without its result. The same files, a possible
+   conflict or a tidier order is no such condition.
+3. Write `- question <name> since <UTC time>: <text>` for each question the user has not answered. The
+   moment the answer arrives, delete that line: the command cannot know of the answer, but it shows
+   every open question with its age, so read them. A question holds only the items that name it. While
+   a check it rests on still runs, end it with `| waits <condition>`.
+4. Put off nothing in the decision log alone: give it a plan item, or a line of its own in the record.
+   What nobody wrote down, no command can find. So after each compaction and each worker report, read
+   the log since the last check for work without a line.
+5. At every wake, before a rest and before you say that nothing is ready, run
+   `hive run open-work --plan <plan file or folder> --record <file>`. Exit 0: nothing is ready. Exit 5:
+   it names what is ready, what to ask first, and what it could not check or read. Start or fix that.
+   Report its numbers, never your own.
+6. Rest without exit 0 only when all that is left (a) needs a worker and `claim` or the host refused
+   one in this wake (one refusal covers every such item), or (b) could not be checked, or waits for a
+   reason that section 5 of the Skill allows. Work you can do yourself is never refused: do it. Arm a
+   wake-up, and name the reason instead of "0".
+7. Go through the items by hand only when the command does not exist or crashes, and say so.
+8. What the command cannot see: `pr:` only means that the pull request is open, and `worker:` that the
+   slot is held. So before a rest look at the checks of each pull request and at each worker in the host
+   list; a failed check, a finished review or a dead worker is work for you now. A job that takes longer
+   than two times `until:` becomes a question or counts as not checked.
+
+## Stop conditions
+
+A stop condition is a point at which the user said to stop and ask, such as "if a leak turns up again,
+stop and ask me". Reason: a commander dropped one after the user had complained about questions in the
+middle of the work, and nobody had asked the user.
+
+- **It outranks every general rule and wish**: "never stop midway", "do not ask me", urgency, a goal,
+  your own clear recommendation. Only the user's words about that condition itself change or end it.
+  Your announcement changes nothing, and silence is no consent. A general wish that came later does
+  not end it: keep it, and add to its question whether it still holds.
+- **It stops only its own item.** Do not fix or merge that item, and go on with everything else.
+- Keep each in the record as `- stop <id>: "<the user's exact words>" <time>`; `*` instead of the id
+  when it covers all work, and `after 2 problems: ` before the words when it takes that many.
+- Write `- problem <id>: <what was found>` for each problem that a review, a check or a worker reports
+  on such an item, before you do anything about it. You need not judge whether it is bad enough: when
+  in doubt, write it. Once the condition is met, the command fails until an open question holds the
+  item: `- question <name> since <time>: ...` and `- <id>: waits question:<name>`.
+- The user's answer goes in as `- settled <id>: "<their words>" <time>`. Earlier problems are then over.
+- Before you tell the user that you broke or kept a promise, read these lines and your log.
+- When you hand over, the record goes along.
+
+## Questions while the user is away
+
+An open question tool holds its session until the answer. Seen in the Claude desktop app: messages
+from other sessions arrived only after the answer, so corrected facts and a second question waited
+seven hours. Codex and Antigravity: not tested; treat them the same.
+
+- **The user is there** (they wrote in this turn, or asked for the questions): use the question tool.
+- **The user is away** and a message, a worker, a job or another question can still arrive: do not open
+  the tool, neither you nor the guide session. Keep the questions in one list, end the turn with a
+  short notice of all of them (the host's end-of-turn buttons may carry it), and use Discord where it is
+  set up. When the user next writes, first correct the list, then ask all of it in one tool call.
+- Ask only after the checks a question rests on have ended. If its facts change later, change the
+  question or withdraw it. An answer to old facts is confirmed once before you act on it.
+- Send the guide session all open questions together, and new facts at once.
+
 ## Long background jobs
 
 - Every command a worker runs in the background has a time limit fitting its measured time, at most
@@ -210,8 +281,9 @@ slot, so running workers need theirs again. Prefer the release above for one slo
 A session that was compacted many times forgets rules and costs more each turn. So hand command to a
 fresh session without being asked. Each call of this Skill covers these starts too.
 
-**When.** Count your compactions: each time the conversation begins again from a summary, add one to
-the handoff file below. From the 8th on, start no new worker. From the 10th on, hand over at the next
+**When.** After each compaction Hive tells how many it counted (Claude Code, Codex): use that number and
+add the ones from before Hive counted; if your own count is higher, use that. Where no such line comes, as in Antigravity, add one to the
+handoff file below each time the conversation begins again from a summary. From the 8th on, start no new worker. From the 10th on, hand over at the next
 calm point: no worker runs and no merge, release or installation is half done. The user may also ask
 for it at any time. Tell the user once, in one line, that you hand over.
 

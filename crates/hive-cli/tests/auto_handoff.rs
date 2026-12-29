@@ -587,3 +587,27 @@ fn an_issued_dispatch_keeps_its_revision_and_ambiguous_runs_are_never_guessed() 
     assert!(output.contains("2 unfinished runs"), "{output}");
     assert_eq!(run_files(&fixture), saved);
 }
+
+/// OV170-466: the commander hands over after ten summaries, so a program counts them.
+#[test]
+fn every_summary_of_a_conversation_is_counted_for_that_conversation_only() {
+    let fixture = fixture();
+    let start = |host: &str, session: &str, source: &str| {
+        let input = serde_json::json!({
+            "cwd": fixture.work, "session_id": session, "source": source,
+            "hook_event_name": "SessionStart",
+        });
+        hook_with(&fixture, host, "SessionStart", &input, &[])
+    };
+    assert_eq!(start("claude", "s1", "startup"), "");
+    for count in 1..=3 {
+        let text = context(&start("claude", "s1", "compact"));
+        assert!(
+            text.contains(&format!("counted by Hive: {count}.")),
+            "{text}"
+        );
+    }
+    assert!(!start("claude", "s1", "resume").contains("Summaries"));
+    let other = context(&start("codex", "s2", "compact"));
+    assert!(other.contains("counted by Hive: 1."), "{other}");
+}

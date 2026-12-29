@@ -23,6 +23,7 @@
         "EvaluatePolicy",
         "ConfigurePolicyHooks",
         "ReviewPolicyCandidate",
+        "CheckOpenWork",
         "SetupHarness",
         "SetupHiveUser",
         "DescribeHiveUserSetup",

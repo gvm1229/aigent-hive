@@ -55,13 +55,43 @@ rule of the Skill stays.
 
 ## Wait
 
-First write the line: what you wait for and the next action.
+First let the command decide whether something is left to do:
+`hive run open-work --plan <file or folder> --record <file>`. Every open plan item is ready unless your
+record names a condition that the command can check. Without options it prints the grammar:
+
+- `- <id>: waits <condition> | <note>`, with another open `<id>`, `pr:<number>`, `tag:<name>`,
+  `worker:<task>`, `question:<name>` or `until:<UTC time>` (a job it cannot see; two hours, one
+  extension). Give work you put off a line too: words alone leave it ready.
+- `- question <name> since <UTC time>: <text>`: delete it when the answer arrives.
+- `- stop <id>: "<the user's exact words>"`, `- problem <id>: <what was found>` for every problem on such
+  an item before you touch it, and `- settled <id>: "<the user's answer>"`. Once a stop condition is
+  met, the command fails until an open question holds the item.
+
+Exit 0: nothing is ready. Rest without it only when all that is left needs a worker or a host start that
+was refused in this wake, or could not be checked; work you can do yourself is never refused. `pr:` only
+means that the pull request is open: look at its checks yourself before a rest. Exit 5: start what it names as ready, ask what it says to ask, and correct
+what it could not read or check. Go through the items by hand only when the command does not exist or
+crashes, and say so.
+
+Then write the line: what you wait for and the next action.
 
 | App | Wait with |
 | --- | --- |
 | Claude Code | A background command that ends with the job, or `/loop` when no command can wait for it |
 | Codex | A foreground command that blocks until the job ends |
 | Antigravity | Only the waiting the app itself offers |
+
+## Questions while the user is away
+
+Seen in the Claude desktop app: while a question tool was open, messages from other sessions arrived
+only after the answer, seven hours later. Codex and Antigravity: not tested; treat them the same.
+
+- The user wrote in this turn, or asked for the questions: use the question tool.
+- The user is away and a job, a worker, another session or another question can still arrive: list all
+  open questions at the end of the turn as a notice. The host's end-of-turn buttons may carry it. When
+  the user next writes, correct the list first and ask all of it in one tool call.
+- The user is away and nothing can arrive any more: the question tool may stay open.
+- A changed fact changes the question. Confirm an answer to old facts once before you act on it.
 
 ## End
 

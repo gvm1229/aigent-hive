@@ -1,6 +1,8 @@
 use super::{emit_action_result, ActionResult, Evidence};
 mod auto_handoff;
+mod open_work;
 pub(crate) const HANDOFF_USAGE_TEXT: &str = auto_handoff::USAGE;
+pub(crate) const OPEN_WORK_USAGE_TEXT: &str = open_work::USAGE;
 pub(crate) use auto_handoff::holds_likely_secret;
 pub(crate) mod policy_review;
 use crate::usage::{
@@ -1548,6 +1550,12 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
         .is_some_and(|argument| argument == "auto-handoff")
     {
         return auto_handoff::run(&arguments[1..]);
+    }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "open-work")
+    {
+        return open_work::run(&arguments[1..]);
     }
     if arguments == ["checkpoint", "--help"] {
         out!("{CHECKPOINT_USAGE}");
