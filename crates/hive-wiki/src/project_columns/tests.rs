@@ -1151,3 +1151,105 @@ fn releasing_adds_to_what_the_own_column_says_already() {
     assert_eq!(row.statements.len(), 1, "the new words replace the old");
     assert_eq!(row.labels["subject"].latest("subject"), Some(&"new".into()));
 }
+
+/// Connect a computer that lost its copy of the columns to a new, empty cloud.
+fn lose_everything_but_the_folder(desk: &mut Desk, pc: usize) {
+    desk.clouds.push(Shared::default());
+    desk.pcs[pc].1 = desk.clouds.len() - 1;
+    desk.pcs[pc].0.lose_copy();
+    desk.sync(pc);
+}
+
+#[test]
+fn a_released_fact_ends_what_it_replaced_even_when_that_comes_later() {
+    let mut desk = Desk::new(2);
+    let own = fact("a", "own");
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say_private(1, &own).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&own.id())).unwrap();
+    lose_everything_but_the_folder(&mut desk, 1);
+    desk.pcs[1].0.release(&own.id()).unwrap();
+    desk.sync(1);
+    let cloud = serde_json::to_string(&desk.clouds[1]).unwrap();
+    assert!(!cloud.contains(&x().id()), "nobody shares it here yet");
+    desk.pcs[0].1 = 1;
+    desk.sync_all();
+    desk.assert_screens(&[&["own"], &["own"]]);
+}
+
+#[test]
+fn a_released_fact_stays_replaced_when_the_reason_comes_later() {
+    let mut desk = Desk::new(2);
+    let own = fact("a", "own");
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say_private(1, &own).unwrap();
+    desk.pcs[1].0.end(&own.id(), Some(&x().id())).unwrap();
+    lose_everything_but_the_folder(&mut desk, 1);
+    desk.pcs[1].0.release(&own.id()).unwrap();
+    desk.sync(1);
+    let cloud = serde_json::to_string(&desk.clouds[1]).unwrap();
+    assert!(!cloud.contains(&x().id()), "nobody shares it here yet");
+    desk.pcs[0].1 = 1;
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn an_ending_stays_here_while_its_reason_is_private_here() {
+    let mut desk = Desk::new(2);
+    let own = fact("a", "own");
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say_private(1, &own).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&own.id())).unwrap();
+    // Another computer shares the same words; the mark on this one still counts.
+    desk.say(0, &own).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["own", "x"], &["own"]]);
+}
+
+#[test]
+fn releasing_does_not_tell_of_a_reason_that_is_still_private() {
+    let mut desk = Desk::new(2);
+    let reason = fact("a", "reason");
+    desk.say_private(1, &x()).unwrap();
+    desk.say_private(1, &reason).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&reason.id())).unwrap();
+    desk.pcs[1].0.release(&x().id()).unwrap();
+    desk.sync_all();
+    let cloud = serde_json::to_string(&desk.clouds[0]).unwrap();
+    assert!(!cloud.contains(&reason.id()));
+    desk.assert_screens(&[&["x"], &["reason"]]);
+}
+
+#[test]
+fn releasing_takes_along_the_older_statements_of_the_fact() {
+    let mut desk = Desk::new(2);
+    desk.say_private(0, &x()).unwrap();
+    let copy = desk.pcs[0].clone();
+    desk.say_private(0, &x()).unwrap();
+    desk.pcs[0].0.release(&x().id()).unwrap();
+    desk.sync_all();
+    desk.forget(1, &x()).unwrap();
+    desk.sync_all();
+    // The copy of the folder has only the older statement, and it was forgotten as well.
+    desk.pcs.push(copy);
+    desk.pcs[2].0.release(&x().id()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[], &[]]);
+}
+
+#[test]
+fn releasing_takes_along_what_was_known_of_erasures() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.erase(0, "x");
+    desk.sync_all();
+    desk.say_private(0, &x()).unwrap();
+    desk.pcs[0].0.release(&x().id()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}

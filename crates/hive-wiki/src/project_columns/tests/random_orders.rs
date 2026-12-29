@@ -236,9 +236,56 @@ impl World {
                 self.is_own(who, *later) && (!itself || self.events[*later].fact == event.fact)
             });
         (self.is_own(who, index) && kept)
+            || self.followed(index, Some(name), known)
             || releases
                 .iter()
                 .any(|later| self.is_in(pc, *later, &event.fact, name, known))
+    }
+
+    /// Whether the folder of a private ending moved it into a column of the project `name`, which it
+    /// does once the ended fact and the reason are both public.
+    fn followed(&self, index: usize, name: Option<&str>, known: &Known) -> bool {
+        let event = &self.events[index];
+        event.private
+            && matches!(event.did, Did::End { .. })
+            && known.iter().any(|later| {
+                let moved = &self.events[*later];
+                let here = |name| self.name_of(&moved.column, known) == name;
+                matches!(&moved.did, Did::Move { of, .. } if of.contains(&index))
+                    && moved.fact == event.fact
+                    && name.is_none_or(here)
+            })
+    }
+
+    /// Whether a command of any computer made the fact public.
+    fn is_public(&self, fact: &str) -> bool {
+        self.events.iter().any(|event| {
+            let said = matches!(event.did, Did::Say { .. }) && !event.private;
+            event.fact == fact && (said || event.did == Did::Release)
+        })
+    }
+
+    /// Endings by a fact that this folder released later. They have to reach everybody, so the
+    /// judge counts them even where they never arrived.
+    fn released(&self, pc: &Pc) -> Known {
+        let past = &self.past[&pc.who];
+        let own = past.iter().copied();
+        let own = own.filter(|index| self.is_own(pc.who, *index));
+        let released = own.clone().filter(|index| {
+            let event = &self.events[*index];
+            let Did::End { by: Some(by) } = &event.did else {
+                return false;
+            };
+            // What is private here, also again, keeps its endings here.
+            event.private
+                && !pc.columns.is_private(&event.fact)
+                && !pc.columns.is_private(by)
+                && own.clone().any(|later| {
+                    let release = &self.events[later];
+                    later > *index && release.did == Did::Release && release.fact == *by
+                })
+        });
+        released.collect()
     }
 
     fn note(&mut self, pc: &Pc, fact: &Fact, did: Did, private: bool) -> usize {
@@ -312,8 +359,14 @@ impl World {
                         && here
                         && self.given_in(pc.who, past, *index, column)
                 });
-                let told = told.collect();
-                self.log.entry(key).or_insert(told);
+                let told = told.collect::<Known>();
+                // Two copies of a folder can end the same statements for the same reason and so
+                // write the same row; it tells of both endings.
+                let ends = told.iter().copied();
+                let ends = ends.filter(|event| matches!(self.events[*event].did, Did::End { .. }));
+                let ends = ends.collect::<Known>();
+                let known = self.log.entry(key);
+                known.and_modify(|row| row.extend(ends)).or_insert(told);
             }
         }
     }
@@ -565,6 +618,7 @@ impl Pc {
         let own = |columns: &Columns| columns.shared.columns.get(&columns.own).cloned();
         let lost = self.columns.is_lost();
         let older = self.columns.shared.clone();
+        let private = self.columns.private.clone();
         if self.columns.receive(&cloud, &here, &mut || world.tag()) {
             assert_ne!(self.columns.own, before);
             assert!(lost || world.copied.contains(&before), "taken for a copy");
@@ -593,12 +647,42 @@ impl Pc {
                 }
             }
         }
+        self.note_followed(world, &private);
         world.write_joined(&older, &cloud, &self.columns.shared);
         world.write_down(self);
         let told = world.told_by(&self.columns.shared);
         world.past.get_mut(&self.who).unwrap().extend(told);
         self.refresh();
         cloud
+    }
+
+    /// Note the endings that left the private column, `private` before, with what was received.
+    fn note_followed(&self, world: &mut World, private: &Column) {
+        for (fact, row) in private {
+            for by in row.ended.keys() {
+                let has = |row: Option<&Row>| row.is_some_and(|row| row.ended.contains_key(by));
+                let own = self.columns.shared.row(&self.columns.own, fact);
+                if has(self.columns.private.get(fact)) || !has(own) {
+                    continue;
+                }
+                for fact in [fact, by] {
+                    assert!(world.is_public(fact) && !self.columns.is_private(fact));
+                }
+                let of = world.past[&self.who].iter().copied().filter(|index| {
+                    let event = &world.events[*index];
+                    let same = event.did
+                        == Did::End {
+                            by: Some(by.clone()),
+                        };
+                    same && event.private && event.fact == *fact && world.is_own(self.who, *index)
+                });
+                let of = of.collect();
+                let only = Known::new();
+                let index = world.note(self, &nothing(), Did::Move { of, only }, false);
+                world.events[index].fact.clone_from(fact);
+                world.events[index].text.clone_from(&row.text);
+            }
+        }
     }
 
     /// The second half; the cloud may have changed since `cloud`.
@@ -714,6 +798,9 @@ fn is_free(world: &World, known: &Known, event: &Event, index: usize) -> bool {
             other.did == Did::Release && same && other.fact == fact
         })
     };
+    if world.followed(index, None, known) {
+        return true;
+    }
     let by = match &event.did {
         Did::End { by } => by.as_deref(),
         _ => None,
@@ -768,8 +855,7 @@ fn latest(world: &World, places: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<usize>
     counts.map(|(index, _)| *index).collect()
 }
 
-fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
-    let known = &world.past[&pc.who];
+fn promise(world: &World, pc: &Pc, known: &Known) -> BTreeMap<String, Promise> {
     let here = world.name_of(&pc.columns.own, known);
     let free = |index: usize| is_free(world, known, &world.events[index], index);
     let marks = |event: &Event| {
@@ -886,12 +972,13 @@ fn in_ring(fact: &str, promise: &BTreeMap<String, Promise>) -> bool {
     back
 }
 
-/// Judge one screen now.
-fn look(world: &World, pc: &Pc) -> Vec<String> {
+/// Judge one screen now. `due` are commands of others that have to have arrived.
+fn look(world: &World, pc: &Pc, due: &Known) -> Vec<String> {
     if !pc.linked || pc.columns.is_lost() {
         return Vec::new();
     }
-    let promise = promise(world, pc);
+    let known = world.past[&pc.who].union(due).copied().collect();
+    let promise = promise(world, pc, &known);
     let view = pc.columns.view();
     let mut wrong = Vec::new();
     let mut found = |what: &str, fact: &Fact| wrong.push(format!("{what}: {}", fact.text));
@@ -938,9 +1025,10 @@ fn look(world: &World, pc: &Pc) -> Vec<String> {
 }
 
 fn judge(world: &World, pcs: &[Pc]) -> Vec<String> {
+    let due = pcs.iter().flat_map(|pc| world.released(pc)).collect();
     let mut wrong = pcs
         .iter()
-        .flat_map(|pc| look(world, pc))
+        .flat_map(|pc| look(world, pc, &due))
         .collect::<Vec<_>>();
     let shared = |pc: &Pc| {
         let mut columns = pc.columns.clone();
@@ -956,22 +1044,16 @@ fn judge(world: &World, pcs: &[Pc]) -> Vec<String> {
             wrong.push("the screens differ".to_owned());
         }
     }
-    let public = |fact: &str| {
-        world.events.iter().any(|event| {
-            let said = matches!(event.did, Did::Say { .. }) && !event.private;
-            event.fact == fact && (said || event.did == Did::Release)
-        })
-    };
     let private = world.events.iter().filter(|event| event.private);
     for event in private.filter(|event| matches!(event.did, Did::Say { .. })) {
-        if !public(&event.fact) && world.left.contains(&event.fact) {
+        if !world.is_public(&event.fact) && world.left.contains(&event.fact) {
             wrong.push("private knowledge was sent".to_owned());
         }
     }
     for cloud in &world.clouds {
         for text in cloud.marks.keys() {
             let mut same = world.events.iter().filter(|event| event.text == *text);
-            if !same.any(|event| public(&event.fact)) {
+            if !same.any(|event| world.is_public(&event.fact)) {
                 wrong.push("the number of a private text was sent".to_owned());
             }
         }
@@ -997,6 +1079,26 @@ fn settle(world: &mut World, pcs: &mut [Pc]) {
         for pc in pcs.iter_mut() {
             pc.sync(world, None);
         }
+    }
+}
+
+/// A private fact replaces another one, which is erased before the first is released.
+fn erase_then_release(world: &mut World, pc: &mut Pc, dice: &mut Dice, count: &mut usize) {
+    if !pc.linked || !pc.ready(world, true) {
+        return;
+    }
+    *count += 1;
+    let [gone, next] = ["gone", "next"].map(|text| {
+        let text = format!("{text}{}{count}", pc.truth);
+        super::fact("t0", &text)
+    });
+    pc.say(world, &gone, true, true);
+    pc.say(world, &next, true, true);
+    pc.end(world, &gone, Some(&next), true);
+    pc.erase(world, &gone);
+    // Otherwise it may be released later, or never.
+    if dice.percent(70) {
+        pc.release(world, &next);
     }
 }
 
@@ -1163,6 +1265,9 @@ fn run(seed: u64) -> Vec<String> {
         .collect::<Vec<_>>();
     let joins = pcs.iter().map(|_| 4 + dice.below(20)).collect::<Vec<_>>();
     let mut count = 0;
+    // Dice of their own, so that the other orders stay as they were.
+    let mut extra = Dice(!seed);
+    let erases = extra.percent(25);
     for now in 0..60 {
         for (pc, joins) in pcs.iter_mut().zip(&joins) {
             if *joins == now && !pc.linked {
@@ -1170,8 +1275,11 @@ fn run(seed: u64) -> Vec<String> {
             }
         }
         let at = dice.below(pcs.len());
+        if erases && extra.percent(10) {
+            erase_then_release(&mut world, &mut pcs[at], &mut extra, &mut count);
+        }
         step(&mut world, &mut pcs, at, &mut dice, &mut count);
-        let wrong = look(&world, &pcs[at]);
+        let wrong = look(&world, &pcs[at], &Known::new());
         if !wrong.is_empty() {
             return wrong;
         }
@@ -1193,7 +1301,7 @@ fn run(seed: u64) -> Vec<String> {
         if let Some(fact) = dice.pick(&current).filter(|_| dice.percent(50)) {
             pc.end(&mut world, &fact, None, true);
         }
-        wrong.extend(look(&world, pc));
+        wrong.extend(look(&world, pc, &Known::new()));
     }
     settle(&mut world, &mut pcs);
     wrong.extend(judge(&world, &pcs));
@@ -1205,6 +1313,34 @@ fn run(seed: u64) -> Vec<String> {
     wrong
 }
 
+/// The judge has to see an ending that never left, although nobody who misses it knows of it.
+#[test]
+fn the_judge_misses_no_ending_that_stayed_behind() {
+    let mut world = World {
+        clouds: vec![Shared::default(), Shared::default()],
+        ..World::default()
+    };
+    let mut pcs = ["P", "P"].map(|_| Pc::new(&mut world, 'P', 0, "app"));
+    let [mac, pc] = &mut pcs;
+    let (old, own) = (super::fact("t", "old"), super::fact("t", "own"));
+    mac.link(&mut world);
+    pc.link(&mut world);
+    mac.say(&mut world, &old, false, true);
+    mac.sync(&mut world, None);
+    pc.sync(&mut world, None);
+    pc.say(&mut world, &own, true, true);
+    pc.end(&mut world, &old, Some(&own), true);
+    pc.columns.lose_copy();
+    world.forget(pc);
+    pc.cloud = 1;
+    pc.sync(&mut world, None);
+    pc.release(&mut world, &own);
+    pc.sync(&mut world, None);
+    mac.cloud = 1;
+    settle(&mut world, &mut pcs);
+    assert_eq!(judge(&world, &pcs), Vec::<String>::new());
+}
+
 /// `HIVE_COLUMN_ORDERS=first..last` runs others, for a longer search.
 #[test]
 fn random_orders_keep_the_promise() {
@@ -1213,7 +1349,10 @@ fn random_orders_keep_the_promise() {
     let (first, last) = orders.map_or((0, 400), |(first, last)| {
         (first.parse().unwrap(), last.parse().unwrap())
     });
+    // Two copies of a folder once wrote the same row here.
+    let again = orders.is_none().then_some(813_487);
     let wrong = (first..last)
+        .chain(again)
         .filter_map(|seed| {
             let wrong = run(seed);
             (!wrong.is_empty()).then(|| format!("{seed}: {}", wrong.join(", ")))

@@ -909,7 +909,32 @@ impl Columns {
                 .collect::<Vec<_>>();
             self.join(&unknown, random);
         }
+        self.follow_released();
         moves
+    }
+
+    /// Move endings out of the private column once the ended fact and the reason are both public.
+    /// A release leaves an ending behind while no column has the other fact, as after the copy was
+    /// lost; without this the computers would never agree again (rule 15).
+    fn follow_released(&mut self) {
+        let mut ready = Vec::new();
+        for (fact, row) in &self.private {
+            if row.statements.is_empty() && self.is_shared(fact) {
+                let public = |by: &&String| self.is_shared(by) && !self.is_private(by);
+                let reasons = row.ended.keys().filter(public);
+                ready.extend(reasons.map(|by| (fact.clone(), by.clone())));
+            }
+        }
+        for (fact, by) in ready {
+            let Some(row) = self.private.get_mut(&fact) else {
+                continue;
+            };
+            let text = row.text.clone();
+            let tags = row.ended.remove(&by).unwrap_or_default();
+            let public = self.write(&fact, &text, false);
+            public.ended.entry(by).or_default().extend(tags);
+        }
+        self.private.retain(|_, row| !row.is_empty());
     }
 
     /// Whether the cloud has something in the own column that this folder did not write: the folder
