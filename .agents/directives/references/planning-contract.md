@@ -59,7 +59,7 @@ Format: [plan state](../../../docs/guides/plan-state.md).
 - When a PR merges and only a real check remains, the commander sets the item to
   `awaiting-external-evidence` with `owner` and that check in one line as `reason`. In open items
   that need only the merged code, the commander moves its ID from `depends:` to `completes-after:`.
-- `python scripts/plan-ready.py` shows which items can start now and what the others wait for.
+- `hive run open-work` (record required) decides which items can start now.
 
 - The plan files store no counts. `python scripts/check-plan-state.py --summary` prints them; never
   write them into `PLAN.md` or `CURRENT.md`.
