@@ -1552,3 +1552,26 @@ fn a_note_taken_away_is_taken_away_everywhere() {
     sync_all(&[&mac, &pc], &mut cloud);
     assert_eq!([applies(&pc), applies(&mac)], [None, None]);
 }
+
+#[test]
+fn a_note_of_the_first_connection_is_the_same_everywhere() {
+    let text = "the project draws maps";
+    let applies = |computer: &Computer| {
+        let scan = computer.active()[0].scan_metadata.clone();
+        scan.unwrap().applicability
+    };
+    // Random tags decide whose note counts, so try until both had their turn.
+    let mut seen = BTreeSet::new();
+    while seen.len() < 2 {
+        let mut cloud = Shared::default();
+        let mac = Computer::linked('b', &mut cloud);
+        scan(&mac, text, None);
+        mac.sync(&mut cloud);
+        let pc = Computer::new('a');
+        scan(&pc, text, Some("on paper"));
+        pc.link(&cloud);
+        sync_all(&[&pc, &mac], &mut cloud);
+        assert_eq!(applies(&pc), applies(&mac));
+        seen.insert(applies(&pc));
+    }
+}
