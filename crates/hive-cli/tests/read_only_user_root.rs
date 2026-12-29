@@ -190,7 +190,7 @@ const READS: &[(&str, &str)] = &[
 const NOT_READS: &[(&str, &str)] = &[
     ("changes something", "agent create|agent apply|agent disable|agent remove|agent attest|project upgrade|project repair|project register|msg send|msg claim|msg ack|msg flow|msg cancel-ack|msg prune|stop clear|knowledge ingest|knowledge add|knowledge promote|knowledge delete|knowledge suppress|knowledge remember|knowledge authorize-confidential|knowledge authorize-collection|knowledge collection|knowledge refresh|knowledge export|knowledge import|index rebuild|update repair|usage threshold|usage session|usage capture|usage relay|usage fallback-install|usage exception|usage statusline|workspace set|host update|report collect|report export|korean sanitize|korean pack|session begin|session update|session close|overclock on|overclock off|overclock renew|run checkpoint|orchestration plan|orchestration dispatch|orchestration receipt|orchestration cancel|orchestration recover|orchestration authority|orchestration migrate|judge package|judge receipt|judge quorum|discord inbound|discord register|discord ask|discord wait|discord answer"),
     ("answers a host hook, whose own tests cover it", "msg hook|knowledge prompt-context|knowledge rule-reminder|workspace hook|session title-hook|policy hook|policy hooks|hook"),
-    ("reads only the files its options name or the project", "agent preview|agent recommend|agent validate|agent preflight|agent route|role validate|role handoff|roster check|summon|msg status|knowledge read|knowledge graph|knowledge vector|source-wiki lint|source-wiki index|source-wiki query|source-wiki graph|source-wiki vector|release verify|usage summarize-tokens|usage authorize|korean inspect|korean verify|session check|run resume|run closure|run continuation|run policy-review|orchestration status|advanced route|advanced prompt|policy evaluate"),
+    ("reads only the files its options name or the project", "agent preview|agent recommend|agent validate|agent preflight|agent route|role validate|role handoff|roster check|summon|msg status|knowledge read|knowledge graph|knowledge vector|source-wiki lint|source-wiki index|source-wiki query|source-wiki graph|source-wiki vector|release verify|usage summarize-tokens|usage authorize|korean inspect|korean verify|session check|run resume|run closure|run continuation|run policy-review|run open-work|orchestration status|advanced route|advanced prompt|policy evaluate"),
     ("calls a host program or a network service", "usage probe-native|discord test|discord bot-check"),
 ];
 
@@ -582,15 +582,24 @@ fn a_damaged_index_is_answered_from_markdown_and_named() {
 #[test]
 fn a_command_that_must_write_names_the_sandbox() {
     let computer = Computer::new();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(computer.path("plain"))
+        .status()
+        .expect("git");
+    assert!(git.success());
     let Some(denied) = computer.deny() else {
         return;
     };
     let (exit, saved) = computer.run("knowledge remember --scope global --user-statement x --claim-key other --subject a/b --user-root {u}");
     let (_, threshold) = computer.run("usage threshold --user-root {u} --remaining-percent 33");
+    let (_, handoff) =
+        computer.run("run auto-handoff save --target {p} --task OV-1 --user-root {u}");
     drop(denied);
     assert_eq!(exit, Some(10), "{saved}");
     assert_eq!(code(&saved), "hive.user-root-not-writable", "{saved}");
-    for value in [&saved, &threshold] {
+    assert_eq!(code(&handoff), "hive.user-root-not-writable", "{handoff}");
+    for value in [&saved, &threshold, &handoff] {
         let next = value["next_action"].as_str().unwrap_or_default();
         assert!(next.contains("sandbox"), "{value}");
         assert_ne!(value["exit_code"], 0, "{value}");

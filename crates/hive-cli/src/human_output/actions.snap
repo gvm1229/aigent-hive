@@ -410,6 +410,10 @@ ShowAutoHandoff
 ko: 저장된 인계 기록 확인 완료.
 en: Success. Saved handoff read.
 
+CheckOpenWork
+ko: 남은 일 확인 완료.
+en: Success. Open work checked.
+
 DeveloperReport
 ko: 문제 보고 자료 처리 완료.
 en: Success. Problem report processed.

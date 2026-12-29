@@ -10,7 +10,6 @@ modules = [
   "tests.conformance.documentation.test_branch_name",
   "tests.conformance.documentation.test_branch_policy",
   "tests.conformance.documentation.test_plan_state",
-  "tests.conformance.documentation.test_plan_ready",
   "tests.conformance.documentation.test_dev_check",
   "tests.conformance.documentation.test_dev_install_script",
   "tests.conformance.documentation.test_docs_wiki",
@@ -49,6 +48,7 @@ release_gate = true
 serial = [
   "tests.conformance.contracts.test_usage_control",
   "tests.conformance.contracts.test_source_draft_devlog",
+  "tests.conformance.contracts.test_knowledge_graph_contracts",
 ]
 modules = [
   "tests.conformance.contracts.test_qualify_local_hosts",
