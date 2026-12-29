@@ -545,11 +545,16 @@ try {
     if ($ExpectedArchiveSha256 -ne $actual) {
         throw "release archive SHA-256 verification failed"
     }
-    $tarCommand = Get-Command tar.exe -ErrorAction SilentlyContinue
-    if ($null -eq $tarCommand) {
-        throw "Windows tar.exe is required to install the npm package"
+    # The first tar.exe on PATH can be the one of Git, which reads "C:" as a remote host.
+    $tar = [IO.Path]::Combine([Environment]::SystemDirectory, "tar.exe")
+    if (-not [IO.File]::Exists($tar)) {
+        $tarCommand = Get-Command tar.exe -ErrorAction SilentlyContinue
+        if ($null -eq $tarCommand) {
+            throw "Windows tar.exe is required to install the npm package"
+        }
+        $tar = $tarCommand.Source
     }
-    $entries = @(& $tarCommand.Source -tzf $archivePath)
+    $entries = @(& $tar -tzf $archivePath)
     if ($LASTEXITCODE -ne 0) {
         throw "release archive could not be listed"
     }
@@ -567,14 +572,14 @@ try {
     ) {
         throw "release archive contains an unexpected path"
     }
-    $verboseEntries = @(& $tarCommand.Source -tvzf $archivePath)
+    $verboseEntries = @(& $tar -tvzf $archivePath)
     if (
         $LASTEXITCODE -ne 0 -or
         ($verboseEntries | Where-Object { -not $_.StartsWith("-") })
     ) {
         throw "release archive contains an unsafe or nonregular entry"
     }
-    & $tarCommand.Source -xzf $archivePath -C $work `
+    & $tar -xzf $archivePath -C $work `
         "package/bin/hive.exe" "package/LICENSE"
     if ($LASTEXITCODE -ne 0) {
         throw "release archive could not be extracted"

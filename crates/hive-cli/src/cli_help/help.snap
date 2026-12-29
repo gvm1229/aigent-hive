@@ -444,6 +444,12 @@ probe-native, capture, relay, summarize-tokens, fallback-install
         [--session <id>] [--user-root <dir>] [--output json]
     hive usage monitor continue --session <id> [--host claude|codex|antigravity]
         [--paid-ok] [--user-root <dir>] [--output json]
+    hive usage monitor approve --target <dir> --task <id> --approval <the user's
+        words> [--stop-at <0..99>] [--user-root <dir>] [--output json]
+    hive usage monitor approvals --target <dir> [--user-root <dir>] [--output
+        json]
+    hive usage monitor revoke --target <dir> --task <id> [--user-root <dir>]
+        [--output json]
     hive usage monitor remind --host claude|codex|antigravity --event <event>
         --stdin-json [--user-root <dir>]
     hive usage check --target <dir> --session-id <id> --process-id
@@ -1097,6 +1103,12 @@ Full syntax
         [--session <id>] [--user-root <dir>] [--output json]
     hive usage monitor continue --session <id> [--host claude|codex|antigravity]
         [--paid-ok] [--user-root <dir>] [--output json]
+    hive usage monitor approve --target <dir> --task <id> --approval <the user's
+        words> [--stop-at <0..99>] [--user-root <dir>] [--output json]
+    hive usage monitor approvals --target <dir> [--user-root <dir>] [--output
+        json]
+    hive usage monitor revoke --target <dir> --task <id> [--user-root <dir>]
+        [--output json]
     hive usage monitor remind --host claude|codex|antigravity --event <event>
         --stdin-json [--user-root <dir>]
     hive usage check --target <dir> --session-id <id> --process-id

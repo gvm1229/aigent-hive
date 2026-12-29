@@ -2,6 +2,7 @@
 //! hand over, on Windows, macOS and Linux.
 //! It informs and records; it never stops a session, starts model work or keeps transcripts.
 mod activation;
+pub(crate) mod approval;
 mod interrupted;
 mod os;
 mod platform;
@@ -392,12 +393,18 @@ pub(crate) fn quiesce_for_uninstall(
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.is_empty() || args == ["--help"] {
-        out!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
+        out!(
+            "{}{HELP}{}{}",
+            crate::usage_tools::USAGE,
+            reminder::USAGE,
+            approval::USAGE
+        );
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
         "remind" => return reminder::remind(&args[1..]),
         "continue" => return reminder::go_on(&args[1..]),
+        "approve" | "approvals" | "revoke" => return approval::run(&args[0], &args[1..]),
         "hook" => return crate::usage_tools::run_hook(&args[1..]),
         "set" => return emit_action_result(&crate::usage_tools::run_set(&args[1..])),
         "status" => return emit_action_result(&run_status(&args[1..])),
