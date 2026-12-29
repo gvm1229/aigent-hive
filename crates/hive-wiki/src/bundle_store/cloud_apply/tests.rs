@@ -2744,24 +2744,36 @@ fn a_retired_claim_the_cloud_never_had_is_not_sent() {
     first.write_claim(&global('a', "First."));
     first.sync(&mut cloud);
     second.sync(&mut cloud);
+    // `never` lies on the line from `old`, which the cloud has, so it goes, retired.
     let [old, never, current] = replaced_twice();
-    for claim in [&old, &never, &current] {
+    // No line from the cloud leads to these two.
+    let mut apart = global('d', "Apart.");
+    let mut after = global('e', "After.");
+    replace(&mut apart, &mut after);
+    let mut forgotten = global('f', "Forgotten.");
+    moved_mark(&mut forgotten, None);
+    for claim in [&old, &never, &current, &apart, &after, &forgotten] {
         first.write_claim(claim);
     }
     let sent = first.sync(&mut cloud);
+    let claims = paths(&sent.uploads)
+        .into_iter()
+        .filter(|path| claim_id(path).is_some())
+        .collect::<BTreeSet<_>>();
     assert_eq!(
-        paths(&sent.uploads),
-        BTreeSet::from([claim_path(&old), claim_path(&current)])
+        claims,
+        [&old, &never, &current, &after].map(claim_path).into()
     );
     assert_eq!(sent.deleted, Vec::<String>::new());
-    assert!(first.root.path().join(&never.locator).exists());
+    assert!(first.root.path().join(&apart.locator).exists());
     assert_quiet(&mut first, &mut cloud);
-    assert!(!cloud.items.contains_key(&claim_path(&never)));
+    assert!(!cloud.items.contains_key(&claim_path(&apart)));
+    assert!(!cloud.items.contains_key(&claim_path(&forgotten)));
     for receiver in [&mut second, &mut Computer::new()] {
         receiver.sync(&mut cloud);
         assert!(receiver.state.conflicts.is_empty());
         let files = receiver.files();
-        assert!(!files.contains_key(&claim_path(&never)));
+        assert!(!files.contains_key(&claim_path(&apart)));
         assert!(files
             .get(&claim_path(&old))
             .is_none_or(|text| !is_active(&claim_path(&old), text)));
@@ -2841,7 +2853,9 @@ fn replaced_then_forgotten() -> (Cloud, Computer, Computer, CanonicalClaim, Cano
     first.write_claim(&shared);
     first.sync(&mut cloud);
     second.sync(&mut cloud);
+    // Confidential, so the forgotten end does not go either.
     let mut next = global('b', "Next.");
+    next.visibility = RagVisibility::Confidential;
     replace(&mut shared, &mut next);
     moved_mark(&mut next, None);
     first.write_claim(&shared);
@@ -2899,8 +2913,9 @@ fn forgetting_the_shared_claim_elsewhere_ends_a_held_retirement() {
     }
 }
 
-/// An older merge retires H for I without I naming it, so a receiver cannot follow G to I. It
-/// keeps G and must never send that back.
+/// An earlier version sent the retirement of G without H, which an older merge retired for I
+/// without I naming it. A receiver cannot follow G: it keeps G and never sends that back, until
+/// the sender sends H too.
 #[test]
 fn a_receiver_that_cannot_follow_a_chain_never_sends_the_old_claim_back() {
     let mut cloud = Cloud::default();
@@ -2916,10 +2931,10 @@ fn a_receiver_that_cannot_follow_a_chain_never_sends_the_old_claim_back() {
     for claim in [&shared, &never, &merged] {
         first.write_claim(claim);
     }
-    first.sync(&mut cloud);
+    overwrite(&mut cloud, &shared);
+    overwrite(&mut cloud, &merged);
     let path = claim_path(&shared);
     let retired = cloud.live()[&path].clone();
-    assert!(!is_active(&path, &retired));
     let quiet = |second: &mut Computer, cloud: &mut Cloud| {
         for _ in 0..2 {
             let outcome = second.sync(cloud);
@@ -2932,11 +2947,14 @@ fn a_receiver_that_cannot_follow_a_chain_never_sends_the_old_claim_back() {
     quiet(&mut second, &mut cloud);
     second.state.compare_all();
     quiet(&mut second, &mut cloud);
-    assert!(is_active(&path, &second.files()[&path]), "a known limit");
+    assert!(is_active(&path, &second.files()[&path]), "cannot follow");
     assert_eq!(asked(&second), Vec::new());
     first.sync(&mut cloud);
-    assert_eq!(cloud.live()[&path], retired);
-    assert!(!is_active(&path, &first.files()[&path]));
+    second.sync(&mut cloud);
+    assert!(!is_active(&path, &second.files()[&path]));
+    assert_eq!(asked(&second), Vec::new());
+    assert_quiet(&mut first, &mut cloud);
+    assert_quiet(&mut second, &mut cloud);
 }
 
 /// An answer for a held path or an open question does not let an old claim out either.
@@ -2961,9 +2979,8 @@ fn an_upload_decision_sends_no_old_claim_the_cloud_never_had() {
     assert_quiet(&mut computer, &mut cloud);
 }
 
-// Step 0 of the older-versions design: what a receiving computer does today with a claim that
-// was edited or forgotten on the sender before a sync. States come from the store functions the
-// commands use.
+// What a receiving computer has after a claim was edited or forgotten on the sender before a
+// sync (OV170-428). The states come from the store functions the commands use.
 
 thread_local! {
     /// The case letter of each claim the store functions made, by its ID.
@@ -3072,13 +3089,13 @@ fn shown(path: &str, text: &str) -> String {
     if claim.status == AssertionStatus::Superseded {
         out.push_str("(superseded");
         if let Some(by) = claim.replacement.as_deref() {
-            out.push_str(&format!("→{}", letter(by)));
+            out = out + "→" + &letter(by);
         }
         out.push(')');
     } else if crate::rag::is_retired(&claim) {
         out.push_str("(forgotten");
         if let Some(by) = crate::rag::replaced_by(&claim) {
-            out.push_str(&format!("→{}", letter(by)));
+            out = out + "→" + &letter(by);
         }
         out.push(')');
     }
@@ -3098,7 +3115,36 @@ fn current_on(computer: &Computer) -> String {
         .join("+")
 }
 
-fn measure(name: &str, start: char, edit: impl Fn(&Computer)) -> String {
+fn start_path(start: char) -> String {
+    format!(
+        "{PORTABLE_COLLECTIONS}{USER_ROOT_COLLECTION_ID}/Claims/{}.md",
+        chain_id(start)
+    )
+}
+
+/// The same-key replacements `letters[0]`→`letters[1]`→…, where the claims in `blocked` cannot
+/// travel: confidential, or with a folder in their text.
+fn chain(computer: &Computer, letters: &[char], blocked: &str, kind: &str) {
+    for pair in letters.windows(2) {
+        let fact = if kind == "path" && blocked.contains(pair[1]) {
+            format!("Notes of {} are in /Users/someone/notes.", pair[1])
+        } else {
+            format!("Fact {}.", pair[1])
+        };
+        let kind = if blocked.contains(pair[1]) { kind } else { "" };
+        remember(computer, pair[1], Some(pair[0]), &fact, kind);
+    }
+}
+
+struct Seen {
+    sent: BTreeSet<String>,
+    held: usize,
+    second: String,
+    fresh: String,
+}
+
+/// Two computers share `start`; the first edits and syncs, then the second.
+fn edited_before_a_sync(start: char, edit: impl Fn(&Computer)) -> Seen {
     LETTERS.with_borrow_mut(BTreeMap::clear);
     let mut cloud = Cloud::default();
     let (mut first, mut second) = (Computer::new(), Computer::new());
@@ -3106,131 +3152,179 @@ fn measure(name: &str, start: char, edit: impl Fn(&Computer)) -> String {
     first.sync(&mut cloud);
     second.sync(&mut cloud);
     edit(&first);
-    let sent = first.sync(&mut cloud);
-    let uploads = sent
+    let outcome = first.sync(&mut cloud);
+    let sent = outcome
         .uploads
         .iter()
         .filter(|upload| letter_of(&upload.path).is_some())
         .map(|upload| shown(&upload.path, &upload.content))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let again = first.sync(&mut cloud);
-    let received = second.sync(&mut cloud);
-    let back = second.sync(&mut cloud);
-    let receiver = format!(
-        "count {}, deferred {}, waiting {:?}",
-        received.marks_held_back,
-        second.state.deferred.len(),
-        second
-            .state
-            .conflicts
-            .values()
-            .map(|conflict| conflict.kind)
-            .collect::<Vec<_>>()
-    );
+        .collect();
+    second.sync(&mut cloud);
+    assert_quiet(&mut second, &mut cloud);
     second.state.compare_all();
     second.sync(&mut cloud);
-    let compared = current_on(&second);
     let mut fresh = Computer::new();
     fresh.sync(&mut cloud);
-    first.sync(&mut cloud);
-    let start_path = format!(
-        "{PORTABLE_COLLECTIONS}{USER_ROOT_COLLECTION_ID}/Claims/{}.md",
-        chain_id(start)
-    );
-    let still = is_active(&start_path, &second.files()[&start_path]);
-    let files = second
-        .files()
-        .iter()
-        .filter(|(path, _)| letter_of(path).is_some())
-        .map(|(path, text)| shown(path, text))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{name} | receiver: {receiver}, after compare_all: {compared} | sent: {uploads} | second has: {files} | second current: {} | fresh current: {} | \
-         first current: {} | {} still current: {still} | questions: {:?}/{:?} | held count: {}/{} | \
-         held: {:?} | second sends: {} | repeat: {}",
-        current_on(&second),
-        current_on(&fresh),
-        current_on(&first),
-        start.to_uppercase(),
-        asked(&first),
-        asked(&second),
-        sent.marks_held_back,
-        again.marks_held_back,
-        sent.state.held,
-        received.uploads.len() + back.uploads.len(),
-        again.uploads.len(),
-    )
+    for computer in [&mut first, &mut second, &mut fresh] {
+        assert_eq!(asked(computer), Vec::new());
+        assert_quiet(computer, &mut cloud);
+    }
+    Seen {
+        sent,
+        held: outcome.marks_held_back,
+        second: current_on(&second),
+        fresh: current_on(&fresh),
+    }
+}
+
+fn assert_follows(name: &str, seen: &Seen, sent: &[&str], current: &str) {
+    let sent = sent.iter().map(|text| (*text).to_owned()).collect();
+    assert_eq!(seen.sent, sent, "{name}: sent");
+    assert_eq!(seen.held, 0, "{name}: held");
+    assert_eq!(seen.second, current, "{name}: second computer");
+    assert_eq!(seen.fresh, current, "{name}: new computer");
 }
 
 #[test]
-fn what_a_receiver_does_today_with_edits_made_before_a_sync() {
-    let chain = |c: &Computer, letters: &[char], middle: &str, text: &str| {
-        for pair in letters.windows(2) {
-            let odd = pair[1] == 'm';
-            let fact = if odd && !text.is_empty() {
-                text.to_owned()
-            } else {
-                format!("Fact {}.", pair[1])
-            };
-            remember(
-                c,
-                pair[1],
-                Some(pair[0]),
-                &fact,
-                if odd { middle } else { "" },
-            );
-        }
+fn replacements_made_before_a_sync_leave_one_current_answer_everywhere() {
+    let case = |name: &str, edit: &dyn Fn(&Computer), sent: &[&str], current: &str| {
+        assert_follows(name, &edited_before_a_sync('g', edit), sent, current);
     };
-    let path_text = "Notes are in /Users/someone/notes.";
     let two = ['g', 'm', 'h'];
     let three = ['g', 'm', 'n', 'h'];
-    let rows = [
-        measure("a", 'g', |c| chain(c, &two, "", "")),
-        measure("b", 'g', |c| chain(c, &three, "", "")),
-        measure("c", 'g', |c| {
+    case(
+        "one middle",
+        &|c| chain(c, &two, "", ""),
+        &["G(superseded→M)", "M(superseded→H)", "H"],
+        "H",
+    );
+    case(
+        "two middles",
+        &|c| chain(c, &three, "", ""),
+        &["G(superseded→M)", "M(superseded→N)", "N(superseded→H)", "H"],
+        "H",
+    );
+    case(
+        "forgotten end",
+        &|c| {
             chain(c, &['g', 'm'], "", "");
             deprecate(c, 'm', None);
-        }),
-        measure("d", 'g', |c| {
+        },
+        &["G(superseded→M)", "M(forgotten)"],
+        "",
+    );
+    case(
+        "forgotten end after a middle",
+        &|c| {
             chain(c, &two, "", "");
             deprecate(c, 'h', None);
-        }),
-        measure("e", 'g', |c| {
+        },
+        &["G(superseded→M)", "M(superseded→H)", "H(forgotten)"],
+        "",
+    );
+    case(
+        "marked middle",
+        &|c| {
             chain(c, &two, "", "");
             keep_here_yes(c, 'm', &['g']);
-        }),
-        measure("f", 'g', |c| {
+        },
+        &["G(superseded→M)", "H"],
+        "H",
+    );
+    case(
+        "marked second middle",
+        &|c| {
             chain(c, &three, "", "");
-            // N, then M's own mark removed again: an old version takes nothing with it.
             keep_here_yes(c, 'n', &['g']);
             RagStore::open(c.root.path())
                 .expect("open store")
                 .remove_keep_here(&chain_id('m'))
                 .expect("no");
-        }),
-        measure("g-a confidential", 'g', |c| {
-            chain(c, &two, "confidential", "")
-        }),
-        measure("g-b confidential", 'g', |c| {
-            chain(c, &three, "confidential", "")
-        }),
-        measure("g-a path", 'g', |c| chain(c, &two, "", path_text)),
-        measure("g-b path", 'g', |c| chain(c, &three, "", path_text)),
-        measure("h", 'g', |c| {
+        },
+        &["G(superseded→M)", "M(superseded→N)", "H"],
+        "H",
+    );
+    for kind in ["confidential", "path"] {
+        case(
+            kind,
+            &|c| chain(c, &two, "m", kind),
+            &["G(superseded→M)", "H"],
+            "H",
+        );
+        case(
+            kind,
+            &|c| chain(c, &three, "m", kind),
+            &["G(superseded→M)", "N(superseded→H)", "H"],
+            "H",
+        );
+    }
+    case(
+        "merged twice",
+        &|c| {
             remember(c, 'h', None, "Fact h.", "other-key");
             deprecate(c, 'g', Some('h'));
             remember(c, 'i', None, "Fact i.", "other-key");
             deprecate(c, 'h', Some('i'));
-        }),
-        measure("i", 'm', |c| {
-            chain(c, &['m', 'h'], "", "");
-            // Only without a connection or a readable state: `published` is empty then.
-            keep_here_yes(c, 'm', &[]);
-        }),
-    ];
-    for row in rows {
-        println!("ROW {row}");
+        },
+        &["G(forgotten→H)", "H(forgotten→I)", "I"],
+        "I",
+    );
+}
+
+/// An earlier version sent "replaced" for G and the answer H, without the steps between.
+#[test]
+fn a_retirement_sent_without_its_line_heals_on_the_next_sync() {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, 'g', None, "Fact g.", "");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    chain(&first, &['g', 'm', 'n', 'h'], "", "");
+    for claim in current_claims(&first) {
+        if [chain_id('g'), chain_id('h')].contains(&claim.claim_id) {
+            overwrite(&mut cloud, &claim);
+        }
     }
+    second.sync(&mut cloud);
+    assert_eq!(current_on(&second), "H+G", "held there");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    assert!(!is_active(
+        &start_path('g'),
+        &second.files()[&start_path('g')]
+    ));
+    assert_eq!(current_on(&second), "H");
+    assert_quiet(&mut first, &mut cloud);
+    assert_quiet(&mut second, &mut cloud);
+}
+
+#[test]
+#[ignore = "next step (hold rule): two claims in a row that cannot travel break the line"]
+fn two_blocked_middles_leave_one_current_answer() {
+    for kind in ["confidential", "path"] {
+        let seen = edited_before_a_sync('g', |c| chain(c, &['g', 'm', 'n', 'h'], "mn", kind));
+        assert_eq!(seen.second, "H", "{kind}");
+    }
+}
+
+#[test]
+#[ignore = "next step (hold rule): a marked claim the cloud has is never retired elsewhere"]
+fn a_marked_claim_the_cloud_has_leaves_one_current_answer() {
+    let seen = edited_before_a_sync('m', |c| {
+        chain(c, &['m', 'h'], "", "");
+        // Only without a connection or a readable state: nothing is known to be in the cloud.
+        keep_here_yes(c, 'm', &[]);
+    });
+    assert_eq!(seen.second, "H");
+}
+
+#[test]
+#[ignore = "next step (hold rule): a confidential forgotten end stays here, so G stays in use"]
+fn a_confidential_forgotten_end_leaves_no_old_answer() {
+    let seen = edited_before_a_sync('g', |c| {
+        chain(c, &['g', 'm'], "m", "confidential");
+        deprecate(c, 'm', None);
+    });
+    assert_eq!(seen.second, "");
 }

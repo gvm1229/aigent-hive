@@ -1233,9 +1233,9 @@ fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
     }
     if received > 0 {
         lines.push(if ko {
-            format!("- 옮겼다는 표시를 받고 기다리는 지식: {received}개. 새 지식이 도착하면 적용")
+            format!("- 옮겼다는 표시를 받고 기다리는 지식: {received}개. 새 지식이 도착해야 적용되며, 오지 않으면 그대로 남음")
         } else {
-            format!("- Marks of moved knowledge waiting here: {received}. They apply when the new knowledge arrives")
+            format!("- Marks of moved knowledge waiting here: {received}. They apply only if the new knowledge arrives, which may never happen")
         });
     }
     lines
@@ -1919,6 +1919,12 @@ fn unmark(
             "The mark is removed. This test version does not send project knowledge to the cloud yet.",
         )
         .to_owned()
+    } else if job.records.connection().is_some() && stays_after_unmarking(job, store, id)? {
+        job.say(
+            "표시를 풀었습니다. 바뀌었거나 잊은 옛 지식이라 동기화 때 보낼 것이 없습니다.",
+            "The mark is removed. This is old knowledge, changed or forgotten, and a sync has nothing of it to send.",
+        )
+        .to_owned()
     } else if job.records.connection().is_some() {
         job.say(
             "이 지식을 다음 동기화 때 클라우드로 보냅니다. 연결된 다른 컴퓨터에서도 보입니다.",
@@ -1939,8 +1945,8 @@ fn unmark(
     let older = report.removed.len() - 1;
     if older > 0 {
         also(
-            format!("이전 글의 표시도 풀었습니다: {older}개."),
-            format!("Marks on earlier versions removed too: {older}."),
+            format!("이전 글의 표시도 풀었습니다: {older}개. 그 옛 글은 내보내기 파일에 들어갈 수 있고, 클라우드에도 올라갈 수 있습니다."),
+            format!("Marks on earlier versions removed too: {older}. That old text can now go into export files and also to the cloud."),
         );
     }
     if !report.left.is_empty() {
@@ -1962,11 +1968,35 @@ fn unmark(
     let retired = report.freed_retired;
     if retired > 0 {
         also(
-            format!("함께 남기던 옛 지식은 내보내기 파일에만 들어갈 수 있습니다: {retired}개."),
-            format!("Old knowledge it held can now go into export files only: {retired}."),
+            format!("함께 남기던 옛 지식은 이제 내보내기 파일에 들어갈 수 있고, 클라우드에도 올라갈 수 있습니다: {retired}개."),
+            format!("Old knowledge it held can now go into export files and also to the cloud: {retired}."),
         );
     }
     Ok(keep_result(id, false, &text, report.changed_paths, &more))
+}
+
+/// Whether the claim is old knowledge that the last gate of a sync does not let out.
+fn stays_after_unmarking(job: &Job<'_>, store: &RagStore, id: &str) -> Result<bool, WikiError> {
+    let claims = store.load_canonical_snapshot(1)?.claims;
+    if !claims
+        .iter()
+        .any(|claim| claim.claim_id == id && is_retired(claim))
+    {
+        return Ok(false);
+    }
+    let name = format!("/Claims/{id}.md");
+    Ok(
+        crate::user_setup::operational_wiki_preferences(job.user_root)
+            .ok()
+            .and_then(|wiki| wiki.cloud)
+            .and_then(|cloud| super::sync_run::preview(job, &cloud).ok())
+            .is_some_and(|next| {
+                !next
+                    .uploads
+                    .iter()
+                    .any(|upload| upload.path.ends_with(&name))
+            }),
+    )
 }
 
 /// Add what of a marked claim's past the cloud has already.

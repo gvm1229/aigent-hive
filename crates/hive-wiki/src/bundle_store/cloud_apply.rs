@@ -546,7 +546,7 @@ pub(super) fn claims_by_id<'a>(
 fn chain_reaches(
     first: &str,
     claims: &BTreeMap<String, CanonicalClaim>,
-    arrived: impl Fn(&str) -> bool,
+    mut arrived: impl FnMut(&str) -> bool,
 ) -> bool {
     let mut seen = BTreeSet::new();
     let mut next = vec![first.to_owned()];
@@ -570,9 +570,25 @@ fn chain_reaches(
     false
 }
 
+/// The IDs on the lines of replacements that start at a claim the cloud has: the steps between
+/// that claim and the last answer, and a forgotten end (OV170-428).
+fn lines_from_cloud(
+    claims: &BTreeMap<String, CanonicalClaim>,
+    had: &BTreeMap<String, Option<String>>,
+) -> BTreeSet<String> {
+    let mut line = BTreeSet::new();
+    for start in had.keys().filter_map(|path| claim_id(path)) {
+        chain_reaches(start, claims, |id| {
+            line.insert(id.to_owned());
+            false
+        });
+    }
+    line
+}
+
 /// The last gate before anything leaves this computer, whatever an earlier step added: only
-/// shared paths, nothing marked, no old claim the cloud never had, and no mark without its
-/// replacement. Returns how many marks stay here.
+/// shared paths, nothing marked, no old claim that nothing in the cloud led to, and no mark
+/// without its replacement. Returns how many marks stay here.
 fn gate_uploads(
     uploads: &mut Vec<CloudUpload>,
     state: &CloudState,
@@ -581,12 +597,20 @@ fn gate_uploads(
     had: &BTreeMap<String, Option<String>>,
 ) -> usize {
     uploads.retain(|upload| is_shared_path(&upload.path) && !mark_keeps_here(upload, local));
-    // What changed or was forgotten before the cloud ever had it stays here. Its file is still
-    // here, so this is no deletion.
+    // What changed or was forgotten before the cloud ever had it stays here, unless it lies on
+    // a line from a claim the cloud has: without it the other computers cannot follow that line.
+    // A confidential one stays here all the same. Its file is still here, so this is no deletion.
+    let sent = uploads
+        .iter()
+        .map(|upload| (upload.path.as_str(), upload.content.as_bytes()));
+    let line = lines_from_cloud(&claims_by_id(local_files(local).chain(sent)), had);
     uploads.retain(|upload| {
         had.contains_key(&upload.path)
-            || claim_of(&upload.path, upload.content.as_bytes())
-                .is_none_or(|claim| !is_retired(&claim))
+            || claim_of(&upload.path, upload.content.as_bytes()).is_none_or(|claim| {
+                !is_retired(&claim)
+                    || (claim.visibility != crate::rag::RagVisibility::Confidential
+                        && line.contains(&claim.claim_id))
+            })
     });
     hold_back_replaced(uploads, state, plan, local)
 }

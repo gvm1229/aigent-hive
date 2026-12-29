@@ -1538,7 +1538,7 @@ fn status_counts_the_marks_that_wait() {
     let status = computer.run("status");
     for line in [
         "- Changed or forgotten here, but that record is not sent: 1. Your other computers may still use it",
-        "- Marks of moved knowledge waiting here: 1. They apply when the new knowledge arrives",
+        "- Marks of moved knowledge waiting here: 1. They apply only if the new knowledge arrives, which may never happen",
     ] {
         assert!(status.message.contains(line), "{}", status.message);
     }

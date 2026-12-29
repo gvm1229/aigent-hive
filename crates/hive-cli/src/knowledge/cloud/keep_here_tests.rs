@@ -813,6 +813,18 @@ fn replaced_and_marked() -> (Computer, String, String) {
 }
 
 #[test]
+fn no_on_an_old_version_the_cloud_never_had_promises_nothing() {
+    let (mut computer, old, _) = replaced_and_marked();
+    let result = answer(&mut computer, &old, "no");
+    assert!(
+        result.message.contains("보낼 것이 없습니다")
+            || result.message.contains("nothing of it to send"),
+        "{}",
+        result.message
+    );
+}
+
+#[test]
 fn the_mark_of_a_current_claim_takes_its_older_versions_with_it() {
     let (mut computer, old, new) = replaced_and_marked();
     let result = answer(&mut computer, &new, "no");
