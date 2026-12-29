@@ -54,6 +54,7 @@ const STATE: &str = ".hive/runtime/usage-monitor/state.json";
 const STARTUP: &str = ".hive/runtime/usage-monitor/startup.json";
 
 pub(crate) const REMINDER_USAGE: &str = reminder::USAGE;
+pub(crate) use reminder::asks_to_wrap_up;
 pub(crate) const HELP: &str = "hive usage monitor preview|enable|disable --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
 
 // Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
