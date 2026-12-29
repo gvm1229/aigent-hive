@@ -50,11 +50,11 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
      tool halts the whole session until the user answers, so mid-stage call it only for this, the
      request check above, and a user who asks for the open questions (rule 4).
 
-   **A stop condition the user set outranks these rules.** When they said to stop and ask if
-   something happens, only their own words about that condition change it, never "do not ask
-   midway" or your announcement. It stops only its own item: list the question and go on with the
-   rest. Keep the exact words with their time in the log, and read them whenever a check or
-   review finds a problem and after a compaction.
+   **A stop condition the user set outranks these rules**, also the self-check below. When they said
+   to stop and ask if something happens, only their own words about that condition change it,
+   never "do not ask midway" or your announcement. It stops only its own item: list the question
+   and go on with the rest. Keep the exact words and every problem found as `stop` and `problem`
+   lines ([record](references/goal-mode.md#wait)); the command then shows them each time.
 
    **Check yourself right before every question.** If one option is clear enough to mark
    "(Recommended)", can be undone and is not approval-required, it is a decision, not a question:
@@ -73,7 +73,7 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    - the postponed questions;
    - the steps waiting on those answers, which you do yourself once answered.
 
-   Show the log and the questions once, not every turn. If they stay unanswered, ask again only
+   Show the log and the full questions once, not every turn; later turns only name the open ones. If they stay unanswered, ask again only
    after the user next writes. A worker session puts both in its report to the commanding session
    instead. It sends a serious blocker there at once and never asks the user itself. Never end with
    steps for the user to run that you could run or that a guard refused: only their own credentials,
@@ -98,25 +98,26 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    host offers no question tool in this session, write numbered options. **An open question tool
    cuts the session off**: later questions, corrected facts and other sessions' messages wait behind
    it. So while the user is away and anything can still arrive, only list the open questions at the
-   end of the turn, and open the tool with all of them as soon as the user writes
-   ([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after the checks
-   a question rests on have ended. When the user is away and Discord is set up, use `hive discord
-   ask` and then `hive discord wait` as rule 6 says; that answer never approves anything. Give two
-   to four concrete options per question, recommended option first and marked as recommended. Each
-   question stands alone: say what is decided, why it matters and what each option does, explain any
-   unfamiliar term, and never refer only to an item number, file or earlier message.
+   end of each turn, as a notice that they exist, and open the tool with all of them as soon as the
+   user writes ([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after
+   the checks a question rests on have ended. When the user is away and Discord is set up, use `hive
+   discord ask` and then `hive discord wait` as rule 6 says; that answer never approves anything.
+   Give two to four concrete options per question, recommended option first and marked as
+   recommended. Each question stands alone: say what is decided, why it matters and what each option
+   does, explain any unfamiliar term, and never refer only to an item number, file or earlier
+   message.
 6. **Never wait without a wake-up.** While CI, another session or another long job runs, first do
    your own remaining work. Before you rest, let a command and not your memory decide what is left:
-   with a plan file, `hive run open-work` must exit 0 ([record](references/goal-mode.md#wait));
-   never say that nothing is left without it. A question holds only what needs its answer, and
-   "after X" counts only when X's result is needed. Then write one line: what you wait for and your
-   next action. Then start one background command that blocks until that job ends, such as `gh pr
-   checks <PR> --watch`, so its end wakes this session again, and never poll. If the host cannot
-   wake a session, run the watch in the foreground. A turn that only reports "waiting" or "nothing
-   new" is not a valid stop unless a wake-up is armed and none of your own work remains. On waking,
-   fix failures in a new commit, rerun jobs the host cancelled for lack of capacity, start a new
-   watch and wait again. When everything passes or only the user can unblock it, end the stage as
-   rule 4 says.
+   with a plan file, `hive run open-work` must exit 0, or name only work that a measured limit
+   refused ([record](references/goal-mode.md#wait)); never say that nothing is left without it. A
+   question holds only what needs its answer, and "after X" counts only when X's result is needed.
+   Then write one line: what you wait for and your next action. Then start one background command
+   that blocks until that job ends, such as `gh pr checks <PR> --watch`, so its end wakes this
+   session again, and never poll. If the host cannot wake a session, run the watch in the
+   foreground. A turn that only reports "waiting" or "nothing new" is not a valid stop unless a
+   wake-up is armed and none of your own work remains. On waking, fix failures in a new commit,
+   rerun jobs the host cancelled for lack of capacity, start a new watch and wait again. When
+   everything passes or only the user can unblock it, end the stage as rule 4 says.
 7. **Prove the end.** After your last change run the check command yourself and report its exit
    code; an older result or the app's own verdict proves nothing. If you would still do something in
    scope were the user to say only "continue", do it first. At the turn limit, report the work as

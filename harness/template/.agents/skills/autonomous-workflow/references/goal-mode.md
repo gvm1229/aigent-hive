@@ -57,11 +57,19 @@ rule of the Skill stays.
 
 First let the command decide whether something is left to do:
 `hive run open-work --plan <file or folder> --record <file>`. Every open plan item is ready unless your
-record names a condition that the command can check: `- <id>: waits <condition> | <note>`. Conditions:
-another open `<id>`, `pr:<number>`, `tag:<name>`, `question:<name>` with a line
-`- question <name>: <text>`, and `until:<UTC time>` for a job it cannot see, two hours at most. Give
-work you put off a line too. Exit 0: nothing is ready. Exit 5: start what it names. If the command is
-missing or fails, go through the items by hand and say so.
+record names a condition that the command can check. Without options it prints the grammar:
+
+- `- <id>: waits <condition> | <note>`, with another open `<id>`, `pr:<number>`, `tag:<name>`,
+  `worker:<task>`, `question:<name>` or `until:<UTC time>` (a job it cannot see; two hours, one
+  extension). Give work you put off a line too: words alone leave it ready.
+- `- question <name> since <UTC time>: <text>`: delete it when the answer arrives.
+- `- stop <id>: "<the user's exact words>"`, `- problem <id>: <what was found>` for every problem on such
+  an item before you touch it, and `- settled <id>: "<the user's answer>"`. Once a stop condition is
+  met, the command fails until an open question holds the item.
+
+Exit 0: nothing is ready. Exit 5: start what it names as ready, ask what it says to ask, and correct
+what it could not read or check. Go through the items by hand only when the command does not exist or
+crashes, and say so.
 
 Then write the line: what you wait for and the next action.
 

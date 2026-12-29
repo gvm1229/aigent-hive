@@ -619,7 +619,7 @@ fn read_small(path: &Path) -> Result<String, String> {
     let file = std::fs::File::open(path)
         .map_err(|error| format!("cannot read Git link {}: {error}", path.display()))?;
     let mut text = String::new();
-    file.take(4096)
+    file.take(MAX_RECORD_BYTES)
         .read_to_string(&mut text)
         .map_err(|error| format!("cannot read Git link {}: {error}", path.display()))?;
     Ok(text)
@@ -693,6 +693,41 @@ pub(super) fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
         main: target.to_path_buf(),
         git_common: None,
     })
+}
+
+/// The tasks that hold a worker slot in the repository around `folder`. Writes nothing: without a
+/// record nobody holds a slot.
+pub(crate) fn held_slot_tasks(folder: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+    let inside = resolve_checkout(folder)?;
+    let root = inside
+        .git_common
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or(&inside.target);
+    let checkout = resolve_checkout(root)?;
+    let slots = checkout.main.join(checkout.ledger()).join(SLOTS);
+    let entries = match std::fs::read_dir(&slots) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(std::collections::BTreeSet::new())
+        }
+        Err(error) => return Err(format!("cannot read the worker slots: {error}")),
+    };
+    let mut tasks = std::collections::BTreeSet::new();
+    for entry in entries {
+        let folder = entry
+            .map_err(|error| format!("cannot read the worker slots: {error}"))?
+            .path();
+        let named = folder.file_name().and_then(|name| name.to_str());
+        if named.and_then(parse_slot_folder).is_none() || !folder.join(TASK_FILE).is_file() {
+            continue;
+        }
+        let text = read_small(&folder.join(TASK_FILE))?;
+        let task: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("a worker slot record is damaged: {error}"))?;
+        tasks.extend(task["task_id"].as_str().map(str::to_owned));
+    }
+    Ok(tasks)
 }
 
 /// The main checkout's copy of `target` when `target` is in a linked worktree.

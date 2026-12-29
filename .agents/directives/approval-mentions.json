@@ -564,11 +564,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "**A stop condition the user set outranks these rules.** When they said to stop and ask if"
+      "text": "to stop and ask if something happens, only their own words about that condition change it,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "something happens, only their own words about that condition change it, never \"do not ask"
+      "text": "never \"do not ask midway\" or your announcement. It stops only its own item: list the question"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -584,7 +584,7 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Show the log and the questions once, not every turn. If they stay unanswered, ask again only"
+      "text": "Show the log and the full questions once, not every turn; later turns only name the open ones. If they stay unanswered, ask again only"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -604,11 +604,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after the checks"
+      "text": "user writes ([details](references/goal-mode.md#questions-while-the-user-is-away)). Ask only after"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "ask` and then `hive discord wait` as rule 6 says; that answer never approves anything. Give two"
+      "text": "discord ask` and then `hive discord wait` as rule 6 says; that answer never approves anything."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",

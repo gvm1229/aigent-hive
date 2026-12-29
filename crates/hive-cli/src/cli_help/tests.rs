@@ -200,10 +200,11 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["migration.rs", "agent_prompt.rs"], &["migration"], &["--to"]),
     // First-run migration reads commands, never parses options of its own (OV170-089).
     (&["upgrade.rs", "upgrade"], &[], &[]),
-    // auto_handoff.rs passes these to git.
+    // auto_handoff.rs and open_work/outside.rs pass these to git and gh.
     (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
-       "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
-       "--untracked-files=normal"]),
+       "--no-optional-locks", "--path-format=absolute", "--porcelain", "--porcelain=v2", "--show-toplevel",
+       "--untracked-files=normal", "--author=@me", "--contains=", "--json=number", "--json=state",
+       "--limit=100", "--state=open", "--allow-empty", "--upload-pack=x"]),
     // slot_branch.rs and its test pass these to git. The review permit test asks `hive roster`.
     // identity.rs also checks the `--session` of `hive usage monitor`.
     // The approval tests call `hive usage monitor approve`.
