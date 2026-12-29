@@ -67,7 +67,9 @@ record names a condition that the command can check. Without options it prints t
   an item before you touch it, and `- settled <id>: "<the user's answer>"`. Once a stop condition is
   met, the command fails until an open question holds the item.
 
-Exit 0: nothing is ready. Exit 5: start what it names as ready, ask what it says to ask, and correct
+Exit 0: nothing is ready. Rest without it only when all that is left needs a worker or a host start that
+was refused in this wake, or could not be checked; work you can do yourself is never refused. `pr:` only
+means that the pull request is open: look at its checks yourself before a rest. Exit 5: start what it names as ready, ask what it says to ask, and correct
 what it could not read or check. Go through the items by hand only when the command does not exist or
 crashes, and say so.
 

@@ -282,7 +282,9 @@ struct Record<'a> {
     stops: Vec<Stop<'a>>,
     /// Problems per item since the user last settled it.
     problems: BTreeMap<&'a str, usize>,
-    /// Items that a `problem` or `settled` line names.
+    /// What the user answered to the problems of an item.
+    answers: Vec<(&'a str, &'a str)>,
+    /// Items that a `stop`, `problem` or `settled` line names.
     named: BTreeSet<&'a str>,
     /// List lines that say nothing this command understands.
     unread: Vec<&'a str>,
@@ -296,6 +298,14 @@ fn conditions(text: &str) -> Vec<&str> {
         .map(str::trim)
         .filter(|condition| !condition.is_empty())
         .collect()
+}
+
+/// The user's exact words stand in quotes on this one line; without the closing one they are cut.
+fn quoted(words: &str) -> Option<&str> {
+    words
+        .strip_prefix('"')
+        .is_some_and(|rest| rest.contains('"'))
+        .then_some(words)
 }
 
 impl<'a> Record<'a> {
@@ -341,10 +351,14 @@ impl<'a> Record<'a> {
                         }
                         None => (1, words),
                     };
+                    let words = quoted(words)?;
+                    if item != "*" {
+                        self.named.insert(item);
+                    }
                     self.stops.push(Stop {
                         item,
                         problems,
-                        words: words.starts_with('"').then_some(words)?,
+                        words,
                     });
                 }
                 "problem " => {
@@ -352,6 +366,7 @@ impl<'a> Record<'a> {
                     self.named.insert(item);
                 }
                 _ => {
+                    self.answers.push((item, quoted(words)?));
                     self.problems.remove(item);
                     self.named.insert(item);
                 }
@@ -425,6 +440,8 @@ struct Work {
     extended: Vec<String>,
     /// The user's words for each item that a stop condition names.
     stops: Vec<String>,
+    /// The user's answers that ended earlier problems of an item.
+    answers: Vec<String>,
     /// Check boxes of the plan: done, and all.
     plan: (usize, usize),
     /// Named conditions that hold nothing back: over, unknown or circular.
@@ -517,7 +534,10 @@ impl Checker<'_> {
 
     fn item(&mut self, id: &str, work: &mut Work) {
         for stop in self.record.stops_of(id).filter(|stop| stop.item != "*") {
-            work.stops.push(format!("{id} {}", clip(stop.words)));
+            work.stops.push(format!("{id} {}", stop.words));
+        }
+        for (_, words) in self.record.answers.iter().filter(|(item, _)| *item == id) {
+            work.answers.push(format!("{id} {words}"));
         }
         if self.record.must_ask(id) {
             work.ask.push(id.to_owned());
@@ -527,7 +547,8 @@ impl Checker<'_> {
         let count = self.items.open.get(id).copied().unwrap_or(1);
         let named = self.record.waits.get(id).cloned().unwrap_or_default();
         if count > 1 {
-            work.ready.push(format!("{id} ({count}x)"));
+            work.ready
+                .push(format!("{id} ({count}x, each needs its own id)"));
             if !named.is_empty() {
                 let named = named.into_iter().map(str::to_owned).collect();
                 work.over.insert(id.to_owned(), named);
@@ -597,7 +618,7 @@ fn compute<'a>(items: &'a Items, record: &'a str, now: u64, probe: Probe<'a>) ->
     };
     let every = checker.record.stops.iter().filter(|stop| stop.item == "*");
     work.stops
-        .extend(every.map(|stop| format!("* {}", clip(stop.words))));
+        .extend(every.map(|stop| format!("* {}", stop.words)));
     let questions: Vec<(String, Vec<&str>)> = checker
         .record
         .questions
@@ -700,6 +721,11 @@ fn message(work: &Work, percent: usize, korean: bool) -> String {
             "Stop conditions of the user",
         ),
         (
+            &work.answers,
+            "앞선 문제에 대한 사용자의 답",
+            "Answers of the user to earlier problems",
+        ),
+        (
             &work.extended,
             "시각을 한 번 미룬 일",
             "Waits for an extended time",
@@ -774,6 +800,7 @@ fn result(work: &Work) -> ActionResult {
             "open_pull_requests_not_checked": work.unlistable,
             "questions": {"now": work.questions[0], "later": work.questions[1]},
             "stops": work.stops,
+            "answers": work.answers,
             "extended": work.extended,
             "conditions_over_or_unknown": work.over,
         })),

@@ -189,6 +189,7 @@ fn a_met_stop_condition_wants_a_question_and_holds_only_its_item() {
     assert_eq!(exit(&work(plan, &asked)), 0);
     // The answer: the item is ready again, and the next problem stops it again.
     let settled = format!("{found}- settled A: \"fix it\"\n");
+    assert_eq!(work(plan, &settled).answers, ["A \"fix it\""]);
     assert_eq!(work(plan, &settled).ready, ["A"]);
     assert_eq!(
         work(plan, &format!("{settled}- problem A: again\n")).ask,
@@ -233,6 +234,12 @@ fn a_record_line_nobody_understands_is_named() {
         "- question q since today: which",
         "- problem Z: names nothing",
         "- settled Z: \"names nothing\"",
+        "- settled A: I decided to go on",
+        // A misspelt or finished item would lose the user's words without a sign.
+        "- stop [A]: \"ask on a leak\"",
+        "- stop AA: \"ask on a leak\"",
+        "- stop B: \"ask on a leak\"",
+        "- stop A: \"a quote that goes on",
         "- B: a leak remains",
     ] {
         let found = work(plan, &format!("- A: waits pr:7\n{line}\n"));
@@ -261,7 +268,7 @@ fn two_items_with_one_id_are_both_open() {
     let found = work("- [ ] [A] a\n- [ ] [A] b\n", "- A: waits pr:7\n");
     assert_eq!(
         (found.ready, found.plan),
-        (vec!["A (2x)".to_owned()], (0, 2))
+        (vec!["A (2x, each needs its own id)".to_owned()], (0, 2))
     );
 }
 

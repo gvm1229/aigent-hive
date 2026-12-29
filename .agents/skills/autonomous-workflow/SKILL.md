@@ -108,16 +108,16 @@ says". If no check fits, propose a small one first. Then use the app's goal mode
    message.
 6. **Never wait without a wake-up.** While CI, another session or another long job runs, first do
    your own remaining work. Before you rest, let a command and not your memory decide what is left:
-   with a plan file, `hive run open-work` must exit 0, or name only work that a measured limit
-   refused ([record](references/goal-mode.md#wait)); never say that nothing is left without it. A
-   question holds only what needs its answer, and "after X" counts only when X's result is needed.
-   Then write one line: what you wait for and your next action. Then start one background command
-   that blocks until that job ends, such as `gh pr checks <PR> --watch`, so its end wakes this
-   session again, and never poll. If the host cannot wake a session, run the watch in the
-   foreground. A turn that only reports "waiting" or "nothing new" is not a valid stop unless a
-   wake-up is armed and none of your own work remains. On waking, fix failures in a new commit,
-   rerun jobs the host cancelled for lack of capacity, start a new watch and wait again. When
-   everything passes or only the user can unblock it, end the stage as rule 4 says.
+   with a plan file, `hive run open-work` must exit 0 ([record](references/goal-mode.md#wait)); never
+   say that nothing is left without it. A question holds only what needs its answer, and "after X"
+   counts only when X's result is needed. Then write one line: what you wait for and your next
+   action. Then start one background command that blocks until that job ends, such as `gh pr checks
+   <PR> --watch`, so its end wakes this session again, and never poll. If the host cannot wake a
+   session, run the watch in the foreground. A turn that only reports "waiting" or "nothing new" is
+   not a valid stop unless a wake-up is armed and none of your own work remains. On waking, fix
+   failures in a new commit, rerun jobs the host cancelled for lack of capacity, start a new watch
+   and wait again. When everything passes or only the user can unblock it, end the stage as rule 4
+   says.
 7. **Prove the end.** After your last change run the check command yourself and report its exit
    code; an older result or the app's own verdict proves nothing. If you would still do something in
    scope were the user to say only "continue", do it first. At the turn limit, report the work as

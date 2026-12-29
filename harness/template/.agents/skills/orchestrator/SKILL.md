@@ -82,7 +82,7 @@ branch and build output folder.
   the overclock Skill says.
 - Ready set: at start, every wake and before any rest or "waiting 0", `hive run open-work` computes it from the plan files, not
   memory: an item is ready unless a condition it can check holds ([record](references/worker-sessions.md#open-work-record)). Report
-  its numbers, not yours. Rest only with exit 0, or when a measured limit refused each item it names. A user's [stop
+  its numbers, not yours. No rest without exit 0, unless all that is left needs a worker you were refused. A user's [stop
   condition](references/worker-sessions.md#stop-conditions) stops only its own item, and only their words end it.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots delay the plan. Tasks that unblock
   others go first. While a slot is free, a ready task waits only for these reasons, stated each time: a running task heavily

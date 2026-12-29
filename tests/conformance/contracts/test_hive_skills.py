@@ -539,6 +539,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 ("orchestrator/references/worker-sessions.md", "**It outranks every general rule and wish**"),
                 ("orchestrator/references/worker-sessions.md", "Your announcement changes nothing, and silence is no consent."),
                 ("orchestrator/references/worker-sessions.md", "**It stops only its own item.**"),
+                ("orchestrator/references/worker-sessions.md", "Work you can do yourself is never refused: do it."),
+                ("autonomous-workflow/references/goal-mode.md", "work you can do yourself is never refused"),
                 ("orchestrator/references/worker-sessions.md", "A general wish that came later does not end it"),
                 ("orchestrator/references/worker-sessions.md", "Write `- problem <id>: <what was found>` for each problem"),
                 ("orchestrator/references/worker-sessions.md", "After each compaction Hive tells how many it counted"),
@@ -808,7 +810,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # C: every open item is sorted from the plan files, with one exact meaning of "ready".
                 (slots, 'at start, every wake and before any rest or "waiting 0", `hive run open-work` computes it '
                         "from the plan files, not memory: an item is ready unless a condition it can check holds"),
-                (slots, "Report its numbers, not yours. Rest only with exit 0, or when a measured limit refused each item it names."),
+                (slots, "Report its numbers, not yours. No rest without exit 0, unless all that is left needs a worker you were refused."),
                 (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
                 (slots, "Tasks that unblock others go first."),
                 # C: the closed list of reasons; a possible file conflict is not on it.

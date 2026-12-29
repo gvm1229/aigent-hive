@@ -60,11 +60,15 @@ grammar of the record.
    `hive run open-work --plan <plan file or folder> --record <file>`. Exit 0: nothing is ready. Exit 5:
    it names what is ready, what to ask first, and what it could not check or read. Start or fix that.
    Report its numbers, never your own.
-6. Rest only with exit 0 in this wake, with one exception: every item it still names as ready was
-   refused in this wake by a measured limit (`claim` refused it, or the host refused a new session).
-   Then name each item with its refusal. "Not checked" is a result, not a missing command: say it, and
-   never turn it into "0". Go through the items by hand only when the command does not exist or
-   crashes, and say that too.
+6. Rest without exit 0 only when all that is left (a) needs a worker and `claim` or the host refused
+   one in this wake (one refusal covers every such item), or (b) could not be checked, or waits for a
+   reason that section 5 of the Skill allows. Work you can do yourself is never refused: do it. Arm a
+   wake-up, and name the reason instead of "0".
+7. Go through the items by hand only when the command does not exist or crashes, and say so.
+8. What the command cannot see: `pr:` only means that the pull request is open, and `worker:` that the
+   slot is held. So before a rest look at the checks of each pull request and at each worker in the host
+   list; a failed check, a finished review or a dead worker is work for you now. A job that takes longer
+   than two times `until:` becomes a question or counts as not checked.
 
 ## Stop conditions
 
@@ -278,7 +282,7 @@ A session that was compacted many times forgets rules and costs more each turn. 
 fresh session without being asked. Each call of this Skill covers these starts too.
 
 **When.** After each compaction Hive tells how many it counted (Claude Code, Codex): use that number and
-add the ones from before Hive counted. Where no such line comes, as in Antigravity, add one to the
+add the ones from before Hive counted; if your own count is higher, use that. Where no such line comes, as in Antigravity, add one to the
 handoff file below each time the conversation begins again from a summary. From the 8th on, start no new worker. From the 10th on, hand over at the next
 calm point: no worker runs and no merge, release or installation is half done. The user may also ask
 for it at any time. Tell the user once, in one line, that you hand over.
