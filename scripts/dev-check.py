@@ -298,6 +298,7 @@ def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
         ("public stable documents", command(str(ROOT / "scripts/check-public-stable-docs.py"), "--output", "json")),
         ("release notes", command("-m", "unittest", "tests.conformance.release.test_release_notes")),
         ("state registry", command(str(ROOT / "scripts/check-state-registry.py"))),
+        ("Skill contracts", command("-m", "unittest", "tests.conformance.contracts.test_hive_skills")),
         ("built-in Skill digests", in_process(check_skill_digests)),
         ("computed values", in_process(lambda: check_computed_state(base))),
         ("human documentation style (changed files)", style),

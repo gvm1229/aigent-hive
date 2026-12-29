@@ -80,10 +80,10 @@ branch and build output folder.
 - Writing slots: `claim` applies the user's cap (default 3), cut by project and usage monitor. Up to 2 read-only helpers are extra.
   Never run `hive overclock on`; only the overclock Skill does, at the user's explicit request. While it is on, renew the lease as
   the overclock Skill says.
-- Ready set: at start and every wake sort all open items of the plan files, not memory: ready, blocked, the user's, awaiting only
-  outside evidence (as a check after install), running or done in the ledger. Ready: all start prerequisites done, no other group
-  fits. Before any "waiting 0" and any rest, `hive run open-work` must exit 0
-  ([record](references/worker-sessions.md#open-work-record)); report its numbers, not yours.
+- Ready set: at start, every wake and before any rest or "waiting 0", `hive run open-work` computes it from the plan files, not
+  memory: an item is ready unless a condition it can check holds ([record](references/worker-sessions.md#open-work-record)). Report
+  its numbers, not yours; no exit 0, no rest. A user's [stop condition](references/worker-sessions.md#stop-conditions) stops only
+  its own item, and only their words end it.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots delay the plan. Tasks that unblock
   others go first. While a slot is free, a ready task waits only for these reasons, stated each time: a running task heavily
   rewrites the same core logic; another live session keeps its files; a measured disk or usage limit or spent run budget; the host

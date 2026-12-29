@@ -477,7 +477,6 @@ const RUN_OPTIONS: &[&str] = &[
     "--evaluation",
     "--event",
     "--host",
-    "--max-age",
     "--next",
     "--plan",
     "--process-id",

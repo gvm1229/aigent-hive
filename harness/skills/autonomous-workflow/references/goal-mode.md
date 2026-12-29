@@ -55,12 +55,13 @@ rule of the Skill stays.
 
 ## Wait
 
-First prove that nothing is left to do. Write a record with one line per open plan item and per thing
-you put off: `- <id>: ready`, `running <job>`, `needs <open id> <why its result is needed>`,
-`user <question>` or `outside <event>`. Then run
-`hive run open-work --plan <file or folder> --record <file>`. Exit 0: nothing is ready. Otherwise
-start what it names or correct the record. It cannot tell whether a reason is true, so read old
-reasons again. If the command is missing or fails, go through the items by hand and say so.
+First let the command decide whether something is left to do:
+`hive run open-work --plan <file or folder> --record <file>`. Every open plan item is ready unless your
+record names a condition that the command can check: `- <id>: waits <condition> | <note>`. Conditions:
+another open `<id>`, `pr:<number>`, `tag:<name>`, `question:<name>` with a line
+`- question <name>: <text>`, and `until:<UTC time>` for a job it cannot see, two hours at most. Give
+work you put off a line too. Exit 0: nothing is ready. Exit 5: start what it names. If the command is
+missing or fails, go through the items by hand and say so.
 
 Then write the line: what you wait for and the next action.
 

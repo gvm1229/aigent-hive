@@ -448,6 +448,14 @@
     },
     {
       "path": "harness/skills/autonomous-workflow/SKILL.md",
+      "text": "**A stop condition the user set outranks these rules.** When they said to stop and ask if"
+    },
+    {
+      "path": "harness/skills/autonomous-workflow/SKILL.md",
+      "text": "something happens, only their own words about that condition change it, never \"do not ask"
+    },
+    {
+      "path": "harness/skills/autonomous-workflow/SKILL.md",
       "text": "\"(Recommended)\", can be undone and is not approval-required, it is a decision, not a question:"
     },
     {

@@ -39,21 +39,40 @@ after a compaction. If the project has its own rule for this report, that rule's
 
 Reason: a commander once reported "waiting 0" from memory and idled for hours while one question was
 open. The plan still held work that took minutes, put off "until task X ends" although it did not
-need X.
+need X. So `hive run open-work` decides what is ready, not you.
 
-1. Keep one record file beside the decision log. At every wake, before a rest and before you say that
-   nothing is ready, read the plan's open items again and write one line for each: `- <id>: ready`,
-   `running <worker, job or PR>`, `needs <open id> <why its result is needed>`, `user <question>` or
-   `outside <event>`. Work you put off that no plan names, such as a suspected defect in the decision
-   log, gets a line too.
-2. `needs` counts only when the work cannot be done without that result. The same files, a possible
-   conflict or a tidier order is no reason: the item is ready.
-3. A question holds only the items that need its answer.
-4. Run `hive run open-work --plan <plan file or folder> --record <file>`. Exit 0 means that nothing is
-   ready. Otherwise start what it names or correct the record. It proves that every item was sorted,
-   not that a reason is true: doubt a reason you wrote more than one wake ago.
-5. Without that exit 0, in this wake, never write "0" and never rest. If the command is missing or
+1. Every open plan item is ready unless the record names a condition that the command can check:
+   `- <id>: waits <condition>, <condition> | <note>`. Conditions: another open `<id>`, `pr:<number>`,
+   `tag:<name>` (a release), `question:<name>`, and `until:<UTC time>` for a job it cannot see, two
+   hours at most. Words alone hold nothing back.
+2. Name a condition only when the work cannot be done without its result. The same files, a possible
+   conflict or a tidier order is no such condition.
+3. Write `- question <name>: <text>` for each question the user has not answered, and delete the line
+   with the answer. A question holds only the items that name it.
+4. Put off nothing in the decision log alone: give it a plan item, or a line of its own in the record.
+   What nobody wrote down, no command can find. So after each compaction and each worker report, read
+   the log since the last check for work without a line.
+5. At every wake, before a rest and before you say that nothing is ready, run
+   `hive run open-work --plan <plan file or folder> --record <file>`. Exit 0: nothing is ready. Exit 5:
+   start what it names. Report its numbers, never your own.
+6. Without that exit 0 in this wake never write "0" and never rest. If the command is missing or
    fails, say "not checked" and go through the items by hand.
+
+## Stop conditions
+
+A stop condition is a point at which the user said to stop and ask, such as "if a leak turns up again,
+stop and ask me". Reason: a commander dropped one after the user had complained about questions in the
+middle of the work, and nobody had asked the user.
+
+- **It outranks every general rule and wish**: "never stop midway", "do not ask me", urgency, a goal.
+  Only the user's own words about that condition change or end it. Your announcement changes nothing,
+  and silence is no consent. If a later message of the user seems to clash with it, ask which one wins.
+- **It stops only its own item.** Do not fix or merge that item; list the question as below, and go on
+  with everything else.
+- Keep each in the record as `- stop <id>: "<the user's exact words>" <time>`, with every change by the
+  user on the same line. Read these lines whenever a review, a check or a worker reports a problem,
+  after each compaction, and before you tell the user that you broke or kept a promise.
+- When you hand over, the record goes along.
 
 ## Questions while the user is away
 
