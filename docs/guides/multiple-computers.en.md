@@ -438,8 +438,12 @@ You can mark one piece of knowledge to stay only here. Tell your AI tool which p
 - Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
 - Note: an older Hive on this computer cannot read a marked knowledge file
 
-Old knowledge that was changed or forgotten stays only on this computer when the cloud never had it. A first connection sends current knowledge only.
+A first connection sends current knowledge only. After that, the steps in between and a forgotten last text that follow from knowledge in the cloud are sent too, as replaced or forgotten, so your other computers reach the same answer. Marked knowledge, old confidential text, and text that holds a password or a folder of a computer are not sent.
 
-If you replaced knowledge the cloud has and forgot the new text before it was sent, the record that the old one was replaced is not sent either, and your other computers keep using the old one. `status` counts it. To stop using it, forget it on another computer too. If this computer then asks which content to use, either answer leaves it forgotten everywhere; "Use the cloud's" is the simple one.
+- Note: personal text you wrote by mistake can reach the cloud even if you correct or forget it right away. Mark what must stay on this computer before the next sync
+- Note: your other computers may keep using an old or forgotten text. This happens when the history holds marked knowledge, holds two pieces in a row that cannot be sent, ends in a forgotten confidential text, or when forgotten knowledge passed its end date and was deleted before it was first sent. When this computer holds back the record that old knowledge was replaced, `status` counts it
+- Note: when marked knowledge passes its end date and is deleted, other knowledge with the same text no longer stays here
+
+To stop your other computers using the old text, forget it on one of them. If this computer then asks which content to use, either answer leaves it forgotten everywhere; "Use the cloud's" is the simple one.
 
 When connecting asks what to do, keeping knowledge on this computer (`--local-only keep`) marks it the same way. Sending (`--local-only upload`) sends only unmarked knowledge and never removes a mark.
