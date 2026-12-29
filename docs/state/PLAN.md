@@ -1,12 +1,12 @@
 # Aigent Hive 활성 계획
 
-> Revision: 544
-> 기준일: 2026-12-28
+> Revision: 545
+> 기준일: 2026-12-29
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.38`(Windows PC 설치 완료, 맥은 `0.17.0-test.37`)
-> 다음 공개 시험: `0.17.0-test.39`(결함 수정, `hive loop` 삭제, 마무리 알림) → 40번(믿고 맡기기) → 41번(최종 후보)
+> 공개 시험: `0.17.0-test.39`(Windows PC와 맥 설치 완료)
+> 다음 공개 시험: `0.17.0-test.40`(믿고 맡기기, 결함 수정) → 41번(최종 후보)
 > 정식판 목표: 2027-01-02(한국 시각). 품질 우선, 승인은 별도
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
@@ -49,7 +49,7 @@
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204,229–236,238–239,359` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228,241,305,307,362` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105,110,113–117,248,252,260,351,354,357–358,376,394,463–464` | 갱신 실패 안내·계획 밖 작업 등록 |
-| [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108,242,426–427,459` | 전역 지식 오염 방지·고정 규칙 전달·질문 규칙 |
+| [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108,242,426–427,459,465` | 전역 지식 오염 방지·고정 규칙 전달·질문 규칙 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112,377,416,418` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152,182,233,237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153,157–159,161–164,174,183–184,187–188,191–194,197,244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
