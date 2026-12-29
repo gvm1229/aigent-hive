@@ -431,10 +431,15 @@ You can mark one piece of knowledge to stay only here. Tell your AI tool which p
 
 - Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. Other knowledge with exactly the same text stays here too, unless it was sent before. The command also works on a computer without a cloud
 - Hive's backup of this computer keeps it, with the mark
-- Some knowledge without a mark stays here along with marked knowledge: knowledge with exactly the same text, knowledge that a later scan found in the same source, and earlier versions of marked knowledge. `hive knowledge cloud status` lists their numbers and why
-- To remove the mark, run the same command with `--answer no`. You can also use the number of knowledge that stays along with it. This removes every mark that keeps that knowledge here, and the marks of knowledge with the same text
+- Some knowledge without a mark stays here along with marked knowledge: knowledge with exactly the same text, knowledge that a later scan found in the same source, and earlier versions of marked knowledge. `hive knowledge cloud status` lists their numbers and the numbers of the marks that keep them
+- A mark can be removed only from knowledge that carries it itself, with the same command and `--answer no`. With the number of knowledge that only stays along, nothing changes and Hive names the marked knowledge. With several marks it stays until all of them are removed
+- Removing the mark of current knowledge also removes the marks of its earlier versions. An old mark that keeps other knowledge here stays, and Hive names it
 - Knowledge your other computers already use cannot be marked. To stop using it everywhere, forget it
 - Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
 - Note: an older Hive on this computer cannot read a marked knowledge file
+
+Old knowledge that was changed or forgotten stays only on this computer when the cloud never had it. A first connection sends current knowledge only.
+
+If you replaced knowledge the cloud has and forgot the new text before it was sent, the record that the old one was replaced is not sent either, and your other computers keep using the old one. `status` counts it. To stop using it, forget it on another computer too. If this computer then asks which content to use, either answer leaves it forgotten everywhere; "Use the cloud's" is the simple one.
 
 When connecting asks what to do, keeping knowledge on this computer (`--local-only keep`) marks it the same way. Sending (`--local-only upload`) sends only unmarked knowledge and never removes a mark.
