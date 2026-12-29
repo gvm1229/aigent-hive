@@ -9,6 +9,8 @@ use crate::store::{fail_after_canonical_writes, CollectionRegistration, RagStore
 use std::fs;
 use tempfile::TempDir;
 
+mod random_notes;
+
 const NONE: [&str; 0] = [];
 const NOW: &str = "2026-12-29T00:00:00Z";
 
@@ -1574,4 +1576,51 @@ fn a_note_of_the_first_connection_is_the_same_everywhere() {
         assert_eq!(applies(&pc), applies(&mac));
         seen.insert(applies(&pc));
     }
+}
+
+#[test]
+fn a_note_that_was_never_sent_stays_when_others_share_the_words() {
+    let text = "the project draws maps";
+    let note = format!("only in {SHOP}/maps");
+    let applies = |computer: &Computer| {
+        let scan = computer.active()[0].scan_metadata.clone();
+        scan.unwrap().applicability
+    };
+    // Random tags decide whose statement counts, so try both, also with another note.
+    for theirs in [None, Some("on paper")] {
+        for _ in 0..14 {
+            let (pc, mac, mut cloud) = pair();
+            move_project(&pc, SHOP);
+            scan(&pc, text, Some(&note));
+            pc.sync(&mut cloud);
+            scan(&mac, text, theirs);
+            sync_all(&[&mac, &pc], &mut cloud);
+            assert_eq!(applies(&pc).as_deref(), Some(&*note));
+            assert_eq!(applies(&mac).as_deref(), theirs);
+            assert!(!serde_json::to_string(&cloud).unwrap().contains(SHOP));
+        }
+    }
+}
+
+#[test]
+#[ignore = "open: the private row keeps the replaced note (OV170-411)"]
+fn a_note_that_was_taken_away_does_not_leave_after_the_folder_moved() {
+    let text = "the project draws maps";
+    let note = format!("only in {SHOP}/maps");
+    let (pc, mac, mut cloud) = pair();
+    move_project(&pc, SHOP);
+    scan(&pc, text, Some(&note));
+    // The next scan has no note any more; the file agrees.
+    scan(&pc, text, None);
+    pc.keep_here(text, true).unwrap();
+    move_project(&pc, &format!("{SHOP}-new"));
+    pc.keep_here(text, false).unwrap();
+    let applies = |computer: &Computer| {
+        let scan = computer.active()[0].scan_metadata.clone();
+        scan.unwrap().applicability
+    };
+    assert_eq!(applies(&pc), None);
+    sync_all(&[&pc, &mac], &mut cloud);
+    let sent = serde_json::to_string(&cloud).unwrap().contains(SHOP);
+    assert!(!sent, "pc {:?}, mac {:?}", applies(&pc), applies(&mac));
 }

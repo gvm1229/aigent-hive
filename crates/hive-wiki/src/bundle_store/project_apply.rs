@@ -504,14 +504,7 @@ pub fn say_again(user_root: &Path, request: &RememberRequest) -> Result<(), Wiki
         // It was forgotten on another computer, and its file still says so.
         reject_dirty(&root)?;
         let path = Path::new(&claim.locator);
-        writes = claim_writes(
-            collection,
-            &columns,
-            &BTreeMap::new(),
-            &claims,
-            &privacy,
-            "",
-        )?;
+        writes = claim_writes(collection, &columns, None, &claims, &privacy, "")?;
         writes.retain(|(changed, _)| changed == path);
     }
     commit(&root_path, &root, collection, &columns, writes)
@@ -612,14 +605,7 @@ pub fn link_project(
     let privacy = Privacy::new(&root_path, &registry);
     join(&mut columns, &claims, &privacy)?;
     columns.seal(None, &|said| privacy.hides(said));
-    let writes = claim_writes(
-        collection,
-        &columns,
-        &BTreeMap::new(),
-        &claims,
-        &privacy,
-        now,
-    )?;
+    let writes = claim_writes(collection, &columns, None, &claims, &privacy, now)?;
     commit(&root_path, &root, collection, &columns, writes)
 }
 
@@ -720,7 +706,7 @@ pub fn sync_project_local(
     let older = columns.clone();
     let new_column = columns.receive(&sound, &here, &mut random);
     columns.seal(Some(&older), &|said| privacy.hides(said));
-    let writes = claim_writes(collection, &columns, &before, &claims, &privacy, now)?;
+    let writes = claim_writes(collection, &columns, Some(&older), &claims, &privacy, now)?;
     let changed = writes.len();
     commit(&root_path, &root, collection, &columns, writes)?;
     let view = columns.view();
@@ -823,7 +809,7 @@ fn is_sound(fact: &str, row: &Row, collection: &str) -> Result<bool, WikiError> 
 
 /// Whether this Hive would store the claim and read the same back.
 fn makes_a_claim(collection: &str, fact: &str, shown: &Shown) -> Result<bool, WikiError> {
-    let claim = received(collection, fact, shown, None, false, &|_, _| false)?;
+    let claim = received(collection, fact, shown, None, false, &|_, _, _| false)?;
     let Ok(text) = render_claim_markdown(&claim) else {
         return Ok(false);
     };
@@ -850,17 +836,18 @@ pub fn confirm_sent(user_root: &Path, collection: &str, sent: &Shared) -> Result
     commit(&root_path, &root, collection, &columns, Vec::new())
 }
 
-/// The claim files that make the folder show the screen. `before` is the screen of the last run:
-/// a fact that left it is deleted here, while a file nobody knows stays.
+/// The claim files that make the folder show the screen. `older` is the state of the last run: a
+/// fact that left its screen is deleted here, while a file nobody knows stays.
 fn claim_writes(
     collection: &str,
     columns: &Columns,
-    before: &BTreeMap<String, Shown>,
+    older: Option<&Columns>,
     claims: &Claims,
     privacy: &Privacy,
     now: &str,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, WikiError> {
     let view = columns.view();
+    let before = older.map_or_else(BTreeMap::new, Columns::view);
     let mut by_fact = BTreeMap::<String, Vec<(&PathBuf, &CanonicalClaim)>>::new();
     for (path, claim) in claims {
         let same = by_fact.entry(fact_of(claim).id()).or_default();
@@ -876,12 +863,19 @@ fn claim_writes(
         .collect::<BTreeMap<_, _>>();
     let mut writes = Vec::new();
     for (fact, shown) in &view {
-        // A note of a fact that was current here without it was not sent. Otherwise, as at the first
-        // connection, only what may not leave was not sent; the rest is as on the screen.
-        let older = before.get(fact).filter(|older| older.is_current());
-        let unsent = |note: &str, of: Note| match older {
-            Some(older) => older.fact.scan.as_ref().and_then(of).is_none(),
-            None => privacy.hides(note.as_bytes()),
+        let copies = older.into_iter().chain([columns]);
+        let rows = copies.flat_map(|copy| copy.shared.columns.values());
+        let shared = rows
+            .filter_map(|rows| rows.get(fact))
+            .flat_map(|row| row.statements.values())
+            .filter_map(|said| said.fact.scan.as_ref())
+            .collect::<Vec<_>>();
+        let was_current = before.get(fact).is_some_and(Shown::is_current);
+        // The screen replaces a note that a shared column has. Another one never left, unless this
+        // computer forgot what it had received: then only what may not leave is sure to be its own.
+        let stays = |here: &str, shown: Option<&str>, of: Note| {
+            !shared.iter().any(|scan| of(scan) == Some(here))
+                && (was_current || shown.is_none() || privacy.hides(here.as_bytes()))
         };
         let same = by_fact.remove(fact).unwrap_or_default();
         let active = same.iter().filter(|(_, claim)| !is_retired(claim));
@@ -896,13 +890,13 @@ fn claim_writes(
                     shown,
                     old,
                     columns.is_private(fact),
-                    &unsent,
+                    &stays,
                 )?);
             } else {
                 next.extend(
                     active
                         .iter()
-                        .map(|(_, claim)| labelled(claim, shown, &unsent)),
+                        .map(|(_, claim)| labelled(claim, shown, &stays)),
                 );
             }
         } else {
@@ -935,15 +929,12 @@ fn claim_writes(
 }
 
 /// One of the notes of a scan.
-type Note = fn(&ScanClaimMetadata) -> Option<&String>;
+type Note = fn(&ScanClaimMetadata) -> Option<&str>;
+/// Whether a note of this computer stays although the screen has another one, or none.
+type Stays<'a> = &'a dyn Fn(&str, Option<&str>, Note) -> bool;
 
-/// `claim` with the values the screen shows. `unsent` tells whether a note that the screen lacks
-/// was never sent; then it stays here.
-fn labelled(
-    claim: &CanonicalClaim,
-    shown: &Shown,
-    unsent: &dyn Fn(&str, Note) -> bool,
-) -> CanonicalClaim {
+/// `claim` with the values the screen shows, but the notes that never left.
+fn labelled(claim: &CanonicalClaim, shown: &Shown, stays: Stays<'_>) -> CanonicalClaim {
     let mut next = claim.clone();
     let mut lifetime = next.lifetime.take().unwrap_or_default();
     let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -958,18 +949,21 @@ fn labelled(
             scan.promotion_status = here.promotion_status;
             let notes: [(_, _, Note); 3] = [
                 (&mut scan.version, here.version, |scan| {
-                    scan.version.as_ref()
+                    scan.version.as_deref()
                 }),
                 (&mut scan.source_revision, here.source_revision, |scan| {
-                    scan.source_revision.as_ref()
+                    scan.source_revision.as_deref()
                 }),
                 (&mut scan.applicability, here.applicability, |scan| {
-                    scan.applicability.as_ref()
+                    scan.applicability.as_deref()
                 }),
             ];
             for (note, here, of) in notes {
-                if note.is_none() {
-                    *note = here.filter(|here| unsent(here, of));
+                if here
+                    .as_deref()
+                    .is_some_and(|here| stays(here, note.as_deref(), of))
+                {
+                    *note = here;
                 }
             }
         }
@@ -1034,7 +1028,7 @@ fn received(
     shown: &Shown,
     old: Option<&CanonicalClaim>,
     private: bool,
-    unsent: &dyn Fn(&str, Note) -> bool,
+    stays: Stays<'_>,
 ) -> Result<CanonicalClaim, WikiError> {
     let said = &shown.fact;
     let mut claim = if let Some(old) = old {
@@ -1079,7 +1073,7 @@ fn received(
             lifetime: None,
         }
     };
-    claim = labelled(&claim, shown, unsent);
+    claim = labelled(&claim, shown, stays);
     Ok(claim)
 }
 
