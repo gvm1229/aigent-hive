@@ -17,7 +17,7 @@ use crate::knowledge::{
     failure, lifetime, optional, parse_options, required, resolve_transfer_root, KnowledgeResult,
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
-use hive_wiki::bundle_store::cloud_apply::cloud_held_along;
+use hive_wiki::bundle_store::cloud_apply::{cloud_held_along, HeldLine};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
 use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path, CloudState};
 use hive_wiki::rag::{is_kept_here, is_retired};
@@ -1108,7 +1108,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
     lines.extend(marked_line(job));
     let along = held_along(job, cloud.as_ref());
     lines.extend(along_lines(job, &along));
-    let (information, marks_to_send, marks_received) =
+    let (information, marks_to_send, marks_received, held_lines) =
         kept_here_lines(job, cloud.as_ref(), connection.as_ref(), &notes, &mut lines);
     let problems = problem_lines(job, &notes, started, &mut lines);
     let data = json!({
@@ -1125,6 +1125,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "problems": problems,
         "information": information,
         "moved_marks_kept_from_cloud": marks_to_send,
+        "held_lines": held_lines_data(&held_lines),
         "moved_marks_waiting_here": marks_received,
         "plan_allowed_on": connection.as_ref().and_then(|known| known.plan_allowed_on.as_ref()),
         "used_bytes": connection.as_ref().and_then(|known| known.used_bytes),
@@ -1183,14 +1184,14 @@ fn problem_lines(
 }
 
 /// For `status`: what stays here by design. Adds the lines and returns what the data names:
-/// the information texts and the two counts of held marks.
+/// the information texts, the two counts of held marks and the held lines.
 fn kept_here_lines(
     job: &Job<'_>,
     cloud: Option<&CloudWikiPreferences>,
     connection: Option<&Connection>,
     notes: &Auto,
     lines: &mut Vec<String>,
-) -> (Vec<String>, usize, usize) {
+) -> (Vec<String>, usize, usize, Vec<HeldLine>) {
     let information: Vec<_> = notes
         .problems
         .iter()
@@ -1198,30 +1199,76 @@ fn kept_here_lines(
         .map(|(_, note)| note.text.clone())
         .collect();
     lines.extend(information.iter().map(|text| format!("- {text}")));
-    let (to_send, received) = cloud
+    let (to_send, received, held) = cloud
         .filter(|_| connection.is_some())
-        .map_or((0, 0), |cloud| held_marks(job, cloud));
-    lines.extend(marks_lines(job, to_send, received));
-    (information, to_send, received)
+        .map_or((0, 0, Vec::new()), |cloud| held_marks(job, cloud));
+    lines.extend(marks_lines(job, to_send, received, &held));
+    (information, to_send, received, held)
 }
 
 /// For `status`: marks of moved facts held back from sending, and received ones that wait.
-fn held_marks(job: &Job<'_>, cloud: &CloudWikiPreferences) -> (usize, usize) {
+fn held_marks(job: &Job<'_>, cloud: &CloudWikiPreferences) -> (usize, usize, Vec<HeldLine>) {
     let waiting = job.records.state(cloud);
     let received = waiting
         .conflicts
         .iter()
         .filter(|(path, conflict)| is_shared_path(path) && is_held_mark(path, conflict))
         .count();
-    let to_send = if crate::upgrade::first_run::unfinished(job.user_root) {
-        0
+    let (to_send, held) = if crate::upgrade::first_run::unfinished(job.user_root) {
+        (0, Vec::new())
     } else {
-        preview(job, cloud).map_or(0, |outcome| outcome.marks_held_back)
+        preview(job, cloud).map_or((0, Vec::new()), |outcome| {
+            (outcome.marks_held_back, outcome.held_lines)
+        })
     };
-    (to_send, received)
+    (to_send, received, held)
 }
 
-fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
+fn held_lines_data(held: &[HeldLine]) -> Value {
+    held.iter()
+        .map(|line| {
+            json!({
+                "claim_id": line.claim_id,
+                "held_by": line.held_by,
+                "cannot_be_sent": line.cannot_be_sent,
+            })
+        })
+        .collect()
+}
+
+/// One line per held record: which old knowledge it is, what keeps it and the way out.
+fn held_line_texts(job: &Job<'_>, held: &[HeldLine]) -> Vec<String> {
+    let ko = job.language == InterfaceLanguage::Ko;
+    let mut lines = Vec::new();
+    for line in held {
+        let id = &line.claim_id;
+        if !line.held_by.is_empty() {
+            let marks = line.held_by.join(", ");
+            lines.push(if ko {
+                format!("  - {id}: 이력에 표시한 지식이 있음 ({marks}). `hive knowledge cloud keep-here --claim <번호> --answer no`로 표시를 풀면 그 글도 클라우드로 보냄")
+            } else {
+                format!("  - {id}: its history holds marked knowledge ({marks}). Removing the mark with `hive knowledge cloud keep-here --claim <id> --answer no` also sends that text")
+            });
+        }
+        if line.cannot_be_sent {
+            lines.push(if ko {
+                format!("  - {id}: 이력에 비밀번호, 폴더 경로, 기밀 표시 때문에 보낼 수 없는 글이 있음. 다른 컴퓨터에서도 그만 쓰려면 그 컴퓨터에서 이 지식을 잊기로 표시")
+            } else {
+                format!("  - {id}: its history holds text that cannot be sent (a password, a folder of a computer or a confidential mark). To stop using it on your other computers, forget it there")
+            });
+        }
+        if line.held_by.is_empty() && !line.cannot_be_sent {
+            lines.push(if ko {
+                format!("  - {id}: 새 내용이 아직 클라우드에 없어 기다리는 중")
+            } else {
+                format!("  - {id}: waiting, its new text is not in the cloud yet")
+            });
+        }
+    }
+    lines
+}
+
+fn marks_lines(job: &Job<'_>, to_send: usize, received: usize, held: &[HeldLine]) -> Vec<String> {
     let ko = job.language == InterfaceLanguage::Ko;
     let mut lines = Vec::new();
     if to_send > 0 {
@@ -1230,6 +1277,7 @@ fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
         } else {
             format!("- Changed or forgotten here, but that record is not sent: {to_send}. Your other computers may still use it")
         });
+        lines.extend(held_line_texts(job, held));
     }
     if received > 0 {
         lines.push(if ko {
@@ -1486,7 +1534,12 @@ fn synced(
             format!("Files were backed up before they changed or went away: {places}")
         });
     }
-    lines.extend(marks_lines(job, report.marks_held_back, 0));
+    lines.extend(marks_lines(
+        job,
+        report.marks_held_back,
+        0,
+        &report.held_lines,
+    ));
     lines.extend(report.notices.iter().cloned());
     let next = (report.questions > 0).then(|| {
         let command = job.command("conflicts", &[]);
@@ -1529,6 +1582,7 @@ fn synced(
         "held": report.held,
         "kept_here": report.marked,
         "moved_marks_kept_from_cloud": report.marks_held_back,
+        "held_lines": held_lines_data(&report.held_lines),
         "questions": report.questions,
         "settings_sent": report.settings_sent,
         "settings_waiting": report.settings_waiting,

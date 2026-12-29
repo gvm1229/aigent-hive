@@ -31,7 +31,7 @@ use crate::collection::{
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::rag::{
     claim_digest, is_kept_here, is_retired, render_claim_markdown, replaced_by, AssertionStatus,
-    CanonicalClaim,
+    CanonicalClaim, RagVisibility,
 };
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
@@ -94,6 +94,18 @@ impl CloudUpload {
 }
 
 /// Result of one comparison.
+/// A replaced claim that stays current elsewhere, because the other computers could not follow
+/// its line of replacements to the end.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldLine {
+    /// The claim the cloud still has as current.
+    pub claim_id: String,
+    /// The marked claims that keep a step of the line here.
+    pub held_by: Vec<String>,
+    /// A step holds a password or a folder of a computer, or is a retired confidential claim.
+    pub cannot_be_sent: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CloudSyncOutcome {
     /// State to save. Equal to the input state when [`Self::mass_delete`] stopped the run.
@@ -112,6 +124,8 @@ pub struct CloudSyncOutcome {
     pub projects_kept_here: usize,
     /// Marks of moved or replaced facts that stay here until the replacement can go up too.
     pub marks_held_back: usize,
+    /// The replaced claims among them, each with what keeps its line of replacements here.
+    pub held_lines: Vec<HeldLine>,
     /// The run stopped before any change because it would delete unusually much.
     pub mass_delete: bool,
     /// Whether canonical files changed.
@@ -413,6 +427,7 @@ pub fn sync_cloud_local(
             })
             .count(),
         marks_held_back: 0,
+        held_lines: Vec::new(),
         mass_delete: false,
         canonical_mutation: false,
     };
@@ -460,8 +475,14 @@ pub fn sync_cloud_local(
         .count();
     outcome.uploads = records.uploads;
     outcome.uploads.extend(changes.uploads());
-    outcome.marks_held_back =
-        gate_uploads(&mut outcome.uploads, request.state, &plan, &local, &had);
+    (outcome.marks_held_back, outcome.held_lines) = gate_uploads(
+        &mut outcome.uploads,
+        request.state,
+        &plan,
+        &local,
+        &had,
+        &outcome.withheld,
+    );
     for (path, change) in &changes.0 {
         match &change.write {
             Some(bytes) if bytes.is_empty() => outcome.deleted.push(path.clone()),
@@ -570,14 +591,14 @@ fn chain_reaches(
     false
 }
 
-/// The IDs on the lines of replacements that start at a claim the cloud has: the steps between
-/// that claim and the last answer, and a forgotten end (OV170-428).
-fn lines_from_cloud(
+/// The IDs on the lines of replacements that start at these claims: the steps between each one
+/// and its last answer, and a forgotten end (OV170-428).
+fn lines_from<'a>(
     claims: &BTreeMap<String, CanonicalClaim>,
-    had: &BTreeMap<String, Option<String>>,
+    starts: impl Iterator<Item = &'a str>,
 ) -> BTreeSet<String> {
     let mut line = BTreeSet::new();
-    for start in had.keys().filter_map(|path| claim_id(path)) {
+    for start in starts {
         chain_reaches(start, claims, |id| {
             line.insert(id.to_owned());
             false
@@ -586,33 +607,113 @@ fn lines_from_cloud(
     line
 }
 
+/// A retired confidential claim the cloud never had stays here (open decision, OV170-428).
+fn retired_confidential_stays(claim: &CanonicalClaim) -> bool {
+    claim.visibility == RagVisibility::Confidential
+}
+
+/// The claims as the cloud holds them, which is all a receiving computer can follow.
+#[derive(Clone, Default)]
+struct CloudView {
+    claims: BTreeMap<String, CanonicalClaim>,
+    /// There with a content this computer cannot read now: taken as current.
+    unread: BTreeSet<String>,
+    /// Deleted there.
+    gone: BTreeSet<String>,
+}
+
+impl CloudView {
+    fn now(state: &CloudState, plan: &CloudPlan, local: &LocalFiles) -> Self {
+        let mut view = Self::default();
+        for (path, base) in &state.base {
+            let mine = local
+                .files
+                .get(path)
+                .filter(|bytes| base.sha256.as_deref() == Some(sha256_digest(bytes).as_str()));
+            view.set(path, base.sha256.is_none(), mine.map(Vec::as_slice));
+        }
+        for (path, item) in &plan.cloud {
+            view.set(path, item.deleted, Some(item.content.as_bytes()));
+        }
+        view
+    }
+
+    fn set(&mut self, path: &str, deleted: bool, content: Option<&[u8]>) {
+        let Some(id) = claim_id(path).filter(|_| is_shared_path(path)) else {
+            return;
+        };
+        self.claims.remove(id);
+        self.unread.remove(id);
+        self.gone.remove(id);
+        if deleted {
+            self.gone.insert(id.to_owned());
+        } else if let Some(claim) = content.and_then(|bytes| claim_of(path, bytes)) {
+            self.claims.insert(id.to_owned(), claim);
+        } else {
+            self.unread.insert(id.to_owned());
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.claims.contains_key(id) || self.unread.contains(id)
+    }
+
+    fn current(&self, id: &str) -> bool {
+        self.unread.contains(id) || self.claims.get(id).is_some_and(|claim| !is_retired(claim))
+    }
+
+    /// Whether a line of replacements is over at `id` for a receiver.
+    fn ends_at(&self, id: &str) -> bool {
+        self.unread.contains(id)
+            || self.gone.contains(id)
+            || self
+                .claims
+                .get(id)
+                .is_some_and(|claim| replaced_by(claim).is_none())
+    }
+}
+
 /// The last gate before anything leaves this computer, whatever an earlier step added: only
-/// shared paths, nothing marked, no old claim that nothing in the cloud led to, and no mark
-/// without its replacement. Returns how many marks stay here.
+/// shared paths, nothing marked, no old claim that nothing in the cloud led to, and no line of
+/// replacements another computer could not follow. Returns how many records stay here, and the
+/// lines among them.
 fn gate_uploads(
     uploads: &mut Vec<CloudUpload>,
     state: &CloudState,
     plan: &CloudPlan,
     local: &LocalFiles,
     had: &BTreeMap<String, Option<String>>,
-) -> usize {
+    withheld: &[String],
+) -> (usize, Vec<HeldLine>) {
     uploads.retain(|upload| is_shared_path(&upload.path) && !mark_keeps_here(upload, local));
-    // What changed or was forgotten before the cloud ever had it stays here, unless it lies on
-    // a line from a claim the cloud has: without it the other computers cannot follow that line.
-    // A confidential one stays here all the same. Its file is still here, so this is no deletion.
+    // Every claim of this computer, also the ones that cannot leave it: they are steps too.
     let sent = uploads
         .iter()
         .map(|upload| (upload.path.as_str(), upload.content.as_bytes()));
-    let line = lines_from_cloud(&claims_by_id(local_files(local).chain(sent)), had);
+    let mut claims = claims_by_id(local_files(local).chain(sent));
+    for claim in local.withheld_claims.iter().chain(&local.held) {
+        claims
+            .entry(claim.claim_id.clone())
+            .or_insert_with(|| claim.clone());
+    }
+    let cloud = CloudView::now(state, plan, local);
+    // What changed or was forgotten before the cloud ever had it stays here, unless it lies on
+    // a line from a claim the cloud has: without it the other computers cannot follow that line.
+    // Its file is still here, so this is no deletion.
+    let line = lines_from(
+        &claims,
+        had.keys()
+            .filter_map(|path| claim_id(path))
+            .filter(|id| !cloud.gone.contains(*id)),
+    );
     uploads.retain(|upload| {
         had.contains_key(&upload.path)
             || claim_of(&upload.path, upload.content.as_bytes()).is_none_or(|claim| {
                 !is_retired(&claim)
-                    || (claim.visibility != crate::rag::RagVisibility::Confidential
-                        && line.contains(&claim.claim_id))
+                    || (!retired_confidential_stays(&claim) && line.contains(&claim.claim_id))
             })
     });
-    hold_back_replaced(uploads, state, plan, local)
+    hold_back_replaced(uploads, &claims, &cloud, local, withheld)
 }
 
 /// Whether "keep only on this computer" keeps this upload here (OV170-428). It never asks which
@@ -623,18 +724,15 @@ fn mark_keeps_here(upload: &CloudUpload, local: &LocalFiles) -> bool {
             .is_some_and(|claim| is_kept_here(&claim))
 }
 
-/// Send no mark that retires a fact unless the fact that replaces it reaches the other computers
-/// too, and send replacements first, so a run that breaks off leaves a current answer there.
+/// Send no line of replacements a receiver could not follow to its end, and send replacements
+/// first, so a run that breaks off leaves a current answer there.
 fn hold_back_replaced(
     uploads: &mut Vec<CloudUpload>,
-    state: &CloudState,
-    plan: &CloudPlan,
+    claims: &BTreeMap<String, CanonicalClaim>,
+    cloud: &CloudView,
     local: &LocalFiles,
-) -> usize {
-    let sent = uploads
-        .iter()
-        .map(|upload| (upload.path.as_str(), upload.content.as_bytes()));
-    let claims = claims_by_id(local_files(local).chain(sent));
+    withheld: &[String],
+) -> (usize, Vec<HeldLine>) {
     // Claims that live here in a collection that is not shared.
     let kept_here = local
         .files
@@ -648,39 +746,15 @@ fn hold_back_replaced(
     uploads.retain(|upload| {
         !upload.deleted || claim_id(&upload.path).is_none_or(|id| !kept_here.contains(id))
     });
-    let mut held = 0;
-    let gone_on = fact_goes_on_held(&claims, &local.held);
+    let gone_on = fact_goes_on_held(claims, &local.held);
     let before = uploads.len();
     uploads.retain(|upload| {
         upload.deleted
             || claim_of(&upload.path, upload.content.as_bytes())
                 .is_none_or(|claim| !gone_on(&claim))
     });
-    held += before - uploads.len();
-    loop {
-        let going: BTreeSet<_> = uploads.iter().map(|upload| upload.path.clone()).collect();
-        // Claims the other computers have or get now; a deletion marker counts as a record.
-        let arrives: BTreeSet<_> = going
-            .iter()
-            .chain(state.base.keys())
-            .chain(plan.cloud.keys())
-            .filter(|path| is_shared_path(path))
-            .filter_map(|path| claim_id(path))
-            .collect();
-        let before = uploads.len();
-        // One at a time would be the same; a removal is seen by the next round.
-        uploads.retain(|upload| {
-            upload.deleted
-                || claim_id(&upload.path)
-                    .and_then(|id| claims.get(id))
-                    .and_then(replaced_by)
-                    .is_none_or(|next| chain_reaches(next, &claims, |id| arrives.contains(id)))
-        });
-        if uploads.len() == before {
-            break;
-        }
-        held += before - uploads.len();
-    }
+    let records = before - uploads.len();
+    let lines = hold_broken_lines(uploads, claims, cloud, local, withheld);
     let depth = |upload: &CloudUpload| {
         let mut seen = BTreeSet::new();
         let mut id = claim_id(&upload.path);
@@ -696,7 +770,118 @@ fn hold_back_replaced(
         seen.len().saturating_sub(1)
     };
     uploads.sort_by_cached_key(depth);
-    held
+    (records + lines.len(), lines)
+}
+
+/// A line is broken when a claim that is still current in the cloud was replaced here, and its
+/// "replaced" cannot go or a receiver's walk reaches no end. Its uploads stay here: nothing
+/// records them, so every later sync offers them again.
+fn hold_broken_lines(
+    uploads: &mut Vec<CloudUpload>,
+    claims: &BTreeMap<String, CanonicalClaim>,
+    cloud: &CloudView,
+    local: &LocalFiles,
+    withheld: &[String],
+) -> Vec<HeldLine> {
+    let readable = local
+        .files
+        .keys()
+        .filter_map(|path| claim_id(path))
+        .collect::<BTreeSet<_>>();
+    let open = claims
+        .values()
+        .filter(|claim| cloud.current(&claim.claim_id))
+        .filter_map(|claim| Some((claim.claim_id.as_str(), replaced_by(claim)?)))
+        .map(|(id, next)| (id, next, lines_from(claims, std::iter::once(id))))
+        // A line whose ends the cloud has already hides nothing.
+        .filter(|(start, _, line)| {
+            let mut ends = line
+                .iter()
+                .filter(|id| *id != start)
+                .filter(|id| {
+                    claims
+                        .get(*id)
+                        .is_some_and(|end| replaced_by(end).is_none())
+                })
+                .peekable();
+            ends.peek().is_none() || !ends.all(|id| cloud.has(id))
+        })
+        .collect::<Vec<_>>();
+    let mut held = BTreeMap::new();
+    // One hold can break another line that joins it, so until nothing changes.
+    loop {
+        let mut after = cloud.clone();
+        for upload in uploads.iter() {
+            after.set(
+                &upload.path,
+                upload.deleted,
+                Some(upload.content.as_bytes()),
+            );
+        }
+        let broken = open
+            .iter()
+            .filter(|(start, next, _)| {
+                !held.contains_key(start)
+                    && (!readable.contains(start)
+                        || !chain_reaches(next, &after.claims, |id| after.ends_at(id)))
+            })
+            .collect::<Vec<_>>();
+        if broken.is_empty() {
+            break;
+        }
+        for (start, _, line) in broken {
+            held.insert(*start, line);
+            uploads.retain(|upload| {
+                upload.deleted
+                    || claim_id(&upload.path).is_none_or(|id| {
+                        !line.contains(id)
+                            // An end the cloud has is its current answer either way.
+                            || (cloud.has(id)
+                                && claims.get(id).is_some_and(|end| replaced_by(end).is_none()))
+                    })
+            });
+        }
+    }
+    let marks = local
+        .held
+        .iter()
+        .filter(|claim| is_kept_here(claim))
+        .cloned()
+        .collect::<Vec<_>>();
+    let holders = super::holders(&marks, claims);
+    // Read from the files here, and left here by the sync: a credential or a folder.
+    let withheld = withheld
+        .iter()
+        .filter_map(|path| claim_id(path))
+        .collect::<BTreeSet<_>>();
+    held.into_iter()
+        .map(|(start, line)| {
+            let held_by = local
+                .held
+                .iter()
+                .filter(|claim| line.contains(&claim.claim_id))
+                .flat_map(|claim| {
+                    if is_kept_here(claim) {
+                        vec![claim.claim_id.clone()]
+                    } else {
+                        holders(claim)
+                    }
+                })
+                .collect::<BTreeSet<_>>();
+            let cannot_be_sent = line.iter().any(|id| {
+                withheld.contains(id.as_str())
+                    || (!cloud.has(id)
+                        && claims.get(id).is_some_and(|claim| {
+                            is_retired(claim) && retired_confidential_stays(claim)
+                        }))
+            });
+            HeldLine {
+                claim_id: start.to_owned(),
+                held_by: held_by.into_iter().collect(),
+                cannot_be_sent,
+            }
+        })
+        .collect()
 }
 
 /// Whether telling that `claim` is retired without a replacement, which is what a rescan says,
@@ -835,6 +1020,8 @@ struct LocalFiles {
     kept: BTreeSet<String>,
     /// The claims behind `kept`.
     held: Vec<CanonicalClaim>,
+    /// The claims behind the claim paths in `withheld`.
+    withheld_claims: Vec<CanonicalClaim>,
     /// Paths whose file here is not readable knowledge. It exists, so its absence from `files`
     /// never means that the user deleted it.
     left_out: BTreeSet<String>,
@@ -889,6 +1076,7 @@ impl LocalFiles {
             left_out: exclusions.left_out,
             kept: exclusions.kept_here,
             held: exclusions.held,
+            withheld_claims: Vec::new(),
         };
         for BundleEntryInput {
             relative_path,
@@ -899,6 +1087,9 @@ impl LocalFiles {
             match classification {
                 PortableEntryClassification::Credential
                 | PortableEntryClassification::AbsolutePath => {
+                    local
+                        .withheld_claims
+                        .extend(claim_of(&relative_path, &bytes));
                     local.withheld.insert(relative_path);
                 }
                 _ => {

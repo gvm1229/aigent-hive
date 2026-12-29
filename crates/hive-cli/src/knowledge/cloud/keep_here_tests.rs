@@ -824,6 +824,61 @@ fn no_on_an_old_version_the_cloud_never_had_promises_nothing() {
     );
 }
 
+/// G is in the cloud; two later texts, the middle ones of which stay here, replaced it.
+fn replaced_over(middles: [&str; 2], mark: bool) -> (Computer, String, KnowledgeResult) {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("mouse", "The user prefers a small mouse", &[]);
+    let old = computer.id_holding(SECRET);
+    computer.run("sync");
+    computer.record("mouse", middles[0], &[]);
+    computer.record("mouse", middles[1], &[]);
+    let second = computer.id_holding(middles[1]);
+    computer.record("mouse", "The user prefers a huge mouse", &[]);
+    // Marked after its replacement, so the newest text carries no mark.
+    if mark {
+        answer(&mut computer, &second, "yes");
+    }
+    let status = computer.run("status");
+    (computer, old, status)
+}
+
+#[test]
+fn status_names_the_marks_that_hold_a_replaced_claim() {
+    let middles = ["The user prefers pay 100", "The user prefers pay 110"];
+    let (mut computer, old, status) = replaced_over(middles, true);
+    let line = status.data.unwrap()["held_lines"][0].clone();
+    assert_eq!(line["claim_id"], old.as_str(), "{}", status.message);
+    assert_eq!(line["held_by"].as_array().unwrap().len(), 2);
+    assert_eq!(line["cannot_be_sent"], false);
+    assert!(status.message.contains(&old), "{}", status.message);
+    assert!(status.message.contains("--answer no"), "{}", status.message);
+    let synced = computer.run("sync");
+    assert_eq!(
+        synced.data.unwrap()["held_lines"][0]["claim_id"],
+        old.as_str()
+    );
+}
+
+#[test]
+fn status_names_text_that_cannot_be_sent_without_showing_it() {
+    let middles = [
+        "Notes are in /Users/someone/one",
+        "Notes are in /Users/someone/two",
+    ];
+    let (_, old, status) = replaced_over(middles, false);
+    let line = status.data.unwrap()["held_lines"][0].clone();
+    assert_eq!(line["claim_id"], old.as_str(), "{}", status.message);
+    assert_eq!(line["held_by"], serde_json::json!([]));
+    assert_eq!(line["cannot_be_sent"], true);
+    assert!(status.message.contains(&old), "{}", status.message);
+    assert!(
+        !status.message.contains("/Users/someone"),
+        "{}",
+        status.message
+    );
+}
+
 #[test]
 fn the_mark_of_a_current_claim_takes_its_older_versions_with_it() {
     let (mut computer, old, new) = replaced_and_marked();

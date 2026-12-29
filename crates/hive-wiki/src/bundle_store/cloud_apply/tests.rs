@@ -1372,6 +1372,7 @@ fn the_last_gate_lets_only_shared_paths_through() {
         left_out: BTreeSet::new(),
         kept: BTreeSet::new(),
         held: Vec::new(),
+        withheld_claims: Vec::new(),
     };
     let mut uploads = vec![
         upload(project_ledger(), false),
@@ -1390,6 +1391,7 @@ fn the_last_gate_lets_only_shared_paths_through() {
         &plan,
         &local,
         &BTreeMap::new(),
+        &[],
     );
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [page_portable("guide")]);
@@ -1418,6 +1420,7 @@ fn the_last_gate_refuses_a_marked_claim() {
         left_out: BTreeSet::new(),
         kept: kept.iter().map(|claim| claim_path(claim)).collect(),
         held: Vec::new(),
+        withheld_claims: Vec::new(),
     };
     assert!(mark_keeps_here(&upload(&project), &empty(&[])));
     assert!(!mark_keeps_here(&upload(&free), &empty(&[])));
@@ -1440,6 +1443,7 @@ fn the_last_gate_refuses_a_marked_claim() {
         left_out: BTreeSet::new(),
         kept: BTreeSet::new(),
         held: Vec::new(),
+        withheld_claims: Vec::new(),
     };
     gate_uploads(
         &mut uploads,
@@ -1447,6 +1451,7 @@ fn the_last_gate_refuses_a_marked_claim() {
         &plan,
         &local,
         &BTreeMap::new(),
+        &[],
     );
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [claim_path(&free)]);
@@ -1562,6 +1567,7 @@ fn no_deletion_is_sent_for_a_marked_claim_that_moved_into_a_project() {
         left_out: BTreeSet::new(),
         kept: BTreeSet::from([claim_path(&moved)]),
         held: vec![moved.clone()],
+        withheld_claims: Vec::new(),
     };
     let mut uploads = vec![CloudUpload {
         path: claim_path(&fact),
@@ -1585,6 +1591,7 @@ fn no_deletion_is_sent_for_a_marked_claim_that_moved_into_a_project() {
         &plan,
         &local,
         &BTreeMap::new(),
+        &[],
     );
     assert_eq!(uploads, []);
 }
@@ -2904,11 +2911,10 @@ fn forgetting_the_shared_claim_elsewhere_ends_a_held_retirement() {
             }
             assert!(!cloud.items.contains_key(&claim_path(&next)));
             assert_quiet(&mut second, &mut cloud);
-            // With "this computer" its own record still waits, so it is still counted.
-            let held = usize::from(answer == CloudDecision::KeepLocal);
+            // G is not current in the cloud any more, so nothing is held back.
             let last = first.sync(&mut cloud);
             assert_eq!(last.uploads, Vec::new());
-            assert_eq!(last.marks_held_back, held, "{answer:?}");
+            assert_eq!(last.marks_held_back, 0, "{answer:?}");
         }
     }
 }
@@ -3299,28 +3305,207 @@ fn a_retirement_sent_without_its_line_heals_on_the_next_sync() {
     assert_quiet(&mut second, &mut cloud);
 }
 
+/// Two computers share G; the first replaced it twice over a middle that cannot go, and has not
+/// synced since.
+fn blocked_line(kind: &str) -> (Cloud, Computer, Computer) {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, 'g', None, "Fact g.", "");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let letters = ['g', 'm', 'n', 'h'];
+    if kind == "marked" {
+        chain(&first, &letters, "", "");
+        keep_here_yes(&first, 'n', &['g']);
+    } else {
+        chain(&first, &letters, "mn", kind);
+    }
+    (cloud, first, second)
+}
+
+fn new_computer_has(cloud: &mut Cloud) -> String {
+    let mut fresh = Computer::new();
+    fresh.sync(cloud);
+    current_on(&fresh)
+}
+
 #[test]
-#[ignore = "next step (hold rule): two claims in a row that cannot travel break the line"]
-fn two_blocked_middles_leave_one_current_answer() {
-    for kind in ["confidential", "path"] {
-        let seen = edited_before_a_sync('g', |c| chain(c, &['g', 'm', 'n', 'h'], "mn", kind));
-        assert_eq!(seen.second, "H", "{kind}");
+fn a_line_a_receiver_cannot_follow_stays_here_whole() {
+    for kind in ["path", "confidential", "marked"] {
+        let (mut cloud, mut first, mut second) = blocked_line(kind);
+        let held = HeldLine {
+            claim_id: chain_id('g'),
+            held_by: if kind == "marked" {
+                let mut marks = vec![chain_id('m'), chain_id('n')];
+                marks.sort();
+                marks
+            } else {
+                Vec::new()
+            },
+            cannot_be_sent: kind != "marked",
+        };
+        for _ in 0..3 {
+            let outcome = first.sync(&mut cloud);
+            assert_eq!(outcome.uploads, Vec::new(), "{kind}");
+            assert_eq!(outcome.held_lines, vec![held.clone()], "{kind}");
+            assert_eq!(outcome.marks_held_back, 1, "{kind}");
+            // Nothing records a held claim as sent.
+            for letter in ['m', 'n', 'h'] {
+                assert!(!outcome
+                    .state
+                    .base
+                    .keys()
+                    .any(|path| claim_id(path) == Some(chain_id(letter).as_str())));
+            }
+        }
+        second.sync(&mut cloud);
+        assert_quiet(&mut second, &mut cloud);
+        assert_eq!(current_on(&second), "G", "{kind}");
+        assert_eq!(new_computer_has(&mut cloud), "G", "{kind}");
+        assert_eq!(current_on(&first), "H", "{kind}");
+    }
+}
+
+/// The way out: the other computer forgets G. Each answer to the question ends with no old
+/// answer, and H arrives.
+#[test]
+fn forgetting_the_old_claim_elsewhere_lets_the_new_one_go() {
+    for kind in ["path", "confidential"] {
+        for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
+            let (mut cloud, mut first, mut second) = blocked_line(kind);
+            first.sync(&mut cloud);
+            deprecate(&second, 'g', None);
+            second.sync(&mut cloud);
+            first.sync(&mut cloud);
+            assert_eq!(
+                asked(&first),
+                vec![CloudQuestionKind::BothChanged],
+                "{kind}"
+            );
+            let path = start_path('g');
+            let answers = BTreeMap::from([(path.clone(), answer)]);
+            first.sync_with(&mut cloud, &answers, CloudPolicy::default());
+            first.sync(&mut cloud);
+            second.sync(&mut cloud);
+            assert_eq!(asked(&first), Vec::new());
+            assert_eq!(current_on(&first), "H", "{kind} {answer:?}");
+            assert_eq!(current_on(&second), "H", "{kind} {answer:?}");
+            assert_eq!(new_computer_has(&mut cloud), "H", "{kind} {answer:?}");
+            assert_quiet(&mut first, &mut cloud);
+            assert_quiet(&mut second, &mut cloud);
+        }
     }
 }
 
 #[test]
-#[ignore = "next step (hold rule): a marked claim the cloud has is never retired elsewhere"]
-fn a_marked_claim_the_cloud_has_leaves_one_current_answer() {
+fn removing_the_marks_lets_the_held_line_go() {
+    let (mut cloud, mut first, mut second) = blocked_line("marked");
+    first.sync(&mut cloud);
+    for letter in ['n', 'm'] {
+        RagStore::open(first.root.path())
+            .expect("open store")
+            .remove_keep_here(&chain_id(letter))
+            .expect("no");
+    }
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.held_lines, Vec::new());
+    second.sync(&mut cloud);
+    assert_eq!(current_on(&second), "H");
+    assert_eq!(new_computer_has(&mut cloud), "H");
+    assert_quiet(&mut first, &mut cloud);
+    assert_quiet(&mut second, &mut cloud);
+}
+
+#[test]
+fn a_marked_claim_the_cloud_has_keeps_its_line_here_after_no_connection_or_lost_sync_state() {
     let seen = edited_before_a_sync('m', |c| {
         chain(c, &['m', 'h'], "", "");
         // Only without a connection or a readable state: nothing is known to be in the cloud.
         keep_here_yes(c, 'm', &[]);
     });
-    assert_eq!(seen.second, "H");
+    assert_eq!(seen.sent, BTreeSet::new());
+    assert_eq!(seen.held, 1);
+    assert_eq!(seen.second, "M");
+    assert_eq!(seen.fresh, "M");
+}
+
+/// One new claim took over from two: while one line cannot be followed, both stay here.
+#[test]
+fn a_claim_merged_from_two_lines_waits_for_both() {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, 'g', None, "Fact g.", "");
+    remember(&first, 'k', None, "Fact k.", "other-key");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    chain(&first, &['g', 'm', 'n', 'i'], "mn", "path");
+    deprecate(&first, 'k', Some('i'));
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.uploads, Vec::new());
+    assert_eq!(outcome.marks_held_back, 2);
+    second.sync(&mut cloud);
+    assert_eq!(current_on(&second).len(), 3, "G and K");
+    assert!(!current_on(&second).contains('I'));
+}
+
+/// The answer is in the cloud already, so holding "replaced" would hide nothing.
+#[test]
+fn a_line_whose_end_the_cloud_has_is_not_held() {
+    let (mut cloud, mut first, mut second) = blocked_line("path");
+    let end = current_claims(&first)
+        .into_iter()
+        .find(|claim| claim.claim_id == chain_id('h'))
+        .expect("H");
+    overwrite(&mut cloud, &end);
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.held_lines, Vec::new());
+    assert!(!is_active(
+        &start_path('g'),
+        &cloud.live()[&start_path('g')]
+    ));
+    second.sync(&mut cloud);
+    // A receiver still cannot follow the two missing steps.
+    assert_eq!(current_on(&second).len(), 3, "G and H");
+    assert_eq!(new_computer_has(&mut cloud), "H");
 }
 
 #[test]
-#[ignore = "next step (hold rule): a confidential forgotten end stays here, so G stays in use"]
+fn a_claim_the_cloud_deleted_leads_no_middles_up() {
+    LETTERS.with_borrow_mut(BTreeMap::clear);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    remember(&first, 'g', None, "Fact g.", "");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let path = start_path('g');
+    let file = path.rsplit('/').next().expect("name");
+    fs::remove_file(
+        second
+            .root
+            .path()
+            .join(CLAIMS_RELATIVE)
+            .join(USER_ROOT_COLLECTION_ID)
+            .join(file),
+    )
+    .expect("delete");
+    second.rebuild();
+    second.sync(&mut cloud);
+    assert!(cloud.items[&path].deleted);
+    chain(&first, &['g', 'm', 'h'], "", "");
+    let m = chain_id('m');
+    for _ in 0..3 {
+        let outcome = first.sync(&mut cloud);
+        assert!(outcome
+            .uploads
+            .iter()
+            .all(|upload| claim_id(&upload.path) != Some(m.as_str())));
+    }
+}
+
+#[test]
+#[ignore = "open decision: whether a retired confidential claim the cloud never had may go"]
 fn a_confidential_forgotten_end_leaves_no_old_answer() {
     let seen = edited_before_a_sync('g', |c| {
         chain(c, &['g', 'm'], "m", "confidential");

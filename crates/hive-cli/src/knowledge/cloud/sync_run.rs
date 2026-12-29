@@ -18,7 +18,7 @@ use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{
     cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
-    CloudSyncRequest,
+    CloudSyncRequest, HeldLine,
 };
 use hive_wiki::cloud_sync::{
     is_held_mark, is_shared_path, CloudDecision, CloudItem, CloudPolicy, CloudState,
@@ -63,6 +63,7 @@ pub(super) struct SyncReport {
     pub(super) held: Vec<String>,
     /// Retirements that could not be sent without their replacement.
     pub(super) marks_held_back: usize,
+    pub(super) held_lines: Vec<HeldLine>,
     /// Claims the answer "keep only here" marked in this run.
     pub(super) marked: usize,
     /// Where the deleted and replaced files were copied first.
@@ -228,6 +229,7 @@ fn sync_once(
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
         report.marks_held_back = outcome.marks_held_back;
+        report.held_lines.clone_from(&outcome.held_lines);
         projects_kept_here = outcome.projects_kept_here;
         report.waiting = outcome.uploads.len();
         if outcome.uploads.is_empty() || !room.uploads_allowed() {
