@@ -295,7 +295,7 @@ class QuickModeTest(unittest.TestCase):
             "public stable documents",
             "release notes",
             "state registry",
-            "built-in Skill digests",
+            "Skill contracts", "built-in Skill digests",
             "computed values",
             "human documentation style (changed files)",
         ])
