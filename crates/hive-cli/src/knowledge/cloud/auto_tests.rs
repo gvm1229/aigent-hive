@@ -297,7 +297,18 @@ fn both_facts_can_stay_and_each_gets_its_own_key() {
     second.remember("indent-2", "The user indents with four spaces");
     second.run("background");
     first.run("background");
-    assert_eq!(first.claims(), second.claims());
+    // What was replaced before the cloud had it stays on the second computer.
+    let current = |computer: &Computer| {
+        let store = hive_wiki::store::RagStore::open(computer.root.path()).unwrap();
+        let claims = store.load_canonical_snapshot(1).unwrap().claims;
+        claims
+            .into_iter()
+            .filter(|claim| !hive_wiki::rag::is_retired(claim))
+            .map(|claim| claim.claim_id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(current(&first), current(&second));
+    assert_eq!(first.claims().len() + 1, second.claims().len());
     assert_eq!(first.run("conflicts").code, "hive.cloud-no-conflicts");
 }
 

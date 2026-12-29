@@ -1722,19 +1722,8 @@ fn before_marked<'a>(
     }
 }
 
-/// Why a claim stays here because of a mark it does not carry itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HeldBy {
-    /// It says what a marked claim says.
-    SameText,
-    /// It comes from a later scan of what a marked claim was made from.
-    LaterScan,
-    /// It is an earlier version of a marked claim.
-    EarlierVersion,
-}
-
 /// What the marks hold besides the marked claims. The exits, `status` and the removal of a
-/// mark ask this one place, and what several marks hold is what each of them holds.
+/// mark ask this one place, and what several marks hold is what each of them holds alone.
 pub(crate) struct Holds<'a> {
     later: BTreeSet<&'a str>,
     earlier: BTreeSet<&'a str>,
@@ -1775,25 +1764,37 @@ impl<'a> Holds<'a> {
         }
     }
 
-    pub(crate) fn why(&self, claim: &CanonicalClaim) -> Option<HeldBy> {
+    pub(crate) fn holds(&self, claim: &CanonicalClaim) -> bool {
         let text = claim.normalized_fact.as_str();
         let same = if claim.collection_id == USER_ROOT_COLLECTION_ID {
             self.everywhere.contains(text)
         } else {
             self.own.contains(&(claim.collection_id.as_str(), text))
         };
-        if same {
-            Some(HeldBy::SameText)
-        } else if self.later.contains(claim.claim_id.as_str()) {
-            Some(HeldBy::LaterScan)
-        } else if self.earlier.contains(claim.claim_id.as_str())
+        same || self.later.contains(claim.claim_id.as_str())
+            || self.earlier.contains(claim.claim_id.as_str())
             || cloud_apply::scanned_source(claim)
                 .is_some_and(|source| self.earlier.contains(source))
-        {
-            Some(HeldBy::EarlierVersion)
-        } else {
-            None
-        }
+    }
+}
+
+/// The IDs of the other marked claims whose mark keeps a claim here, retired ones too.
+pub(crate) fn holders<'a>(
+    marks: &'a [CanonicalClaim],
+    all: &'a BTreeMap<String, CanonicalClaim>,
+) -> impl Fn(&CanonicalClaim) -> Vec<String> + 'a {
+    let each = marks
+        .iter()
+        .map(|mark| {
+            let holds = Holds::of(std::slice::from_ref(mark), all);
+            (mark.claim_id.as_str(), holds)
+        })
+        .collect::<Vec<_>>();
+    move |claim| {
+        each.iter()
+            .filter(|(id, holds)| *id != claim.claim_id && holds.holds(claim))
+            .map(|(id, _)| (*id).to_owned())
+            .collect()
     }
 }
 
@@ -1837,7 +1838,7 @@ fn hold_same_text(
         let Some(claim) = cloud_apply::claim_of(&entry.relative_path, &entry.bytes) else {
             return true;
         };
-        let held = holds.why(&claim).is_some();
+        let held = holds.holds(&claim);
         if held {
             exclusions.kept_here.insert(entry.relative_path.clone());
             exclusions.held_along += 1;

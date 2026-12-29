@@ -1487,7 +1487,7 @@ fn status_counts_the_marks_that_wait() {
     computer.connect("neon");
     let quiet = computer.run("status");
     assert!(
-        !quiet.message.contains("Marks of moved"),
+        !quiet.message.contains("Marks of moved") && !quiet.message.contains("not sent"),
         "{}",
         quiet.message
     );
@@ -1537,7 +1537,7 @@ fn status_counts_the_marks_that_wait() {
 
     let status = computer.run("status");
     for line in [
-        "- Marks of moved knowledge not sent: 1. Your other computers still have that knowledge",
+        "- Changed or forgotten here, but that record is not sent: 1. Your other computers may still use it",
         "- Marks of moved knowledge waiting here: 1. They apply when the new knowledge arrives",
     ] {
         assert!(status.message.contains(line), "{}", status.message);
@@ -1545,6 +1545,13 @@ fn status_counts_the_marks_that_wait() {
     let data = status.data.unwrap();
     assert_eq!(data["moved_marks_kept_from_cloud"], 1);
     assert_eq!(data["moved_marks_waiting_here"], 1);
+    let synced = computer.run("sync");
+    assert!(
+        synced.message.contains("that record is not sent: 1."),
+        "{}",
+        synced.message
+    );
+    assert_eq!(synced.data.unwrap()["moved_marks_kept_from_cloud"], 1);
 }
 
 #[test]

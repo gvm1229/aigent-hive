@@ -256,7 +256,8 @@ fn cloud_has(state: &CloudState, pulled: &[CloudItem]) -> BTreeMap<String, Optio
     has
 }
 
-/// The current claims without a mark that the marks keep here, with the reason.
+/// The current claims without a mark that the marks keep here, each with the IDs of every marked
+/// claim that holds it.
 ///
 /// # Errors
 ///
@@ -264,7 +265,7 @@ fn cloud_has(state: &CloudState, pulled: &[CloudItem]) -> BTreeMap<String, Optio
 pub fn cloud_held_along(
     user_root: &Path,
     state: &CloudState,
-) -> Result<Vec<(String, super::HeldBy)>, WikiError> {
+) -> Result<Vec<(String, Vec<String>)>, WikiError> {
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
@@ -275,19 +276,23 @@ pub fn cloud_held_along(
         super::SameText::Cloud(&cloud_has(state, &[])),
     )?
     .held;
-    let (marked, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(is_kept_here);
     let claims = crate::store::RagStore::open(user_root)?
         .load_canonical_snapshot(1)?
         .claims;
+    let marks = claims
+        .iter()
+        .filter(|claim| is_kept_here(claim))
+        .cloned()
+        .collect::<Vec<_>>();
     let all = claims
         .into_iter()
         .map(|claim| (claim.claim_id.clone(), claim))
         .collect::<BTreeMap<_, _>>();
-    let holds = super::Holds::of(&marked, &all);
-    Ok(rest
+    let holders = super::holders(&marks, &all);
+    Ok(held
         .iter()
-        .filter(|claim| !is_retired(claim))
-        .filter_map(|claim| Some((claim.claim_id.clone(), holds.why(claim)?)))
+        .filter(|claim| !is_kept_here(claim) && !is_retired(claim))
+        .map(|claim| (claim.claim_id.clone(), holders(claim)))
         .collect())
 }
 
@@ -433,24 +438,8 @@ pub fn sync_cloud_local(
         .iter()
         .map(|item| item.version)
         .fold(outcome.state.last_version, u64::max);
-    // Nothing waits for a marked claim; removing the mark compares everything again.
-    outcome
-        .state
-        .deferred
-        // A deletion not taken stays to be read again: forgotten, the old agreement would say
-        // the cloud still has the claim, and a later edit would send it back.
-        .retain(|path| {
-            !local.kept.contains(path)
-                || request.pulled.iter().any(|item| {
-                    item.path == *path
-                        && item.deleted
-                        && request
-                            .state
-                            .base
-                            .get(path)
-                            .is_some_and(|agreed| agreed.sha256.is_some())
-                })
-        });
+    // No question waits for a marked claim; removing the mark compares everything again. A
+    // change not taken stays in `deferred`: forgetting a deletion would send the claim back.
     outcome
         .state
         .conflicts
@@ -471,7 +460,8 @@ pub fn sync_cloud_local(
         .count();
     outcome.uploads = records.uploads;
     outcome.uploads.extend(changes.uploads());
-    outcome.marks_held_back = gate_uploads(&mut outcome.uploads, request.state, &plan, &local);
+    outcome.marks_held_back =
+        gate_uploads(&mut outcome.uploads, request.state, &plan, &local, &had);
     for (path, change) in &changes.0 {
         match &change.write {
             Some(bytes) if bytes.is_empty() => outcome.deleted.push(path.clone()),
@@ -581,14 +571,23 @@ fn chain_reaches(
 }
 
 /// The last gate before anything leaves this computer, whatever an earlier step added: only
-/// shared paths, and no mark without its replacement. Returns how many marks stay here.
+/// shared paths, nothing marked, no old claim the cloud never had, and no mark without its
+/// replacement. Returns how many marks stay here.
 fn gate_uploads(
     uploads: &mut Vec<CloudUpload>,
     state: &CloudState,
     plan: &CloudPlan,
     local: &LocalFiles,
+    had: &BTreeMap<String, Option<String>>,
 ) -> usize {
     uploads.retain(|upload| is_shared_path(&upload.path) && !mark_keeps_here(upload, local));
+    // What changed or was forgotten before the cloud ever had it stays here. Its file is still
+    // here, so this is no deletion.
+    uploads.retain(|upload| {
+        had.contains_key(&upload.path)
+            || claim_of(&upload.path, upload.content.as_bytes())
+                .is_none_or(|claim| !is_retired(&claim))
+    });
     hold_back_replaced(uploads, state, plan, local)
 }
 

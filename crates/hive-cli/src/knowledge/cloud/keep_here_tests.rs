@@ -660,103 +660,6 @@ fn keeping_marks_even_when_the_plan_stops_the_sync() {
     assert!(two.marked(SECRET));
 }
 
-#[test]
-fn removing_a_mark_removes_it_from_the_same_text() {
-    use hive_wiki::scan::{
-        build_inventory, validate_claims, ClaimEvidence, ClaimEvidenceKind,
-        ClaimKind as ScanClaimKind, ReviewedClaim, ScanFileKind, ScanInputFile, ScanLimits,
-        ScanOptions, ScanRootKind, SCAN_SCHEMA_VERSION,
-    };
-    let mut computer = Computer::new();
-    let scanned = tempfile::tempdir().expect("scanned root");
-    let evidence = b"promotion evidence\n";
-    std::fs::write(scanned.path().join("README.md"), evidence).expect("evidence");
-    let inventory = build_inventory(
-        &[ScanInputFile {
-            relative_path: "README.md",
-            bytes: evidence,
-            observed_byte_len: evidence.len(),
-            tracked: true,
-            file_kind: ScanFileKind::Regular,
-        }],
-        ScanOptions {
-            root_kind: ScanRootKind::Git,
-            include_untracked: false,
-            limits: ScanLimits::default(),
-        },
-        None,
-    )
-    .expect("inventory");
-    let reviewed = ReviewedClaim {
-        schema_version: SCAN_SCHEMA_VERSION,
-        claim_id: "scanned-decision".to_owned(),
-        kind: ScanClaimKind::Decision,
-        statement: "Hive keeps scanned promotion apart from retrieval.".to_owned(),
-        version: None,
-        revision: None,
-        applicability: Some("All scanned Hive knowledge collections".to_owned()),
-        evidence: vec![ClaimEvidence {
-            locator: "README.md".to_owned(),
-            content_digest: inventory.entries[0].content_digest.clone().expect("digest"),
-            kind: ClaimEvidenceKind::Document,
-        }],
-        agent_reviewed: true,
-        global_promotion_candidate: true,
-    };
-    let validated = validate_claims(&inventory, &[reviewed]).expect("reviewed claims");
-    let store = RagStore::open(computer.root.path()).expect("store");
-    let collection = store
-        .register_scanned_collection_atomic(
-            CollectionRegistration {
-                collection_id: None,
-                kind: CollectionKind::Directory,
-                state: CollectionState::Attached,
-                aliases: vec!["scanned".to_owned()],
-                local_locator: Some(scanned.path().to_path_buf()),
-                source_project_id: None,
-                default_visibility: CollectionVisibility::ProjectPrivate,
-                portable_identity: None,
-                reviewed_inventory_digest: Some(validated.inventory_digest.clone()),
-            },
-            &validated,
-        )
-        .expect("scan registration")
-        .collection;
-    store
-        .auto_promote_reviewed_scan_claims_atomic(&collection.collection_id)
-        .expect("promotion");
-    let claims = store.load_canonical_snapshot(1).expect("claims").claims;
-    let id = |global: bool| {
-        claims
-            .iter()
-            .find(|claim| {
-                claim.normalized_fact.contains("scanned promotion")
-                    && (claim.collection_id == "user-root") == global
-            })
-            .expect("claim")
-            .claim_id
-            .clone()
-    };
-    let (original, copy) = (id(false), id(true));
-    for claim in [&original, &copy] {
-        let marked = computer.run(&format!("keep-here --claim {claim} --answer yes"));
-        assert_eq!(marked.exit_code, 0, "{}", marked.message);
-    }
-    let removed = computer.run(&format!("keep-here --claim {original} --answer no"));
-    let message = &removed.message;
-    assert!(
-        message.contains(
-            "Marks removed that kept this knowledge or its text here: 2. Projects: scanned."
-        ),
-        "{message}"
-    );
-    let claims = computer.texts_of_claims();
-    assert!(
-        !claims.iter().any(|(_, text)| text.contains("keep_here")),
-        "{claims:?}"
-    );
-}
-
 /// The claim under `key`.
 fn id_under(computer: &Computer, key: &str) -> String {
     let line = format!("claim_key: {key}\n");
@@ -786,23 +689,6 @@ fn marking_says_that_the_same_text_is_in_the_cloud() {
     );
 }
 
-/// A claim that only its text holds can be released too.
-#[test]
-fn removing_a_mark_works_from_a_claim_held_by_its_text() {
-    let mut computer = Computer::new();
-    computer.record("pay", "The user prefers pay 100", &[]);
-    computer.record("salary", "The user prefers pay 100", &[]);
-    let (pay, salary) = (id_under(&computer, "pay"), id_under(&computer, "salary"));
-    let marked = computer.run(&format!("keep-here --claim {pay} --answer yes"));
-    assert_eq!(marked.exit_code, 0, "{}", marked.message);
-    computer.run(&format!("keep-here --claim {salary} --answer no"));
-    let claims = computer.texts_of_claims();
-    assert!(
-        !claims.iter().any(|(_, text)| text.contains("keep_here")),
-        "{claims:?}"
-    );
-}
-
 /// What a mark keeps here without its own mark is named, counted apart and can be released.
 #[test]
 fn a_claim_held_along_with_a_mark_is_shown_and_released() {
@@ -815,7 +701,10 @@ fn a_claim_held_along_with_a_mark_is_shown_and_released() {
     let status = computer.run("status");
     let data = status.data.unwrap();
     assert_eq!(data["held_with_mark"][0]["claim_id"], salary.as_str());
-    assert_eq!(data["held_with_mark"][0]["why"], "same-text");
+    assert_eq!(
+        data["held_with_mark"][0]["held_by"],
+        serde_json::json!([pay])
+    );
     assert!(status.message.contains(&salary), "{}", status.message);
 
     let root = computer.root.path().canonicalize().unwrap();
@@ -839,10 +728,198 @@ fn a_claim_held_along_with_a_mark_is_shown_and_released() {
         exported.message
     );
 
-    computer.run(&format!("keep-here --claim {salary} --answer no"));
+    computer.run(&format!("keep-here --claim {pay} --answer no"));
     let status = computer.run("status");
     assert_eq!(
         status.data.unwrap()["held_with_mark"],
         serde_json::json!([])
+    );
+}
+
+/// The claims that `status` names as holding `claim`.
+fn holders(computer: &mut Computer, claim: &str) -> Vec<String> {
+    let status = computer.run("status").data.unwrap();
+    let held = status["held_with_mark"].as_array().unwrap();
+    let entry = held.iter().find(|entry| entry["claim_id"] == claim);
+    entry.map_or_else(Vec::new, |entry| {
+        serde_json::from_value(entry["held_by"].clone()).unwrap()
+    })
+}
+
+fn has_mark(computer: &Computer, id: &str) -> bool {
+    let claims = computer.texts_of_claims();
+    let found = claims.iter().find(|(known, _)| known == id).unwrap();
+    found.1.contains("keep_here: true")
+}
+
+fn answer(computer: &mut Computer, id: &str, answer: &str) -> KnowledgeResult {
+    let result = computer.run(&format!("keep-here --claim {id} --answer {answer}"));
+    assert_eq!(result.exit_code, 0, "{}", result.message);
+    result
+}
+
+/// Two claims with the same text: `pay` and `salary`.
+fn said_twice() -> (Computer, String, String) {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.record("salary", "The user prefers pay 100", &[]);
+    let (pay, salary) = (id_under(&computer, "pay"), id_under(&computer, "salary"));
+    (computer, pay, salary)
+}
+
+#[test]
+fn no_on_a_claim_only_held_along_changes_nothing_and_names_the_holder() {
+    let (mut computer, pay, salary) = said_twice();
+    answer(&mut computer, &pay, "yes");
+    let result = answer(&mut computer, &salary, "no");
+    assert!(has_mark(&computer, &pay), "{}", result.message);
+    assert!(result.message.contains(&pay), "{}", result.message);
+    assert_eq!(holders(&mut computer, &salary), vec![pay]);
+}
+
+#[test]
+fn removing_one_of_two_marks_leaves_the_other_and_says_it_still_holds() {
+    let (mut computer, pay, salary) = said_twice();
+    computer.record("wage", "The user prefers pay 100", &[]);
+    let wage = id_under(&computer, "wage");
+    answer(&mut computer, &pay, "yes");
+    answer(&mut computer, &salary, "yes");
+    let mut both = vec![pay.clone(), salary.clone()];
+    both.sort();
+    let first = answer(&mut computer, &pay, "no");
+    assert!(has_mark(&computer, &salary), "an unchosen mark stays");
+    assert!(first.message.contains(&salary), "{}", first.message);
+    assert_eq!(holders(&mut computer, &pay), vec![salary.clone()]);
+    assert_eq!(holders(&mut computer, &wage), vec![salary.clone()]);
+    assert_eq!(both.len(), 2);
+    let last = answer(&mut computer, &salary, "no");
+    for freed in [&pay, &wage] {
+        assert!(last.message.contains(freed), "{}", last.message);
+    }
+    assert_eq!(
+        computer.run("status").data.unwrap()["held_with_mark"],
+        serde_json::json!([])
+    );
+}
+
+/// A marked "small mouse" that "huge mouse" replaced.
+fn replaced_and_marked() -> (Computer, String, String) {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("mouse", "The user prefers a small mouse", &[]);
+    let old = computer.id_holding(SECRET);
+    answer(&mut computer, &old, "yes");
+    computer.record("mouse", "The user prefers a huge mouse", &[]);
+    let new = computer.id_holding(EDITED);
+    assert!(has_mark(&computer, &old) && has_mark(&computer, &new));
+    (computer, old, new)
+}
+
+#[test]
+fn the_mark_of_a_current_claim_takes_its_older_versions_with_it() {
+    let (mut computer, old, new) = replaced_and_marked();
+    let result = answer(&mut computer, &new, "no");
+    assert!(!has_mark(&computer, &old) && !has_mark(&computer, &new));
+    assert!(
+        result
+            .message
+            .contains("Marks on earlier versions removed too: 1."),
+        "{}",
+        result.message
+    );
+}
+
+/// The mark of an old version goes alone.
+#[test]
+fn the_mark_of_an_old_version_takes_nothing_with_it() {
+    let (mut computer, old, new) = replaced_and_marked();
+    computer.record("mouse", "The user prefers a giant mouse", &[]);
+    answer(&mut computer, &new, "no");
+    assert!(has_mark(&computer, &old) && !has_mark(&computer, &new));
+}
+
+/// The old mark alone holds `salary`, which is no version of `mouse`.
+#[test]
+fn an_older_mark_stays_while_it_holds_a_claim_outside_the_history() {
+    let (mut computer, old, new) = replaced_and_marked();
+    computer.record("other", "The user prefers a small mouse", &[]);
+    let other = id_under(&computer, "other");
+    assert_eq!(holders(&mut computer, &other), vec![old.clone()]);
+    let result = answer(&mut computer, &new, "no");
+    assert!(!has_mark(&computer, &new));
+    assert!(has_mark(&computer, &old), "{}", result.message);
+    assert!(result.message.contains(&old), "{}", result.message);
+    assert_eq!(holders(&mut computer, &other), vec![old.clone()]);
+    computer.run("sync");
+    assert!(!computer.requests().contains(SECRET));
+    // A retired owner can be named to `--answer no`.
+    answer(&mut computer, &old, "no");
+    assert!(!has_mark(&computer, &old));
+}
+
+/// A deletion that waits is read in every round; that alone explains no refused upload.
+#[test]
+fn an_item_read_again_does_not_hide_a_wrong_saved_state() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("first", "The user prefers first things", &[]);
+    computer.record("second", "The user prefers second things", &[]);
+    computer.run("sync");
+    let (first, second) = (id_under(&computer, "first"), id_under(&computer, "second"));
+    computer.run("sync");
+    let path = computer.root.path().join(".hive/runtime/cloud/state.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let base = saved["state"]["base"].as_object().unwrap();
+    let version = |id: &str| {
+        let (key, item) = base.iter().find(|(key, _)| key.contains(id)).unwrap();
+        (key.clone(), item["version"].as_u64().unwrap())
+    };
+    // The one the cloud stored first is below what the waiting one is read from.
+    let mut two = [version(&first), version(&second)];
+    two.sort_by_key(|(_, version)| *version);
+    let [(forgotten, _), (waiting, _)] = two;
+    let waiting_id = [&first, &second]
+        .into_iter()
+        .find(|id| waiting.contains(*id))
+        .unwrap();
+    // A claim that names a folder of the user stays here and unread, so it keeps waiting.
+    let file = computer
+        .root
+        .path()
+        .join(format!(".hive/knowledge/Claims/user-root/{waiting_id}.md"));
+    let store = RagStore::open(computer.root.path()).unwrap();
+    let mut claim = store
+        .load_canonical_snapshot(1)
+        .unwrap()
+        .claims
+        .into_iter()
+        .find(|claim| claim.claim_id == *waiting_id)
+        .unwrap();
+    claim.provenance.locator = "C:/Users/someone/file.md".to_owned();
+    claim.digest = hive_wiki::rag::claim_digest(&claim);
+    fs::write(
+        &file,
+        hive_wiki::rag::render_claim_markdown(&claim).unwrap(),
+    )
+    .unwrap();
+    store.rebuild().unwrap();
+    saved["state"]["base"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&forgotten);
+    // Read from one version before its item, as a change that was never taken is.
+    let item = &mut saved["state"]["base"][&waiting]["version"];
+    *item = serde_json::json!(item.as_u64().unwrap() - 1);
+    saved["state"]["deferred"] = serde_json::json!([waiting]);
+    fs::write(&path, serde_json::to_string(&saved).unwrap()).unwrap();
+
+    computer.run("sync");
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        saved["state"]["base"].get(&forgotten).is_some(),
+        "everything was compared again"
     );
 }

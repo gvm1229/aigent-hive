@@ -61,6 +61,8 @@ pub(super) struct SyncReport {
     pub(super) deleted: Vec<String>,
     /// Paths only this computer has, kept back for the user's answer or because of it.
     pub(super) held: Vec<String>,
+    /// Retirements that could not be sent without their replacement.
+    pub(super) marks_held_back: usize,
     /// Claims the answer "keep only here" marked in this run.
     pub(super) marked: usize,
     /// Where the deleted and replaced files were copied first.
@@ -201,6 +203,7 @@ fn sync_once(
         } else {
             cloud_pull_from(job.user_root, &state)?
         };
+        let seen = state.last_version;
         let mut pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
         reread = false;
         let settings_version = shared.receive(&mut pulled);
@@ -224,6 +227,7 @@ fn sync_once(
         job.records.save_state(cloud, &state)?;
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
+        report.marks_held_back = outcome.marks_held_back;
         projects_kept_here = outcome.projects_kept_here;
         report.waiting = outcome.uploads.len();
         if outcome.uploads.is_empty() || !room.uploads_allowed() {
@@ -245,7 +249,8 @@ fn sync_once(
         if sent.conflicts.is_empty() {
             break;
         }
-        if pulled.is_empty() {
+        // What waits is read again every time; only something new could explain a refusal.
+        if pulled.iter().all(|item| item.version <= seen) {
             // Nothing new explains the refusal, so the saved state is wrong.
             state.compare_all();
             job.records.save_state(cloud, &state)?;

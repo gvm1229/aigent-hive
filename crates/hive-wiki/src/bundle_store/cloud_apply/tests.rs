@@ -1384,7 +1384,13 @@ fn the_last_gate_lets_only_shared_paths_through() {
         cloud: BTreeMap::new(),
         last_version: 0,
     };
-    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    gate_uploads(
+        &mut uploads,
+        &CloudState::default(),
+        &plan,
+        &local,
+        &BTreeMap::new(),
+    );
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [page_portable("guide")]);
 }
@@ -1435,7 +1441,13 @@ fn the_last_gate_refuses_a_marked_claim() {
         kept: BTreeSet::new(),
         held: Vec::new(),
     };
-    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    gate_uploads(
+        &mut uploads,
+        &CloudState::default(),
+        &plan,
+        &local,
+        &BTreeMap::new(),
+    );
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [claim_path(&free)]);
 }
@@ -1472,7 +1484,7 @@ fn a_marked_claim_the_cloud_has_stays_as_it_is() {
     let outcome = first.sync(&mut cloud);
     assert_eq!(outcome.uploads, []);
     assert_eq!(cloud.live(), before);
-    assert!(first.state.deferred.is_empty() && first.state.conflicts.is_empty());
+    assert!(first.state.conflicts.is_empty());
 }
 
 /// A global page that cannot be read in a run keeps its waiting answer.
@@ -1567,7 +1579,13 @@ fn no_deletion_is_sent_for_a_marked_claim_that_moved_into_a_project() {
         decisions: &BTreeMap::new(),
         policy: CloudPolicy::default(),
     });
-    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    gate_uploads(
+        &mut uploads,
+        &CloudState::default(),
+        &plan,
+        &local,
+        &BTreeMap::new(),
+    );
     assert_eq!(uploads, []);
 }
 
@@ -1976,7 +1994,7 @@ impl Scenario {
                     .expect("mark");
             }
             Step::Unmark(target) => {
-                let chosen = BTreeSet::from([self.target(target)]);
+                let chosen = self.target(target);
                 self.store().remove_keep_here(&chosen).expect("unmark");
             }
             Step::Sync => {
@@ -2007,6 +2025,48 @@ impl Scenario {
                 )
             })
             .collect()
+    }
+
+    /// `keep-here --answer no` on any claim lets nothing leave that the answer does not name:
+    /// whatever gets into an export is the chosen claim, lost its mark, or is listed as freed.
+    fn assert_no_release_is_silent(&self, name: &str) {
+        let claims = self.claims();
+        let files = claims
+            .iter()
+            .map(|claim| self.computer.root.path().join(&claim.locator))
+            .map(|path| (fs::read(&path).expect("claim"), path))
+            .collect::<Vec<_>>();
+        let out = || {
+            let mut ids = self
+                .exported()
+                .iter()
+                .filter_map(|(path, _)| claim_id(path).map(str::to_owned))
+                .collect::<BTreeSet<_>>();
+            ids.retain(|id| {
+                claims
+                    .iter()
+                    .any(|claim| claim.claim_id == *id && !crate::rag::is_retired(claim))
+            });
+            ids
+        };
+        let before = out();
+        for chosen in &claims {
+            let result = self
+                .store()
+                .remove_keep_here(&chosen.claim_id)
+                .expect("release");
+            for id in out().difference(&before) {
+                assert!(
+                    result.removed.contains(id) || result.freed.contains(id),
+                    "{name}: {id} left after `no` on {}",
+                    chosen.claim_id
+                );
+            }
+            for (bytes, path) in &files {
+                fs::write(path, bytes).expect("restore");
+            }
+            self.computer.rebuild();
+        }
     }
 
     /// What another computer has after it takes everything from the cloud.
@@ -2267,6 +2327,7 @@ fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
             Arrives => assert!(scenario.receiver_has(X), "{name}: not sent"),
             Gone => assert!(!scenario.receiver_has(X), "{name}: still there"),
         }
+        scenario.assert_no_release_is_silent(name);
     }
 }
 
@@ -2287,6 +2348,8 @@ fn a_claim_the_joining_computer_pulls_counts_as_in_the_cloud() {
         ..ClaimLifetime::default()
     });
     retired.digest = claim_digest(&retired);
+    first.write_claim(&fact);
+    first.sync(&mut cloud);
     first.write_claim(&retired);
     first.sync(&mut cloud);
     second.write_claim(&fact);
@@ -2459,10 +2522,9 @@ fn such_a_deletion_is_asked_about_once_the_claim_is_no_longer_held() {
     for unmark in [false, true] {
         let (mut cloud, mut first, _, public, marked) = deleted_while_changed_here();
         if unmark {
-            let chosen = BTreeSet::from([marked.claim_id.clone()]);
             RagStore::open(first.root.path())
                 .expect("open store")
-                .remove_keep_here(&chosen)
+                .remove_keep_here(&marked.claim_id)
                 .expect("unmark");
         } else {
             let mut changed = filed_under(&public, "tests/here");
@@ -2515,7 +2577,7 @@ fn copy_of(scenario: &Scenario, fact: &str) -> String {
     found.expect("copy").claim_id.clone()
 }
 
-/// Removing the mark through a claim that is only held along releases that claim.
+/// Releasing every mark that holds a claim lets current knowledge go; old words stay.
 #[test]
 fn releasing_a_later_or_an_earlier_scan_removes_the_marks_that_hold_it() {
     use Step::{Mark, Scan};
@@ -2542,14 +2604,23 @@ fn releasing_a_later_or_an_earlier_scan_removes_the_marks_that_hold_it() {
                 .any(|claim| claim.claim_id == *id && !crate::rag::is_retired(claim))),
             "{released}: status lists current knowledge only"
         );
-        let chosen = BTreeSet::from([copy_of(&scenario, released)]);
-        let unmarked = scenario.store().remove_keep_here(&chosen).expect("release");
-        assert!(!unmarked.removed.is_empty(), "{released}");
+        let chosen = copy_of(&scenario, released);
+        // Each answer names what still holds it; releasing those ends it.
+        let mut next = vec![chosen];
+        while let Some(id) = next.pop() {
+            let unmarked = scenario.store().remove_keep_here(&id).expect("release");
+            next.extend(unmarked.held_by);
+        }
         let held = cloud_held_along(scenario.computer.root.path(), &scenario.computer.state)
             .expect("held along");
         assert_eq!(held, Vec::new(), "{released}");
         scenario.step(Step::Sync);
-        assert!(scenario.sent.contains(released), "{released}: not sent");
+        // The earlier words are history now, which the cloud never had: it stays without a mark.
+        assert_eq!(
+            scenario.sent.contains(released),
+            released == Y,
+            "{released}"
+        );
     }
 }
 
@@ -2633,4 +2704,259 @@ fn an_older_copy_is_held_when_the_replacing_scan_claim_is_gone() {
         .entries
         .iter()
         .any(|entry| entry.relative_path == path));
+}
+
+/// Each replaced the one before: the cloud has the first, never the second.
+fn replaced_twice() -> [CanonicalClaim; 3] {
+    let mut first = global('a', "First.");
+    let mut second = global('b', "Second.");
+    let mut third = global('c', "Third.");
+    replace(&mut first, &mut second);
+    replace(&mut second, &mut third);
+    [first, second, third]
+}
+
+fn found(computer: &Computer, query: &str) -> Vec<String> {
+    let request = crate::rag::RetrievalRequest {
+        scope: crate::rag::RetrievalScope::Global,
+        current_collection_id: None,
+        query: query.to_owned(),
+        query_expansions: Vec::new(),
+        top_k: 5,
+        byte_budget: 4096,
+        confidential_collection_id: None,
+    };
+    let result = RagStore::open(computer.root.path())
+        .expect("open store")
+        .retrieve(&request)
+        .expect("search");
+    result.hits.iter().map(|hit| hit.item_id.clone()).collect()
+}
+
+fn paths(uploads: &[CloudUpload]) -> BTreeSet<String> {
+    uploads.iter().map(|upload| upload.path.clone()).collect()
+}
+
+#[test]
+fn a_retired_claim_the_cloud_never_had_is_not_sent() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    first.write_claim(&global('a', "First."));
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let [old, never, current] = replaced_twice();
+    for claim in [&old, &never, &current] {
+        first.write_claim(claim);
+    }
+    let sent = first.sync(&mut cloud);
+    assert_eq!(
+        paths(&sent.uploads),
+        BTreeSet::from([claim_path(&old), claim_path(&current)])
+    );
+    assert_eq!(sent.deleted, Vec::<String>::new());
+    assert!(first.root.path().join(&never.locator).exists());
+    assert_quiet(&mut first, &mut cloud);
+    assert!(!cloud.items.contains_key(&claim_path(&never)));
+    for receiver in [&mut second, &mut Computer::new()] {
+        receiver.sync(&mut cloud);
+        assert!(receiver.state.conflicts.is_empty());
+        let files = receiver.files();
+        assert!(!files.contains_key(&claim_path(&never)));
+        assert!(files
+            .get(&claim_path(&old))
+            .is_none_or(|text| !is_active(&claim_path(&old), text)));
+        assert_eq!(found(receiver, "Third"), vec![current.claim_id.clone()]);
+        assert_eq!(found(receiver, "First"), Vec::<String>::new());
+        assert_quiet(receiver, &mut cloud);
+        crate::bundle_store::prepare_export_bundle(
+            receiver.root.path(),
+            BundleScope::AllPortable,
+            crate::portable::BundleLimits::default(),
+        )
+        .expect("export");
+    }
+}
+
+#[test]
+fn a_first_connection_sends_current_claims_only() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let [old, never, current] = replaced_twice();
+    let mut forgotten = global('d', "Forgotten.");
+    moved_mark(&mut forgotten, None);
+    for claim in [&old, &never, &current, &forgotten] {
+        computer.write_claim(claim);
+    }
+    let sent = computer.sync(&mut cloud);
+    let mut claims = paths(&sent.uploads);
+    claims.retain(|path| claim_id(path).is_some());
+    assert_eq!(claims, BTreeSet::from([claim_path(&current)]));
+    assert_eq!(sent.marks_held_back, 0);
+    assert!(sent.state.held.is_empty());
+    let files = computer.files();
+    let here = files.keys().filter(|path| claim_id(path).is_some()).count();
+    assert_eq!(here, 4, "nothing is deleted here");
+    assert_quiet(&mut computer, &mut cloud);
+}
+
+#[test]
+fn after_a_lost_state_the_retirement_of_a_claim_in_the_cloud_still_goes() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let mut claim = global('a', "Once.");
+    computer.write_claim(&claim);
+    computer.sync(&mut cloud);
+    moved_mark(&mut claim, None);
+    computer.write_claim(&claim);
+    computer.state = CloudState::default();
+    let sent = computer.sync(&mut cloud);
+    assert_eq!(paths(&sent.uploads), BTreeSet::from([claim_path(&claim)]));
+}
+
+/// Answering another question compares again with nothing pulled.
+#[test]
+fn a_second_pass_without_pulled_items_keeps_a_deletion_that_waits() {
+    let (mut cloud, mut first, _, public, _) = deleted_while_changed_here();
+    let path = claim_path(&public);
+    assert!(first.state.deferred.contains(&path));
+    let outcome = first
+        .run(
+            &[],
+            &BTreeMap::new(),
+            CloudPolicy::default(),
+            CloudSyncMode::Apply,
+        )
+        .expect("second pass");
+    first.state = outcome.state;
+    assert!(first.state.deferred.contains(&path), "not forgotten");
+    assert_quiet(&mut first, &mut cloud);
+}
+
+/// G is in the cloud and on both computers. On the first, H replaced G and was forgotten before
+/// any sync.
+fn replaced_then_forgotten() -> (Cloud, Computer, Computer, CanonicalClaim, CanonicalClaim) {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let mut shared = global('a', "Shared.");
+    first.write_claim(&shared);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let mut next = global('b', "Next.");
+    replace(&mut shared, &mut next);
+    moved_mark(&mut next, None);
+    first.write_claim(&shared);
+    first.write_claim(&next);
+    (cloud, first, second, shared, next)
+}
+
+#[test]
+fn a_retirement_whose_only_replacement_was_forgotten_here_is_held_and_counted() {
+    let (mut cloud, mut first, _, shared, next) = replaced_then_forgotten();
+    for _ in 0..2 {
+        let outcome = first.sync(&mut cloud);
+        assert_eq!(outcome.uploads, Vec::new());
+        assert_eq!(outcome.marks_held_back, 1);
+    }
+    let path = claim_path(&shared);
+    assert!(is_active(&path, &cloud.live()[&path]));
+    assert!(!cloud.items.contains_key(&claim_path(&next)));
+}
+
+/// The way out: the other computer forgets G too. The first one is asked once, and both
+/// answers leave G forgotten everywhere.
+#[test]
+fn forgetting_the_shared_claim_elsewhere_ends_a_held_retirement() {
+    for sync_first in [true, false] {
+        for answer in [CloudDecision::UseCloud, CloudDecision::KeepLocal] {
+            let (mut cloud, mut first, mut second, shared, next) = replaced_then_forgotten();
+            if sync_first {
+                first.sync(&mut cloud);
+            }
+            let mut forgotten = global('a', "Shared.");
+            moved_mark(&mut forgotten, None);
+            second.write_claim(&forgotten);
+            second.sync(&mut cloud);
+            first.sync(&mut cloud);
+            assert_eq!(asked(&first), vec![CloudQuestionKind::BothChanged]);
+            let path = claim_path(&shared);
+            let answers = BTreeMap::from([(path.clone(), answer)]);
+            first.sync_with(&mut cloud, &answers, CloudPolicy::default());
+            first.sync(&mut cloud);
+            second.sync(&mut cloud);
+            assert_eq!(asked(&first), Vec::new(), "{answer:?}");
+            let sides = [&first.files(), &second.files(), &cloud.live()];
+            for files in sides {
+                assert!(!is_active(&path, &files[&path]), "{answer:?}");
+            }
+            assert!(!cloud.items.contains_key(&claim_path(&next)));
+            assert_quiet(&mut second, &mut cloud);
+            // With "this computer" its own record still waits, so it is still counted.
+            let held = usize::from(answer == CloudDecision::KeepLocal);
+            let last = first.sync(&mut cloud);
+            assert_eq!(last.uploads, Vec::new());
+            assert_eq!(last.marks_held_back, held, "{answer:?}");
+        }
+    }
+}
+
+/// An older merge retires H for I without I naming it, so a receiver cannot follow G to I. It
+/// keeps G and must never send that back.
+#[test]
+fn a_receiver_that_cannot_follow_a_chain_never_sends_the_old_claim_back() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let mut shared = global('a', "Shared.");
+    first.write_claim(&shared);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let mut never = global('b', "Never.");
+    let merged = global('c', "Merged.");
+    replace(&mut shared, &mut never);
+    moved_mark(&mut never, Some(&merged.claim_id));
+    for claim in [&shared, &never, &merged] {
+        first.write_claim(claim);
+    }
+    first.sync(&mut cloud);
+    let path = claim_path(&shared);
+    let retired = cloud.live()[&path].clone();
+    assert!(!is_active(&path, &retired));
+    let mut quiet = |second: &mut Computer, cloud: &mut Cloud| {
+        for _ in 0..2 {
+            let outcome = second.sync(cloud);
+            assert!(outcome.uploads.iter().all(|upload| upload.path != path));
+            assert_eq!(cloud.live()[&path], retired);
+        }
+    };
+    quiet(&mut second, &mut cloud);
+    second.write_claim(&global('d', "Unrelated."));
+    quiet(&mut second, &mut cloud);
+    second.state.compare_all();
+    quiet(&mut second, &mut cloud);
+    assert!(is_active(&path, &second.files()[&path]), "a known limit");
+    assert_eq!(asked(&second), Vec::new());
+    first.sync(&mut cloud);
+    assert_eq!(cloud.live()[&path], retired);
+    assert!(!is_active(&path, &first.files()[&path]));
+}
+
+/// An answer for a held path or an open question does not let an old claim out either.
+#[test]
+fn an_upload_decision_sends_no_old_claim_the_cloud_never_had() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let mut old = global('a', "Forgotten.");
+    moved_mark(&mut old, None);
+    computer.write_claim(&old);
+    computer.write_claim(&global('b', "Current."));
+    let hold = CloudPolicy {
+        hold_local_only: true,
+        ..CloudPolicy::default()
+    };
+    computer.sync_with(&mut cloud, &BTreeMap::new(), hold);
+    let answers = [claim_path(&old), claim_path(&global('b', "Current."))]
+        .map(|path| (path, CloudDecision::KeepLocal));
+    let outcome = computer.sync_with(&mut cloud, &answers.into(), CloudPolicy::default());
+    assert_eq!(outcome.uploads.len(), 1);
+    assert!(!cloud.items.contains_key(&claim_path(&old)));
+    assert_quiet(&mut computer, &mut cloud);
 }

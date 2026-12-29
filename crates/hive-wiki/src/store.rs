@@ -3,6 +3,7 @@
 mod freshness;
 pub(crate) mod unlocked;
 
+use crate::bundle_store::{holders, Holds};
 use crate::collection::{
     derive_collection_id, CollectionKind, CollectionRecord, CollectionRegistry,
     CollectionResolution, CollectionState, CollectionVisibility, COLLECTION_SCHEMA_VERSION,
@@ -10,7 +11,7 @@ use crate::collection::{
 };
 use crate::left_out::{self, LeftOutNote, LeftOutReason};
 use crate::rag::{
-    build_rag_index, claim_digest, document_digest, inherits_keep_here, is_kept_here,
+    build_rag_index, claim_digest, document_digest, inherits_keep_here, is_kept_here, is_retired,
     parse_claim_markdown, plan_remember, render_claim_markdown, replaced_by, retrieve_serialized,
     set_kept_here, validate_document, AssertionStatus, CanonicalClaim, CanonicalDocument,
     ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage,
@@ -210,13 +211,22 @@ pub struct KeptHere {
     pub same_in_cloud: bool,
 }
 
-/// What removing a mark changed.
+/// What removing a mark did (OV170-428).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Unmarked {
     /// Changed canonical files.
     pub changed_paths: Vec<String>,
-    /// Claim ID and collection ID of each claim that lost its mark.
-    pub removed: Vec<(String, String)>,
+    /// Claim IDs that lost their mark: the chosen one and older versions of it. Empty: the chosen
+    /// claim carries no mark, and nothing changed.
+    pub removed: Vec<String>,
+    /// Older versions that keep their mark, because it holds knowledge outside this history.
+    pub left: Vec<String>,
+    /// Current claims without a mark that the removed marks held and nothing holds now.
+    pub freed: Vec<String>,
+    /// How many retired claims those marks held; only an export can take them.
+    pub freed_retired: usize,
+    /// Marked claims that keep the chosen claim here.
+    pub held_by: Vec<String>,
 }
 
 /// Atomic user-root promotion of one exact reviewed scan claim.
@@ -1217,27 +1227,7 @@ impl RagStore {
         self.reject_dirty_mutation()?;
         let registry = self.load_registry()?;
         let claims = self.load_claims(&registry)?;
-        let mut reach = chosen.clone();
-        loop {
-            let before = reach.len();
-            let superseded = claims
-                .iter()
-                .filter(|claim| reach.contains(&claim.claim_id))
-                .flat_map(|claim| claim.supersedes.iter())
-                .collect::<BTreeSet<_>>();
-            let next = claims
-                .iter()
-                .filter(|claim| {
-                    superseded.contains(&claim.claim_id)
-                        || replaced_by(claim).is_some_and(|by| reach.contains(by))
-                })
-                .map(|claim| claim.claim_id.clone())
-                .collect::<Vec<_>>();
-            reach.extend(next);
-            if reach.len() == before {
-                break;
-            }
-        }
+        let reach = with_older_versions(&claims, chosen);
         let older_in_cloud = reach
             .iter()
             .filter(|id| !chosen.contains(*id) && published.contains(*id))
@@ -1275,61 +1265,96 @@ impl RagStore {
         })
     }
 
-    /// Remove the mark of every claim that says the same as a chosen one, in every collection:
-    /// a single marked claim would hold the text here. Returns the claims that lost a mark.
+    /// Remove the mark of the chosen claim, and only when it carries one. With the mark of a
+    /// current claim go the marks of its older versions, except one that holds knowledge outside
+    /// that history: that would let it leave without being asked about.
     ///
     /// # Errors
     ///
     /// Returns an error for a dirty store, failed publication or failed rollback.
-    pub fn remove_keep_here(&self, chosen: &BTreeSet<String>) -> Result<Unmarked, WikiError> {
+    pub fn remove_keep_here(&self, chosen: &str) -> Result<Unmarked, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         self.reject_dirty_mutation()?;
         let registry = self.load_registry()?;
         let claims = self.load_claims(&registry)?;
-        let facts = claims
-            .iter()
-            .filter(|claim| chosen.contains(&claim.claim_id))
-            .map(|claim| claim.normalized_fact.clone())
-            .collect::<BTreeSet<_>>();
         let all = claims
             .iter()
             .map(|claim| (claim.claim_id.clone(), claim.clone()))
             .collect::<BTreeMap<_, _>>();
-        // Every mark that holds a chosen claim, by the rule the exits use.
-        let holding = claims
+        let marks = claims
             .iter()
-            .filter(|mark| {
-                if !is_kept_here(mark) {
-                    return false;
+            .filter(|claim| is_kept_here(claim))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut result = Unmarked::default();
+        let mut left = marks.clone();
+        left.retain(|mark| mark.claim_id != chosen);
+        if left.len() < marks.len() {
+            result.removed.push(chosen.to_owned());
+            let current = claims
+                .iter()
+                .any(|claim| claim.claim_id == chosen && !is_retired(claim));
+            let history = if current {
+                with_older_versions(&claims, &BTreeSet::from([chosen.to_owned()]))
+            } else {
+                BTreeSet::from([chosen.to_owned()])
+            };
+            let older = left.iter().map(|mark| mark.claim_id.clone());
+            let older = older
+                .filter(|id| history.contains(id))
+                .collect::<BTreeSet<_>>();
+            for id in older {
+                let mut rest = left.clone();
+                rest.retain(|mark| mark.claim_id != id);
+                let (before, after) = (Holds::of(&left, &all), Holds::of(&rest, &all));
+                if claims.iter().any(|claim| {
+                    !history.contains(&claim.claim_id)
+                        && !is_kept_here(claim)
+                        && before.holds(claim)
+                        && !after.holds(claim)
+                }) {
+                    result.left.push(id);
+                } else {
+                    result.removed.push(id);
+                    left = rest;
                 }
-                let holds = crate::bundle_store::Holds::of(std::slice::from_ref(*mark), &all);
-                chosen.contains(&mark.claim_id)
-                    || facts.contains(&mark.normalized_fact)
-                    || claims
-                        .iter()
-                        .any(|claim| chosen.contains(&claim.claim_id) && holds.why(claim).is_some())
-            })
-            .map(|mark| (mark.claim_id.clone(), mark.collection_id.clone()))
-            .collect::<BTreeSet<_>>();
+            }
+            let (before, after) = (Holds::of(&marks, &all), Holds::of(&left, &all));
+            let freed = claims.iter().filter(|claim| {
+                claim.claim_id != chosen
+                    && !is_kept_here(claim)
+                    && before.holds(claim)
+                    && !after.holds(claim)
+            });
+            for claim in freed {
+                if is_retired(claim) {
+                    result.freed_retired += 1;
+                } else {
+                    result.freed.push(claim.claim_id.clone());
+                }
+            }
+        }
+        let holders = holders(&left, &all);
+        result.held_by = claims
+            .iter()
+            .filter(|claim| claim.claim_id == chosen)
+            .flat_map(holders)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let mut writes = BTreeMap::new();
-        let mut removed = Vec::new();
         for mut claim in claims {
-            if holding.contains(&(claim.claim_id.clone(), claim.collection_id.clone())) {
-                removed.push((claim.claim_id.clone(), claim.collection_id.clone()));
+            if is_kept_here(&claim) && result.removed.contains(&claim.claim_id) {
                 set_kept_here(&mut claim, false);
                 insert_claim_write(&mut writes, &claim)?;
             }
         }
-        let changed_paths = if writes.is_empty() {
-            Vec::new()
-        } else {
-            self.commit_canonical_writes_locked(writes.into_iter().collect())?
-                .changed_paths
-        };
-        Ok(Unmarked {
-            changed_paths,
-            removed,
-        })
+        if !writes.is_empty() {
+            result.changed_paths = self
+                .commit_canonical_writes_locked(writes.into_iter().collect())?
+                .changed_paths;
+        }
+        Ok(result)
     }
 
     /// Give one claim another current-truth key, so two facts stop sharing one. For a claim
@@ -4703,6 +4728,31 @@ fn validate_automatic_promotion_source(source: &CanonicalClaim) -> Result<(), Wi
         ));
     }
     Ok(())
+}
+
+/// `chosen` with everything it replaced, to the end of the chain.
+fn with_older_versions(claims: &[CanonicalClaim], chosen: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut reach = chosen.clone();
+    loop {
+        let before = reach.len();
+        let superseded = claims
+            .iter()
+            .filter(|claim| reach.contains(&claim.claim_id))
+            .flat_map(|claim| claim.supersedes.iter())
+            .collect::<BTreeSet<_>>();
+        let next = claims
+            .iter()
+            .filter(|claim| {
+                superseded.contains(&claim.claim_id)
+                    || replaced_by(claim).is_some_and(|by| reach.contains(by))
+            })
+            .map(|claim| claim.claim_id.clone())
+            .collect::<Vec<_>>();
+        reach.extend(next);
+        if reach.len() == before {
+            return reach;
+        }
+    }
 }
 
 pub(crate) fn automatic_scan_promotion_request(

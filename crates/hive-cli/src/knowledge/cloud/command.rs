@@ -19,10 +19,8 @@ use crate::knowledge::{
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::cloud_held_along;
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
-use hive_wiki::bundle_store::HeldBy;
 use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path, CloudState};
 use hive_wiki::rag::{is_kept_here, is_retired};
-use hive_wiki::store::Unmarked;
 use hive_wiki::store::{KeptHere, RagStore};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
@@ -1136,7 +1134,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "kept_here": marked(job),
         "held_with_mark": along
             .iter()
-            .map(|(id, why)| json!({ "claim_id": id, "why": why_code(*why) }))
+            .map(|(id, by)| json!({ "claim_id": id, "held_by": by }))
             .collect::<Vec<_>>(),
     });
     Ok(done(
@@ -1228,9 +1226,9 @@ fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
     let mut lines = Vec::new();
     if to_send > 0 {
         lines.push(if ko {
-            format!("- 옮겼다는 표시를 올리지 않은 지식: {to_send}개. 다른 컴퓨터에는 그 지식이 그대로 있음")
+            format!("- 이 컴퓨터에서 바꾸거나 잊었지만 그 기록을 올리지 않은 지식: {to_send}개. 다른 컴퓨터는 아직 쓰고 있을 수 있음")
         } else {
-            format!("- Marks of moved knowledge not sent: {to_send}. Your other computers still have that knowledge")
+            format!("- Changed or forgotten here, but that record is not sent: {to_send}. Your other computers may still use it")
         });
     }
     if received > 0 {
@@ -1257,45 +1255,30 @@ fn marked(job: &Job<'_>) -> usize {
 }
 
 /// For `status`: the current claims without a mark that a mark keeps here.
-fn held_along(job: &Job<'_>, cloud: Option<&CloudWikiPreferences>) -> Vec<(String, HeldBy)> {
+fn held_along(job: &Job<'_>, cloud: Option<&CloudWikiPreferences>) -> Vec<(String, Vec<String>)> {
     let state = cloud.map_or_else(CloudState::default, |cloud| job.records.state(cloud));
     cloud_held_along(job.user_root, &state).unwrap_or_default()
 }
 
-const fn why_code(why: HeldBy) -> &'static str {
-    match why {
-        HeldBy::SameText => "same-text",
-        HeldBy::LaterScan => "later-scan",
-        HeldBy::EarlierVersion => "earlier-version",
-    }
-}
-
-/// The lines of `status` about that knowledge, with the IDs its release takes.
-fn along_lines(job: &Job<'_>, along: &[(String, HeldBy)]) -> Vec<String> {
+/// The lines of `status` about that knowledge, with the marks its release takes.
+fn along_lines(job: &Job<'_>, along: &[(String, Vec<String>)]) -> Vec<String> {
     const SHOWN: usize = 10;
     if along.is_empty() {
         return Vec::new();
     }
     let count = along.len();
     let mut lines = vec![if job.language == InterfaceLanguage::Ko {
-        format!("- 표시는 없지만 표시 때문에 이 컴퓨터에 남는 지식: {count}개. 풀려면 `hive knowledge cloud keep-here --claim <번호> --answer no`")
+        format!("- 표시는 없지만 표시 때문에 이 컴퓨터에 남는 지식: {count}개. 풀려면 그 지식을 남기는 번호마다 `hive knowledge cloud keep-here --claim <번호> --answer no`")
     } else {
-        format!("- Knowledge without a mark that stays here because of a mark: {count}. To release one, run `hive knowledge cloud keep-here --claim <id> --answer no`")
+        format!("- Knowledge without a mark that stays here because of a mark: {count}. To release one, run `hive knowledge cloud keep-here --claim <id> --answer no` for each ID that holds it")
     }];
-    lines.extend(along.iter().take(SHOWN).map(|(id, why)| {
-        let why = match why {
-            HeldBy::SameText => job.say("표시한 지식과 글이 같음", "says the same as a marked one"),
-            HeldBy::LaterScan => job.say(
-                "표시한 지식을 만든 자료를 다시 훑어 나온 것",
-                "a later scan of what a marked one was made from",
-            ),
-            HeldBy::EarlierVersion => job.say(
-                "표시한 지식의 옛 내용",
-                "an earlier version of a marked one",
-            ),
-        };
-        format!("  - {id}: {why}")
-    }));
+    let held_by = job.say("남기는 표시", "held by");
+    lines.extend(
+        along
+            .iter()
+            .take(SHOWN)
+            .map(|(id, by)| format!("  - {id}: {held_by} {}", by.join(", "))),
+    );
     lines
 }
 
@@ -1503,6 +1486,7 @@ fn synced(
             format!("Files were backed up before they changed or went away: {places}")
         });
     }
+    lines.extend(marks_lines(job, report.marks_held_back, 0));
     lines.extend(report.notices.iter().cloned());
     let next = (report.questions > 0).then(|| {
         let command = job.command("conflicts", &[]);
@@ -1544,6 +1528,7 @@ fn synced(
         "without_folder": report.without_folder,
         "held": report.held,
         "kept_here": report.marked,
+        "moved_marks_kept_from_cloud": report.marks_held_back,
         "questions": report.questions,
         "settings_sent": report.settings_sent,
         "settings_waiting": report.settings_waiting,
@@ -1832,22 +1817,11 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
         let global = found
             .iter()
             .any(|claim| is_shared_collection(&claim.collection_id));
-        let result = |text: &str, changed: Vec<String>| {
-            let items = if changed.is_empty() {
-                json!([])
-            } else {
-                json!([{ "target": id, "outcome": "done" }])
-            };
-            done(
-                KEEP_HERE,
-                "hive.cloud-keep-here",
-                text,
-                changed,
-                json!({ "claim_id": id, "keep_here": kept, "items": items }),
-            )
-        };
+        if !kept {
+            return Ok(unmark(job, &store, &id, global)?);
+        }
         let published = published_claims(job.user_root);
-        if kept && published.contains(&id) {
+        if published.contains(&id) {
             return Err(Stop::Failed {
                 code: "hive.cloud-keep-here-shared",
                 text: job
@@ -1858,110 +1832,141 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                     .to_owned(),
             });
         }
-        let chosen = BTreeSet::from([id.clone()]);
-        let connected = job.records.connection().is_some();
-        let (changed, older, removed) = if kept {
-            let report = store.keep_here_with_history(&chosen, &published)?;
-            (report.changed_paths.clone(), Some(report), None)
-        } else {
-            let removed = store.remove_keep_here(&chosen)?;
-            if removed.removed.is_empty() {
-                let text = job.say(
-                    "이 지식에는 표시가 없고, 표시 때문에 남는 것도 아닙니다. 바뀐 것은 없습니다.",
-                    "This knowledge has no mark, and no mark keeps it here. Nothing changed.",
-                );
-                return Ok(result(text, Vec::new()));
-            }
-            job.records.send_after_unmarking(&id)?;
-            for (other, _) in &removed.removed {
-                job.records.send_after_unmarking(other)?;
-            }
-            (removed.changed_paths.clone(), None, Some(removed))
-        };
-        if older
-            .as_ref()
-            .is_some_and(|report| report.changed_paths.is_empty())
-        {
+        let report = store.keep_here_with_history(&BTreeSet::from([id.clone()]), &published)?;
+        if report.changed_paths.is_empty() {
             let text = job.say(
                 "이 지식은 이미 이 컴퓨터에만 둡니다. 바뀐 것은 없습니다.",
                 "This knowledge already stays only on this computer. Nothing changed.",
             );
-            return Ok(result(text, Vec::new()));
+            return Ok(keep_result(&id, true, text, Vec::new(), &[]));
         }
-        let text = if kept && connected {
+        let text = if job.records.connection().is_some() {
             job.say(
                 "이 지식은 이제 이 컴퓨터에만 둡니다. 나중에 고쳐도 클라우드로 보내지 않고, 내보내기 파일에도 넣지 않습니다.",
                 "This knowledge now stays only on this computer. Hive does not send it to the cloud, also after you change it, and leaves it out of export files.",
             )
-        } else if kept {
+        } else {
             job.say(
                 "이 지식은 이제부터 Hive가 클라우드로 보내지 않고 내보내기 파일에도 넣지 않습니다. 지금은 클라우드에 연결되어 있지 않아, 전에 보낸 사본은 클라우드에 남아 있을 수 있습니다.",
                 "Hive does not send this knowledge to the cloud from now on and leaves it out of export files. No cloud is connected now, so a copy sent earlier may still be in the cloud.",
             )
-        } else if !global {
-            job.say(
-                "표시를 풀었습니다. 이 시험판은 아직 프로젝트 지식을 클라우드로 보내지 않습니다.",
-                "The mark is removed. This test version does not send project knowledge to the cloud yet.",
-            )
-        } else if connected {
-            job.say(
-                "이 지식을 다음 동기화 때 클라우드로 보냅니다. 연결된 다른 컴퓨터에서도 보입니다.",
-                "Hive sends this knowledge to the cloud with the next sync. Your other connected computers will see it.",
-            )
-        } else {
-            job.say(
-                "표시를 풀었습니다. 지금은 클라우드에 연결되어 있지 않아 보내지 않습니다.",
-                "The mark is removed. No cloud is connected, so Hive sends nothing now.",
-            )
         };
-        let mut text = older.map_or_else(
-            || text.to_owned(),
-            |report| with_cloud_rest(job, text, &report),
-        );
-        if let Some(removed) = removed {
-            let names = project_names(&store, &removed)?;
-            text = with_same_text(job, &text, &removed, &names);
-        }
-        Ok(result(&text, changed))
+        let text = with_cloud_rest(job, text, &report);
+        Ok(keep_result(&id, true, &text, report.changed_paths, &[]))
     })
 }
 
-/// The aliases of the projects that held one of the removed marks.
-fn project_names(store: &RagStore, removed: &Unmarked) -> Result<Vec<String>, WikiError> {
-    let registry = store.load_registry()?;
-    Ok(registry
-        .collections
-        .iter()
-        .filter(|collection| {
-            !is_shared_collection(&collection.collection_id)
-                && removed
-                    .removed
-                    .iter()
-                    .any(|(_, id)| *id == collection.collection_id)
-        })
-        .filter_map(|collection| collection.aliases.first().cloned())
-        .collect())
+fn keep_result(
+    id: &str,
+    kept: bool,
+    text: &str,
+    changed: Vec<String>,
+    more: &[(&str, Value)],
+) -> KnowledgeResult {
+    let items = if changed.is_empty() {
+        json!([])
+    } else {
+        json!([{ "target": id, "outcome": "done" }])
+    };
+    let mut data = json!({ "claim_id": id, "keep_here": kept, "items": items });
+    for (name, value) in more {
+        data[*name] = value.clone();
+    }
+    done(KEEP_HERE, "hive.cloud-keep-here", text, changed, data)
 }
 
-/// How many marks went, and in which projects.
-fn with_same_text(job: &Job<'_>, text: &str, removed: &Unmarked, names: &[String]) -> String {
-    let count = removed.removed.len();
-    if count < 2 && names.is_empty() {
-        return text.to_owned();
-    }
+/// `--answer no`: what went, what still holds the claim and what may leave now.
+fn unmark(
+    job: &Job<'_>,
+    store: &RagStore,
+    id: &str,
+    global: bool,
+) -> Result<KnowledgeResult, WikiError> {
+    let report = store.remove_keep_here(id)?;
     let ko = job.language == InterfaceLanguage::Ko;
-    let projects = match (names.is_empty(), ko) {
-        (true, _) => String::new(),
-        (false, true) => format!(" 프로젝트: {}.", names.join(", ")),
-        (false, false) => format!(" Projects: {}.", names.join(", ")),
-    };
-    if ko {
-        format!("{text} 이 지식이나 같은 글을 남기던 표시를 모두 풀었습니다: {count}개.{projects}")
-    } else {
-        format!(
-            "{text} Marks removed that kept this knowledge or its text here: {count}.{projects}"
-        )
+    let holders = report.held_by.join(", ");
+    let more = [
+        ("held_by", json!(report.held_by)),
+        ("older_marks_left", json!(report.left)),
+        ("released", json!(report.freed)),
+    ];
+    if report.removed.is_empty() {
+        let text = if holders.is_empty() {
+            job.say(
+                "이 지식에는 표시가 없고, 표시 때문에 남는 것도 아닙니다. 바뀐 것은 없습니다.",
+                "This knowledge has no mark, and no mark keeps it here. Nothing changed.",
+            )
+            .to_owned()
+        } else if ko {
+            format!("이 지식에는 표시가 없습니다. 다음 지식의 표시가 이 컴퓨터에 남깁니다: {holders}. 바뀐 것은 없습니다.")
+        } else {
+            format!("This knowledge has no mark of its own. The marks of these keep it here: {holders}. Nothing changed.")
+        };
+        return Ok(keep_result(id, false, &text, Vec::new(), &more));
     }
+    for removed in &report.removed {
+        job.records.send_after_unmarking(removed)?;
+    }
+    let mut text = if !holders.is_empty() {
+        if ko {
+            format!("표시를 풀었지만 이 지식은 계속 이 컴퓨터에 남습니다. 다음 지식의 표시가 남깁니다: {holders}.")
+        } else {
+            format!("The mark is removed, but this knowledge still stays here. The marks of these keep it: {holders}.")
+        }
+    } else if !global {
+        job.say(
+            "표시를 풀었습니다. 이 시험판은 아직 프로젝트 지식을 클라우드로 보내지 않습니다.",
+            "The mark is removed. This test version does not send project knowledge to the cloud yet.",
+        )
+        .to_owned()
+    } else if job.records.connection().is_some() {
+        job.say(
+            "이 지식을 다음 동기화 때 클라우드로 보냅니다. 연결된 다른 컴퓨터에서도 보입니다.",
+            "Hive sends this knowledge to the cloud with the next sync. Your other connected computers will see it.",
+        )
+        .to_owned()
+    } else {
+        job.say(
+            "표시를 풀었습니다. 지금은 클라우드에 연결되어 있지 않아 보내지 않습니다.",
+            "The mark is removed. No cloud is connected, so Hive sends nothing now.",
+        )
+        .to_owned()
+    };
+    let older = report.removed.len() - 1;
+    if older > 0 {
+        text.push_str(&if ko {
+            format!(" 이전 글의 표시도 풀었습니다: {older}개.")
+        } else {
+            format!(" Marks on earlier versions removed too: {older}.")
+        });
+    }
+    if !report.left.is_empty() {
+        let left = report.left.join(", ");
+        text.push_str(&if ko {
+            format!(" 다음 이전 글의 표시는 다른 지식을 남기고 있어 그대로 두었습니다: {left}.")
+        } else {
+            format!(
+                " Marks on earlier versions stay, because they keep other knowledge here: {left}."
+            )
+        });
+    }
+    if !report.freed.is_empty() {
+        let (count, freed) = (report.freed.len(), report.freed.join(", "));
+        text.push_str(&if ko {
+            format!(" 이 표시가 함께 남기던 지식도 이제 이 컴퓨터 밖으로 나갈 수 있습니다: {count}개 ({freed}).")
+        } else {
+            format!(" Other knowledge this mark held can leave this computer now: {count} ({freed}).")
+        });
+    }
+    let retired = report.freed_retired;
+    if retired > 0 {
+        text.push_str(&if ko {
+            format!(" 함께 남기던 옛 지식은 내보내기 파일에만 들어갈 수 있습니다: {retired}개.")
+        } else {
+            format!(" Old knowledge it held can now go into export files only: {retired}.")
+        });
+    }
+    Ok(keep_result(id, false, &text, report.changed_paths, &more))
 }
 
 /// Add what of a marked claim's past the cloud has already.
