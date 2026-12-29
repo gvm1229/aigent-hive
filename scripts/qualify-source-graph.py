@@ -60,16 +60,31 @@ def tree_digest(root: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
+def tail(output: str | bytes | None) -> str:
+    """The end of a captured output. A timeout hands it over as bytes, or not at all."""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    return (output or "").strip()[-2000:] or "(empty)"
+
+
 def invoke(binary: Path, arguments: list[str], cwd: Path) -> tuple[dict[str, object], float]:
     started = time.perf_counter()
-    completed = subprocess.run(
-        [str(binary), *arguments, "--output", "json"],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
+    try:
+        completed = subprocess.run(
+            [str(binary), *arguments, "--output", "json"],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        # The exception alone names neither what Hive said nor how long it took (OV170-467).
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        raise SystemExit(
+            f"source graph command failed after {elapsed_ms:.0f} ms: {error}\n"
+            f"stdout: {tail(error.stdout)}\nstderr: {tail(error.stderr)}"
+        ) from error
     elapsed_ms = (time.perf_counter() - started) * 1000
     return json.loads(completed.stdout), elapsed_ms
 
@@ -251,24 +266,32 @@ def qualify(args, binary, target, repository, corpus_path, corpus_digest, exact,
         "query_logs": 0,
         "graphify_preview": graphify_preview,
     }
-    if (
-        report["exact_recall_at_10"] < 1.0
-        or report["relation_grounded_recall_at_10"] < 0.9
-        or report["cold_cli_p95_ms"] > 2000
-        or report["canonical_changed"]
-        or report["current_canonical_changed"]
-        or report["question_corpus_changed"]
-        or current_lint["data"]["error_count"] != 0
+    checks = {
+        "exact_recall_at_10": report["exact_recall_at_10"] < 1.0,
+        "relation_grounded_recall_at_10": report["relation_grounded_recall_at_10"] < 0.9,
+        "cold_cli_p95_ms": report["cold_cli_p95_ms"] > 2000,
+        "canonical_changed": report["canonical_changed"],
+        "current_canonical_changed": report["current_canonical_changed"],
+        "question_corpus_changed": report["question_corpus_changed"],
         # Between releases a source digest may be older than its file. release.yml checks all
         # of them before a build (docs/facts/README.md, OV170-297).
-        or any(issue["code"] != "source-digest-mismatch" for issue in current_lint["data"]["issues"])
-        or frozen_lint["data"]["error_count"] != 0
-        or frozen_lint["data"]["warning_count"] != 0
-        or report["scope"] != "source"
-        or report["engine"] != "native-markdown"
-        or (args.require_graphify_preview and not report["graphify_preview"])
-    ):
-        raise SystemExit("source graph qualification gate failed: " + json.dumps(report, sort_keys=True))
+        "current_source_lint": current_lint["data"]["error_count"] != 0
+        or any(issue["code"] != "source-digest-mismatch"
+               for issue in current_lint["data"]["issues"]),
+        "frozen_source_lint": frozen_lint["data"]["error_count"] != 0
+        or frozen_lint["data"]["warning_count"] != 0,
+        "scope": report["scope"] != "source",
+        "engine": report["engine"] != "native-markdown",
+        "graphify_preview": args.require_graphify_preview and not report["graphify_preview"],
+    }
+    failed = [name for name, broken in checks.items() if broken]
+    if failed:
+        # The failed checks come last, where a cut output still shows them.
+        raise SystemExit(
+            "source graph qualification gate failed: " + json.dumps(report, sort_keys=True)
+            + "\nslowest commands (ms): " + ", ".join(f"{ms:.0f}" for ms in sorted(latencies)[-5:])
+            + "\nfailed checks: " + ", ".join(failed)
+        )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",

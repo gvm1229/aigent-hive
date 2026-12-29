@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -20,6 +23,14 @@ DIGEST = "sha256:" + "a1" * 32
 
 
 class KnowledgeGraphContractTests(unittest.TestCase):
+    def test_a_failed_source_graph_command_shows_what_it_said_and_how_long_it_took(self) -> None:
+        tool = runpy.run_path(str(ROOT / "scripts/qualify-source-graph.py"))
+        code = "import sys; print('index is busy'); print('try again', file=sys.stderr); sys.exit(3)"
+        with self.assertRaises(SystemExit) as failure:
+            tool["invoke"](Path(sys.executable), ["-c", code], ROOT)
+        for part in ("exit status 3", "index is busy", "try again", " ms: "):
+            self.assertIn(part, str(failure.exception))
+
     def test_source_graph_qualifies_thirty_exact_and_relation_questions(self) -> None:
         configured = os.environ.get("HIVE_BIN")
         binary = (
@@ -29,7 +40,8 @@ class KnowledgeGraphContractTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "qualification.json"
-            subprocess.run(
+            started = time.perf_counter()
+            completed = subprocess.run(
                 [
                     "python",
                     str(ROOT / "scripts/qualify-source-graph.py"),
@@ -41,10 +53,16 @@ class KnowledgeGraphContractTests(unittest.TestCase):
                     str(output),
                 ],
                 cwd=ROOT,
-                check=True,
+                check=False,
                 timeout=60,
                 capture_output=True,
                 text=True,
+            )
+            # What the tool said is the only trace of a rare failure (OV170-467).
+            self.assertEqual(
+                completed.returncode,
+                0,
+                f"after {time.perf_counter() - started:.1f} s: {completed.stderr[-6000:]}",
             )
             report = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(report["exact_recall_at_10"], 1.0)
