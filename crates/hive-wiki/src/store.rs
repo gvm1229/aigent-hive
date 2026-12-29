@@ -1374,8 +1374,9 @@ impl RagStore {
     /// Automatically promote every reviewed safe-general claim from one collection.
     ///
     /// The reviewed candidate flag is necessary but not sufficient: the claim must also satisfy
-    /// the deterministic safe-general policy. Contradictory candidates are recorded as rejected
-    /// rather than widening retrieval or leaving a repeated pending state.
+    /// the deterministic safe-general policy. Ineligible and contradictory candidates are recorded
+    /// as rejected rather than widening retrieval or leaving a repeated pending state, so one of
+    /// them never stops the others.
     ///
     /// # Errors
     ///
@@ -1429,9 +1430,13 @@ impl RagStore {
         let mut source_claims = Vec::new();
         let mut promoted_claims = Vec::new();
         for source in candidates {
-            validate_automatic_promotion_source(&source)?;
             let request = automatic_scan_promotion_request(&source)?;
-            match plan_remember(&claims, &request, target_generation) {
+            let plan = if is_automatic_promotion_source(&source) {
+                plan_remember(&claims, &request, target_generation)
+            } else {
+                Err(RagError::Conflict("ineligible candidate".to_owned()))
+            };
+            match plan {
                 Ok(plan) => {
                     let promoted_source = advance_scan_promotion_status(
                         source,
@@ -4454,24 +4459,17 @@ fn is_promoted_automatic_source(claim: &CanonicalClaim, source_collection_id: &s
         })
 }
 
-fn validate_automatic_promotion_source(source: &CanonicalClaim) -> Result<(), WikiError> {
-    let metadata = source.scan_metadata.as_ref().ok_or_else(|| {
-        WikiError::Verification("automatic promotion source lacks typed metadata".to_owned())
-    })?;
-    if metadata.review_status != ScanReviewStatus::AgentReviewed
-        || !metadata.global_promotion_candidate
-        || metadata.promotion_status != ScanPromotionStatus::PendingReview
-        || metadata.applicability.is_none()
-        || !matches!(
+/// True when the claim also meets the policy that a scan checks before it stores a candidate.
+/// A knowledge file from an import or an older Hive can miss it.
+fn is_automatic_promotion_source(source: &CanonicalClaim) -> bool {
+    source
+        .scan_metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.applicability.is_some())
+        && matches!(
             source.kind,
             ClaimKind::Decision | ClaimKind::Convention | ClaimKind::Workflow
         )
-    {
-        return Err(WikiError::Conflict(
-            "reviewed scan claim is not eligible for automatic user-root promotion".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 fn automatic_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberRequest, WikiError> {
@@ -7940,6 +7938,70 @@ mod tests {
         }
         assert_source_invalidated(&store, &approved.claim_id);
         assert_source_invalidated(&store, &second_copy.claim_id);
+    }
+
+    #[test]
+    fn one_ineligible_candidate_is_rejected_without_stopping_the_others() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let inventory = scan_inventory(&[("README.md", b"evidence\n")]);
+        let candidates = ["first-decision", "second-decision"].map(|id| {
+            let fact = format!("Hive keeps the {id} in one reviewed record.");
+            let mut reviewed = reviewed_scan_claim(id, &fact, "README.md", &inventory);
+            reviewed.kind = ScanClaimKind::Decision;
+            reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
+            reviewed.global_promotion_candidate = true;
+            reviewed
+        });
+        let validated = validate_claims(&inventory, &candidates).expect("candidates");
+        let mut registration = registration(scanned.path(), "ignored");
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let collection_id = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("scan registration")
+            .collection
+            .collection_id;
+        // A knowledge file from another computer or an older Hive can lack the applicability.
+        let mut incomplete = store
+            .preview_reviewed_scan_promotions(&collection_id)
+            .expect("promotion preview")
+            .remove(0);
+        incomplete
+            .scan_metadata
+            .as_mut()
+            .expect("scan metadata")
+            .applicability = None;
+        incomplete.digest = claim_digest(&incomplete);
+        let mut writes = BTreeMap::new();
+        insert_claim_write(&mut writes, &incomplete).expect("incomplete claim");
+        store
+            .commit_canonical_writes_locked(writes.into_iter().collect())
+            .expect("store the incomplete claim");
+
+        let outcome = store
+            .auto_promote_reviewed_scan_claims_atomic(&collection_id)
+            .expect("the other candidate is promoted");
+        assert_eq!(outcome.promoted_claims.len(), 1);
+        assert_ne!(
+            outcome.promoted_claims[0].normalized_fact,
+            incomplete.normalized_fact
+        );
+        let rejected = outcome
+            .source_claims
+            .iter()
+            .find(|claim| claim.claim_id == incomplete.claim_id)
+            .expect("rejected candidate");
+        assert_eq!(
+            rejected
+                .scan_metadata
+                .as_ref()
+                .map(|metadata| metadata.promotion_status),
+            Some(ScanPromotionStatus::Rejected)
+        );
+        let repeated = store
+            .auto_promote_reviewed_scan_claims_atomic(&collection_id)
+            .expect("repeat");
+        assert_eq!(repeated.store.changed_paths.len(), 0);
     }
 
     #[test]
