@@ -64,8 +64,13 @@ grammar of the record.
    one in this wake (one refusal covers every such item), or (b) could not be checked, or waits for a
    reason that section 5 of the Skill allows. Work you can do yourself is never refused: do it. Arm a
    wake-up, and name the reason instead of "0".
-7. Go through the items by hand only when the command does not exist or crashes, and say so.
-8. What the command cannot see: `pr:` only means that the pull request is open, and `worker:` that the
+7. In Claude Code and Codex the first run turns on a hook that repeats the check at the end of each
+   turn and keeps you working while something is ready. It is a safety net: run the command yourself.
+   When the user tells you to stop, or only wants an answer, run
+   `hive run open-work --off --reason "<their words>"` and end. Never use `--off` for any other reason.
+   Antigravity has no such hook.
+8. Go through the items by hand only when the command does not exist or crashes, and say so.
+9. What the command cannot see: `pr:` only means that the pull request is open, and `worker:` that the
    slot is held. So before a rest look at the checks of each pull request and at each worker in the host
    list; a failed check, a finished review or a dead worker is work for you now. A job that takes longer
    than two times `until:` becomes a question or counts as not checked.

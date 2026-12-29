@@ -1,5 +1,6 @@
 use super::{emit_action_result, ActionResult, Evidence};
 mod auto_handoff;
+mod keep_working;
 mod open_work;
 pub(crate) const HANDOFF_USAGE_TEXT: &str = auto_handoff::USAGE;
 pub(crate) const OPEN_WORK_USAGE_TEXT: &str = open_work::USAGE;

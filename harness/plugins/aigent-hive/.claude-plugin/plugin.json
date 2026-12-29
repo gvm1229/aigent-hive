@@ -152,6 +152,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive run open-work hook --host claude --stdin-json 2>/dev/null || true",
+            "timeout": 90
+          }
+        ]
       }
     ],
     "SessionEnd": [

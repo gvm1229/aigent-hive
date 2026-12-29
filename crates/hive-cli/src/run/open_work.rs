@@ -3,9 +3,10 @@
 //! A session once reported "nothing is ready" from memory and idled for hours while an answer was
 //! pending. So the agent does not judge here: every open item is ready unless the record names a
 //! condition for it, and this command checks each condition itself. What it cannot read or check
-//! is a failure, never a silent zero. It writes nothing and stops nothing.
+//! is a failure, never a silent zero. It only remembers which plan the session named, for the check
+//! at the end of each turn ([`super::keep_working`]).
 
-use super::{failure_result, required, AdapterError};
+use super::{failure_result, keep_working, required, AdapterError};
 use crate::user_setup::InterfaceLanguage;
 use crate::{emit_action_result, ActionResult};
 use hive_core::overclock::parse_utc;
@@ -26,6 +27,7 @@ Compute which open work can start now.
 USAGE:
     hive run open-work --plan <file or folder> --record <file>
         [--output json]
+    hive run open-work --off --reason \"<the user's words>\"
 
 --plan names one Markdown file, or a folder whose .md files are read.
 Open items are its `- [ ]` lines. The id is the [ID] at the start, or
@@ -57,6 +59,10 @@ line could not be checked or read, a stop condition is met and its item
 waits for no open question, or the record does not name your open pull
 request (pr:) or a linked worktree whose commits are on no remote (its
 folder name).
+In Claude Code and Codex the first call turns on the same check at the
+end of each turn of this session: work left keeps the turn going, a few
+rounds at most. --off ends that when the user says to stop.
+HIVE_OPEN_WORK_HOOK=off turns it off everywhere.
 ";
 
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -75,17 +81,33 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         out!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    emit_action_result(
-        &check(arguments).unwrap_or_else(|error| failure_result("CheckOpenWork", &error)),
-    )
+    if arguments[0] == "hook" {
+        return keep_working::hook(&arguments[1..]);
+    }
+    let result = if arguments[0] == "--off" {
+        keep_working::off(&arguments[1..])
+    } else {
+        check(arguments)
+    };
+    emit_action_result(&result.unwrap_or_else(|error| failure_result("CheckOpenWork", &error)))
 }
 
 fn check(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     let options = super::parse_options(arguments, &["--plan", "--record"])?;
     let plan = PathBuf::from(required(&options, "--plan")?);
     let record = PathBuf::from(required(&options, "--record")?);
+    let mut result = judge(&plan, &record)?;
+    let watched = keep_working::watch(&plan, &record);
+    if let Some(data) = &mut result.data {
+        data["checked_at_the_end_of_each_turn"] = json!(watched);
+    }
+    Ok(result)
+}
+
+/// What the plan and the record say now. Writes nothing.
+pub(super) fn judge(plan: &Path, record: &Path) -> Result<ActionResult, AdapterError> {
     let mut items = Items::default();
-    for file in plan_files(&plan)? {
+    for file in plan_files(plan)? {
         items
             .read(&read(&file)?)
             .map_err(|reason| AdapterError::Input(format!("{}: {reason}", file.display())))?;
@@ -98,12 +120,12 @@ fn check(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     }
     // Without a record nothing waits: every open item is ready.
     let record = if record.exists() {
-        read(&record)?
+        read(record)?
     } else {
         String::new()
     };
     let folder = if plan.is_dir() {
-        plan.as_path()
+        plan
     } else {
         plan.parent()
             .filter(|parent| !parent.as_os_str().is_empty())

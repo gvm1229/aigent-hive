@@ -101,6 +101,18 @@ app), and asks again after each Hive update, because its approval covers every f
 until then it saves nothing. `hive doctor` shows whether Codex is waiting. To stop it, set `HIVE_AUTO_HANDOFF=off` or disable the
 plugin. Read a record with `hive run auto-handoff show --target <project> [--all]`.
 
+## Check of the work left (Claude Code, Codex)
+
+After a session ran `hive run open-work --plan <plan> --record <file>` once, the `Stop` hook
+`hive run open-work hook` runs the same check at the end of each of its turns. Work that can start
+keeps the turn going with the list. The same list does so twice at most and any list six times in a
+turn; then the turn ends and one line tells you what is left. A session that commands workers and
+never ran the check is told to run it. It never goes on when you interrupt, when the usage monitor
+asks to wrap up, or when something could only not be checked. When you tell the agent to stop, it
+runs `hive run open-work --off --reason "<your words>"`. The hook reads the session id and the folder,
+never the conversation, and keeps one small count in `~/.hive/runtime/open-work/`. Codex asks you
+once to trust the new hook. Turn it off with `HIVE_OPEN_WORK_HOOK=off`. Antigravity has no such hook.
+
 ## Usage monitor hook (Claude Code)
 
 The Claude Code manifest also registers `hive usage monitor hook --host claude` for
