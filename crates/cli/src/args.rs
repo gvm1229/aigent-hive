@@ -1,0 +1,161 @@
+//! Every command, in one place.
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+#[derive(Parser)]
+#[command(name = "hive", version, about = "A small harness for Claude Code, Codex and Antigravity")]
+pub enum Command {
+    /// Instructions from the user that agents must follow
+    #[command(subcommand)]
+    Commitment(Commitment),
+    /// Pieces of work and what they wait for
+    #[command(subcommand)]
+    Work(Work),
+    /// Decisions that only the user can make
+    #[command(subcommand)]
+    Question(Question),
+    /// Show or change your settings
+    #[command(subcommand)]
+    Settings(Settings),
+    /// Add Hive's hooks to each host on this computer
+    Install,
+    /// Remove Hive's hooks from each host
+    Uninstall,
+    /// Answer a host's hook. Hosts call this, not people
+    #[command(hide = true)]
+    Hook { host: String, event: EventName },
+}
+
+#[derive(Subcommand)]
+pub enum Commitment {
+    /// Store an instruction
+    Add {
+        text: String,
+        /// The agent may not stop until this is done
+        #[arg(long)]
+        before_stop: bool,
+        /// Bind only this session, not the whole project
+        #[arg(long, value_name = "SESSION")]
+        session: Option<String>,
+        /// The older instruction this one replaces
+        #[arg(long, value_name = "ID", value_parser = commitment_id)]
+        supersedes: Option<u32>,
+    },
+    /// Show the instructions in force
+    List {
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Mark an instruction as met
+    Done {
+        #[arg(value_parser = commitment_id)]
+        id: u32,
+    },
+    /// Take an instruction back. Only the user decides this
+    Withdraw {
+        #[arg(value_parser = commitment_id)]
+        id: u32,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Work {
+    /// Add a piece of work
+    Add {
+        title: String,
+        /// Work that must be finished first
+        #[arg(long, value_name = "ID", value_parser = work_id)]
+        needs: Vec<u32>,
+    },
+    /// Show unfinished work, what it waits for, and progress
+    List,
+    /// Take ready work for a session
+    Start {
+        #[arg(value_parser = work_id)]
+        id: u32,
+        #[arg(long)]
+        session: String,
+    },
+    /// Give started work back
+    Release {
+        #[arg(value_parser = work_id)]
+        id: u32,
+    },
+    /// Mark work as finished
+    Done {
+        #[arg(value_parser = work_id)]
+        id: u32,
+    },
+    /// Decide not to do this work
+    Drop {
+        #[arg(value_parser = work_id)]
+        id: u32,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Question {
+    /// Put a question to the user and go on with other work
+    Ask {
+        text: String,
+        #[arg(long = "option", value_name = "TEXT")]
+        options: Vec<String>,
+        /// The option you would choose
+        #[arg(long, value_name = "OPTION")]
+        recommend: Option<String>,
+        /// Easy to undo: go on with the recommendation now
+        #[arg(long)]
+        reversible: bool,
+        /// Work that waits for the answer
+        #[arg(long, value_name = "ID", value_parser = work_id)]
+        holds: Vec<u32>,
+    },
+    /// Show questions without an answer
+    List,
+    /// Record the user's answer
+    Answer {
+        #[arg(value_parser = question_id)]
+        id: u32,
+        answer: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Settings {
+    /// Show the settings
+    Show,
+    /// Set the language agents use with you: en or ko
+    Language { language: LanguageName },
+    /// Say how agents should talk. Empty text clears it
+    Persona { text: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum LanguageName {
+    En,
+    Ko,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum EventName {
+    SessionStart,
+    Stop,
+}
+
+fn commitment_id(text: &str) -> Result<u32, String> {
+    id(text, 'c')
+}
+
+fn work_id(text: &str) -> Result<u32, String> {
+    id(text, 'w')
+}
+
+fn question_id(text: &str) -> Result<u32, String> {
+    id(text, 'q')
+}
+
+/// Accepts `c3` and `3`. The letter catches an id of the wrong kind.
+fn id(text: &str, letter: char) -> Result<u32, String> {
+    let number = text.strip_prefix(letter).unwrap_or(text);
+    number.parse().map_err(|_| format!("use an id such as {letter}3"))
+}

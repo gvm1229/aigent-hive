@@ -8,6 +8,7 @@ file = "hooks.json"
 events_at = "hive"
 
 [input]
+session = "conversationId"
 folder = "cwd"
 already_continued = "continuationActive"
 

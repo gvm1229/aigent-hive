@@ -1,66 +1,16 @@
 //! The `hive` command. It parses and routes; the other crates do the work.
 
+mod args;
+mod hosts;
+
 use std::ffi::OsString;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::{env, fs};
+use std::{env, fmt::Write};
 
-use clap::{Parser, Subcommand, ValueEnum};
-use hive_core::{Status, Store, Trigger, project_root};
-use hive_hosts::{Event, Host};
-
-#[derive(Parser)]
-#[command(name = "hive", version, about = "A small harness for Claude Code, Codex and Antigravity")]
-enum Command {
-    /// Instructions from the user that every session must follow
-    #[command(subcommand)]
-    Commitment(Commitment),
-    /// Add Hive's hooks to each host on this computer
-    Install,
-    /// Remove Hive's hooks from each host
-    Uninstall,
-    /// Answer a host's hook. Hosts call this, not people
-    #[command(hide = true)]
-    Hook { host: String, event: EventName },
-}
-
-#[derive(Subcommand)]
-enum Commitment {
-    /// Store an instruction
-    Add {
-        text: String,
-        /// The agent may not stop until this is done
-        #[arg(long)]
-        before_stop: bool,
-        /// The older instruction this one replaces
-        #[arg(long, value_name = "ID", value_parser = id)]
-        supersedes: Option<u32>,
-    },
-    /// Show open instructions
-    List,
-    /// Mark an instruction as met
-    Done {
-        #[arg(value_parser = id)]
-        id: u32,
-    },
-    /// Take an instruction back
-    Withdraw {
-        #[arg(value_parser = id)]
-        id: u32,
-    },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum EventName {
-    SessionStart,
-    Stop,
-}
-
-/// Accepts `c3` and `3`.
-fn id(text: &str) -> Result<u32, String> {
-    text.strip_prefix('c').unwrap_or(text).parse().map_err(|_| "use an id such as c3".to_owned())
-}
+use args::{Command, Commitment, LanguageName, Question, Settings, Work};
+use clap::Parser;
+use hive_core::{Ask, Language, Outcome, Scope, State, Status, Store, Trigger, WorkStatus};
 
 fn main() -> ExitCode {
     match run(Command::parse()) {
@@ -74,39 +24,29 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), String> {
     match command {
-        Command::Commitment(command) => {
-            let folder = env::current_dir().map_err(|e| e.to_string())?;
-            commitment(&store(&folder)?, command)
-        }
-        Command::Install => {
-            let program = env::current_exe().map_err(|e| e.to_string())?;
-            let program = program.to_str().ok_or("the path of hive is not valid text")?;
-            each_host(|host, text| hive_hosts::install(host, text, program, cfg!(windows)))
-        }
-        Command::Uninstall => each_host(hive_hosts::uninstall),
-        Command::Hook { host, event } => hook(&hive_hosts::find(&host)?, event.into()),
-    }
-}
-
-impl From<EventName> for Event {
-    fn from(name: EventName) -> Self {
-        match name {
-            EventName::SessionStart => Self::SessionStart,
-            EventName::Stop => Self::Stop,
-        }
+        Command::Commitment(command) => commitment(&here()?, command),
+        Command::Work(command) => work(&here()?, command),
+        Command::Question(command) => question(&here()?, command),
+        Command::Settings(command) => settings(command),
+        Command::Install => hosts::install(),
+        Command::Uninstall => hosts::uninstall(),
+        Command::Hook { host, event } => hosts::hook(&host, event),
     }
 }
 
 fn commitment(store: &Store, command: Commitment) -> Result<(), String> {
     match command {
-        Commitment::Add { text, before_stop, supersedes } => {
+        Commitment::Add { text, before_stop, session, supersedes } => {
             let trigger = if before_stop { Trigger::BeforeStop } else { Trigger::Always };
-            let id = store.update(|state| state.commit(&text, trigger, supersedes))?;
+            let scope = session.map_or(Scope::Project, Scope::Session);
+            let id = store.update(|state| state.commit(&text, scope, trigger, supersedes))?;
             println!("c{id}");
         }
-        Commitment::List => {
-            let state = store.read()?;
-            println!("{}", state.briefing().unwrap_or_else(|| "No open commitments.".to_owned()));
+        Commitment::List { session } => {
+            for item in store.read()?.binding(session.as_deref()) {
+                let mark = if item.trigger == Trigger::BeforeStop { " (before stop)" } else { "" };
+                println!("c{}{mark} {}", item.id, item.text);
+            }
         }
         Commitment::Done { id } => store.update(|state| state.close(id, Status::Done))?,
         Commitment::Withdraw { id } => store.update(|state| state.close(id, Status::Withdrawn))?,
@@ -114,60 +54,106 @@ fn commitment(store: &Store, command: Commitment) -> Result<(), String> {
     Ok(())
 }
 
-fn hook(host: &Host, event: Event) -> Result<(), String> {
-    let mut input = String::new();
-    io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
-    let request = host.request(event, &input)?;
-    let state = store(&request.folder)?.read()?;
-    let text = match event {
-        Event::SessionStart => state.briefing(),
-        Event::Stop => state.stop_reason().filter(|_| request.may_hold),
-    };
-    if let Some(text) = text {
-        println!("{}", host.reply(event, &text));
+fn work(store: &Store, command: Work) -> Result<(), String> {
+    match command {
+        Work::Add { title, needs } => {
+            println!("w{}", store.update(|state| state.add_work(&title, needs))?);
+        }
+        Work::List => print!("{}", work_list(&store.read()?)),
+        Work::Start { id, session } => store.update(|state| state.start_work(id, &session))?,
+        Work::Release { id } => store.update(|state| state.release_work(id))?,
+        Work::Done { id } => store.update(|state| state.finish_work(id, false))?,
+        Work::Drop { id } => store.update(|state| state.finish_work(id, true))?,
     }
     Ok(())
 }
 
-/// Rewrites the hook file of every host whose folder exists.
-fn each_host(change: impl Fn(&Host, &str) -> Result<String, String>) -> Result<(), String> {
-    let home = home()?;
-    for host in hive_hosts::all() {
-        let folder = host.folder(&home, |name| env::var_os(name));
-        if !folder.is_dir() {
-            println!("{}: not found, skipped", host.title);
-            continue;
-        }
-        let file = host.hooks_file(&folder);
-        let at = |error: String| format!("{}: {error}", file.display());
-        let old = match fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(at(error.to_string())),
+fn work_list(state: &State) -> String {
+    let progress = state.progress();
+    let mut text = format!("{} of {} done\n", progress.done, progress.total);
+    for item in state.work.iter().filter(|w| !w.finished()) {
+        let waits = state.waits_for(item);
+        let status = match &item.status {
+            _ if !waits.is_empty() => format!("waits for {}", waits.join(", ")),
+            WorkStatus::Started(session) => format!("started by {session}"),
+            _ => "ready".to_owned(),
         };
-        let new = change(&host, &old).map_err(at)?;
-        if new != old {
-            replace(&file, &new).map_err(|e| at(e.to_string()))?;
+        let _ = writeln!(text, "w{} [{status}] {}", item.id, item.title);
+    }
+    text
+}
+
+fn question(store: &Store, command: Question) -> Result<(), String> {
+    match command {
+        Question::Ask { text, options, recommend: recommended, reversible, holds } => {
+            let ask = Ask { text, options, recommended, holds, reversible };
+            println!("{}", store.update(|state| state.ask(ask).map(describe))?);
         }
-        println!("{}: {}", host.title, file.display());
-        for gap in &host.gaps {
-            println!("  note: {gap}");
+        Question::List => {
+            for item in store.read()?.unanswered() {
+                println!("{}", describe(item));
+            }
+        }
+        Question::Answer { id, answer } => {
+            if let Some(option) = store.update(|state| state.answer(id, &answer))? {
+                println!("Work went on with \"{option}\". Change it to match this answer.");
+            }
         }
     }
     Ok(())
 }
 
-fn replace(file: &Path, text: &str) -> io::Result<()> {
-    // A linked file keeps its link.
-    let file = if file.exists() { fs::canonicalize(file)? } else { file.to_owned() };
-    let mut next = file.clone().into_os_string();
-    next.push(".hive-next");
-    fs::write(&next, text)?;
-    fs::rename(&next, &file)
+fn describe(item: &hive_core::Question) -> String {
+    let mut text = format!("q{} {}", item.id, item.text);
+    for option in &item.options {
+        let mark = if item.recommended.as_ref() == Some(option) { " (recommended)" } else { "" };
+        let _ = write!(text, "\n  - {option}{mark}");
+    }
+    let _ = match &item.outcome {
+        Outcome::Open if item.holds.is_empty() => write!(text, "\n  Waits for the user."),
+        Outcome::Open => {
+            let held: Vec<String> = item.holds.iter().map(|id| format!("w{id}")).collect();
+            write!(text, "\n  Waits for the user. Holds {}.", held.join(", "))
+        }
+        Outcome::Assumed(option) => write!(text, "\n  Going on with \"{option}\"."),
+        Outcome::Answered(answer) => write!(text, "\n  Answered: {answer}"),
+    };
+    text
+}
+
+fn settings(command: Settings) -> Result<(), String> {
+    let home = hive_home()?;
+    let mut settings = hive_core::Settings::read(&home)?;
+    match command {
+        Settings::Show => {
+            let language = settings.language.map_or("not set", |language| match language {
+                Language::En => "en",
+                Language::Ko => "ko",
+            });
+            println!("language: {language}");
+            println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
+            return Ok(());
+        }
+        Settings::Language { language } => {
+            settings.language = Some(match language {
+                LanguageName::En => Language::En,
+                LanguageName::Ko => Language::Ko,
+            });
+        }
+        Settings::Persona { text } => {
+            settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        }
+    }
+    settings.write(&home)
+}
+
+/// The store of the project in the current folder.
+fn here() -> Result<Store, String> {
+    store(&env::current_dir().map_err(|e| e.to_string())?)
 }
 
 fn store(folder: &Path) -> Result<Store, String> {
-    let root = project_root(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let root = hive_core::project_root(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     Ok(Store::new(&hive_home()?, &root))
 }
 

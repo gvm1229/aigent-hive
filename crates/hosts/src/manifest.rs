@@ -61,6 +61,7 @@ pub(crate) struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
+    session: String,
     folder: String,
     already_continued: String,
 }
@@ -82,6 +83,7 @@ pub(crate) struct Hook {
 /// What a host said when it called.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
+    pub session: String,
     pub folder: PathBuf,
     /// False when Hive must not hold the agent back: it already did in this turn,
     /// or the turn ended for a reason the agent cannot act on.
@@ -122,18 +124,24 @@ impl Host {
             .map_err(|e| format!("{} sent invalid JSON: {e}", self.title))?;
         let missing = |field: &str| format!("{} did not send `{field}`", self.title);
 
-        let folder = &self.input.folder;
-        let folder = input.get(folder).and_then(Value::as_str).ok_or_else(|| missing(folder))?;
+        let text = |field: &str| {
+            input
+                .get(field)
+                .and_then(Value::as_str)
+                .ok_or_else(|| missing(field))
+                .map(str::to_owned)
+        };
+        let session = text(&self.input.session)?;
+        let folder = text(&self.input.folder)?;
         let mut may_hold = true;
         if event == Event::Stop {
             let field = &self.input.already_continued;
             may_hold = !input.get(field).and_then(Value::as_bool).ok_or_else(|| missing(field))?;
         }
         for (field, wanted) in &self.hook(event).only_if {
-            let found = input.get(field).and_then(Value::as_str).ok_or_else(|| missing(field))?;
-            may_hold &= found == wanted;
+            may_hold &= text(field)? == *wanted;
         }
-        Ok(Request { folder: folder.into(), may_hold })
+        Ok(Request { session, folder: folder.into(), may_hold })
     }
 
     /// The reply that shows `text` to the agent: context at the start, a reason to go on at a stop.
