@@ -1,0 +1,111 @@
+use std::ffi::OsString;
+use std::path::Path;
+
+use hive_hosts::{Event, all, find, install, uninstall};
+use serde_json::{Value, json};
+
+fn parse(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn every_host_answers_both_events_in_its_own_format() {
+    let reply = |host: &str, event| parse(&find(host).unwrap().reply(event, "a \"b\"\nc"));
+    for host in ["claude", "codex"] {
+        let context = &reply(host, Event::SessionStart)["hookSpecificOutput"];
+        assert_eq!(context["additionalContext"], "a \"b\"\nc");
+        assert_eq!(reply(host, Event::Stop), json!({"decision": "block", "reason": "a \"b\"\nc"}));
+    }
+    let context = reply("antigravity", Event::SessionStart);
+    assert_eq!(context["injectSteps"][0]["systemMessage"]["systemMessage"], "a \"b\"\nc");
+    assert_eq!(reply("antigravity", Event::Stop)["decision"], "continue");
+}
+
+#[test]
+fn an_agent_is_held_once_per_turn() {
+    for (host, field) in [
+        ("claude", "stop_hook_active"),
+        ("codex", "stop_hook_active"),
+        ("antigravity", "continuationActive"),
+    ] {
+        let host = find(host).unwrap();
+        let hold = |active: bool, reason: &str| {
+            let input = json!({"cwd": "/p", field: active, "terminationReason": reason});
+            host.request(Event::Stop, &input.to_string()).unwrap().may_hold
+        };
+        assert!(hold(false, "NO_TOOL_CALL"));
+        assert!(!hold(true, "NO_TOOL_CALL"));
+        assert_eq!(hold(false, "ERROR"), host.name != "antigravity");
+    }
+}
+
+#[test]
+fn a_changed_host_format_is_an_error() {
+    for host in all() {
+        assert!(host.request(Event::SessionStart, "{}").unwrap_err().contains("cwd"));
+        assert!(host.request(Event::Stop, r#"{"cwd":"/p"}"#).is_err());
+        assert!(host.request(Event::Stop, "").is_err());
+    }
+}
+
+#[test]
+fn installing_keeps_the_users_file_and_uninstalling_restores_it() {
+    let user = json!({
+        "zeta": 1,
+        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}], "Other": []},
+        "hive": {"PreToolUse": []},
+        "alpha": {"b": 1, "a": 2}
+    });
+    let before = serde_json::to_string_pretty(&user).unwrap() + "\n";
+    for host in all() {
+        let once = install(&host, &before, "/opt/hive", false).unwrap();
+        assert_ne!(once, before);
+        assert_eq!(install(&host, &once, "/opt/hive", false).unwrap(), once);
+        assert_eq!(uninstall(&host, &once).unwrap(), before);
+    }
+}
+
+#[test]
+fn an_update_replaces_the_hook_in_place() {
+    let host = find("codex").unwrap();
+    let mut file = parse(&install(&host, "", "/old/hive", false).unwrap());
+    let mine = json!({"hooks": [{"type": "command", "command": "mine"}]});
+    file["hooks"]["Stop"].as_array_mut().unwrap().push(mine.clone());
+    let file = parse(&install(&host, &file.to_string(), "/new/hive", false).unwrap());
+    assert_eq!(file["hooks"]["Stop"][0]["hooks"][0]["command"], "\"/new/hive\" hook codex stop");
+    assert_eq!(file["hooks"]["Stop"][1], mine);
+}
+
+#[test]
+fn commands_fit_the_shell_each_host_uses_on_windows() {
+    let program = r"C:\Program Files\hive.exe";
+    let stop = |host: &str| {
+        let host = find(host).unwrap();
+        let file = parse(&install(&host, "", program, true).unwrap());
+        file.as_object().unwrap().values().next().unwrap()["Stop"][0].clone()
+    };
+    let claude = &stop("claude")["hooks"][0];
+    assert_eq!(claude["command"], program);
+    assert_eq!(claude["args"], json!(["hook", "claude", "stop"]));
+    let codex = &stop("codex")["hooks"][0];
+    assert_eq!(codex["command"], format!("& \"{program}\" hook codex stop"));
+    assert_eq!(stop("antigravity")["command"], format!("\"{program}\" hook antigravity stop"));
+}
+
+#[test]
+fn a_file_hive_does_not_understand_is_refused() {
+    for text in ["// note\n{}", "[]", r#"{"hooks": []}"#, r#"{"hooks": {"Stop": {}}}"#] {
+        assert!(install(&find("claude").unwrap(), text, "/opt/hive", false).is_err(), "{text}");
+    }
+    assert!(install(&find("codex").unwrap(), "", "/opt/$(x)/hive", false).is_err());
+}
+
+#[test]
+fn an_environment_variable_moves_the_host_folder() {
+    let claude = find("claude").unwrap();
+    let home = Path::new("/home/me");
+    assert_eq!(claude.folder(home, |_| None), home.join(".claude"));
+    let moved =
+        claude.folder(home, |name| (name == "CLAUDE_CONFIG_DIR").then(|| OsString::from("/x")));
+    assert_eq!(claude.hooks_file(&moved), Path::new("/x/settings.json"));
+}

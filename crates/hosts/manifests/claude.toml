@@ -1,0 +1,23 @@
+name = "claude"
+title = "Claude Code"
+gaps = ["Cloud sessions do not read the hooks in your home folder."]
+
+[config]
+folder = ".claude"
+folder_variable = "CLAUDE_CONFIG_DIR"
+file = "settings.json"
+events_at = "hooks"
+
+[input]
+folder = "cwd"
+already_continued = "stop_hook_active"
+
+[events.session-start]
+key = "SessionStart"
+entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
+
+[events.stop]
+key = "Stop"
+entry = '{"hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
+reply = '{"decision":"block","reason":"$TEXT"}'

@@ -1,0 +1,8 @@
+//! Hosts as data. Each manifest says where a host keeps its hooks and how they talk.
+//! Nothing outside this crate depends on which host it is.
+
+mod config;
+mod manifest;
+
+pub use config::{install, uninstall};
+pub use manifest::{Event, Host, Request, all, find};
