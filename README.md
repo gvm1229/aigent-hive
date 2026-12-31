@@ -1,3 +1,5 @@
+> This branch is the frozen old Hive. It is kept for reference and takes no pull requests. The new code is on `main` and `develop`.
+
 # Aigent Hive
 
 > **Update stuck on an older Hive?** Run `npx -y aigent-hive@latest update --confirm`. It runs the newest Hive directly, replaces the global install and moves your settings and registered projects to the new structure.
