@@ -1,6 +1,6 @@
 //! What agents are told. Short on purpose: every session pays for each word.
 
-use crate::{Commitment, Language, Outcome, Question, Settings, State, Trigger, Work, WorkStatus};
+use crate::{Commitment, Language, Outcome, Question, Settings, State, Trigger, Work};
 
 /// Longer lists end with a pointer to the command that shows the rest.
 const SHOWN: usize = 10;
@@ -21,6 +21,12 @@ impl State {
         if let Some(persona) = &settings.persona {
             parts.push(format!("How the user wants you to talk: {persona}"));
         }
+        if self.commander.as_deref() == Some(session) {
+            parts.push(format!(
+                "You lead the workers of this project. Follow the hive-orchestrate skill.\n{}",
+                self.status(settings.slots)
+            ));
+        }
         let commitments = self.binding(Some(session)).into_iter().map(commitment);
         parts.extend(section("Instructions in force, strongest first", commitments, "commitment"));
         let mine = self.owned(session).map(work);
@@ -32,7 +38,42 @@ impl State {
     }
 
     /// Why `session` may not stop yet. `None` when it may.
-    pub fn stop_reason(&self, session: &str) -> Option<String> {
+    pub fn stop_reason(&self, session: &str, settings: &Settings) -> Option<String> {
+        self.unfinished(session).or_else(|| self.idle_commander(session, settings.slots))
+    }
+
+    /// Where the work stands, for the commander.
+    pub fn status(&self, slots: usize) -> String {
+        let progress = self.progress();
+        let mut parts = vec![format!(
+            "{} of {} done, {} of {slots} slots free",
+            progress.done,
+            progress.total,
+            self.free_slots(slots)
+        )];
+        let started = self.started().map(|(w, session)| format!("{} ({session})", work(w)));
+        parts.extend(section("Started", started, "work"));
+        parts.extend(section("Ready", self.ready().map(work), "work"));
+        let open = self.unanswered().into_iter().map(question);
+        parts.extend(section("Questions for the user", open, "question"));
+        parts.join("\n")
+    }
+
+    /// A commander may wait for workers or for the user, but not leave ready work and free slots.
+    fn idle_commander(&self, session: &str, slots: usize) -> Option<String> {
+        let idle = self.commander.as_deref() == Some(session)
+            && self.free_slots(slots) > 0
+            && self.ready().next().is_some();
+        idle.then(|| {
+            format!(
+                "You lead this project and ready work has a free slot.\n{}\nStart it, or run `hive \
+                 orchestrate stop` if the user wants to end here.",
+                self.status(slots)
+            )
+        })
+    }
+
+    fn unfinished(&self, session: &str) -> Option<String> {
         let due = self.binding(Some(session)).into_iter();
         let due = due.filter(|c| c.trigger == Trigger::BeforeStop).map(commitment);
         let started = self.owned(session).filter(|w| self.waits_for(w).is_empty()).map(work);
@@ -48,9 +89,7 @@ impl State {
     }
 
     fn owned(&self, session: &str) -> impl Iterator<Item = &Work> {
-        self.work
-            .iter()
-            .filter(move |w| matches!(&w.status, WorkStatus::Started(owner) if owner == session))
+        self.started().filter(move |(_, owner)| *owner == session).map(|(work, _)| work)
     }
 }
 

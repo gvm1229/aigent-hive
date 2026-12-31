@@ -8,11 +8,11 @@ fn session(id: &str) -> Scope {
 fn only_unmet_work_holds_a_stop() {
     let mut state = State::default();
     state.commit("Answer briefly", Scope::Project, Trigger::Always, None).unwrap();
-    assert!(state.stop_reason("s").is_none());
+    assert!(state.stop_reason("s", &Settings::default()).is_none());
     let id = state.commit("Run the tests", Scope::Project, Trigger::BeforeStop, None).unwrap();
-    assert!(state.stop_reason("s").unwrap().contains("Run the tests"));
+    assert!(state.stop_reason("s", &Settings::default()).unwrap().contains("Run the tests"));
     state.close(id, Status::Done).unwrap();
-    assert!(state.stop_reason("s").is_none());
+    assert!(state.stop_reason("s", &Settings::default()).is_none());
     assert!(state.briefing("s", &Settings::default()).contains("Answer briefly"));
 }
 
@@ -36,5 +36,8 @@ fn a_session_instruction_binds_that_session_and_outranks_the_project() {
     let seen = |id| state.binding(Some(id)).iter().map(|c| c.text.clone()).collect::<Vec<_>>();
     assert_eq!(seen("a"), ["Mine", "Newer", "Older"]);
     assert_eq!(seen("b"), ["Newer", "Older"]);
-    assert!(state.stop_reason("a").is_some() && state.stop_reason("b").is_none());
+    assert!(
+        state.stop_reason("a", &Settings::default()).is_some()
+            && state.stop_reason("b", &Settings::default()).is_none()
+    );
 }

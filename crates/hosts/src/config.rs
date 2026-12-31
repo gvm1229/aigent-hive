@@ -1,35 +1,68 @@
 use serde_json::{Map, Value, json};
 
-use crate::manifest::{Event, Host, fill};
+use crate::manifest::{Event, Host, Source, fill};
 
 /// Returns `text`, a host's hook file, with Hive's hooks in it.
 ///
 /// Everything else in the file stays. A hook that is already there is replaced in place,
-/// because a host may tie the user's approval to the position.
+/// because a host may tie the user's approval to the position. A status line of the user's
+/// own is kept, and then Hive does not learn the usage from it.
 pub fn install(host: &Host, text: &str, program: &str, windows: bool) -> Result<String, String> {
     if program.contains(['"', '$', '`', '%']) {
         return Err(format!("the path {program} has a character that is not safe in a hook"));
     }
-    edit(host, text, |event, entries| {
+    let prefix = if windows { host.config.windows_prefix.as_str() } else { "" };
+    let shell = |arguments: &[&str]| format!("{prefix}\"{program}\" {}", arguments.join(" "));
+    let text = edit(host, text, |event, entries| {
         let arguments = ["hook", &host.name, event.name()];
-        let prefix = if windows { host.config.windows_prefix.as_str() } else { "" };
-        let shell = format!("{prefix}\"{program}\" {}", arguments.join(" "));
         let values = [
             ("$PROGRAM", json!(program)),
             ("$ARGUMENTS", json!(arguments)),
-            ("$SHELL", json!(shell)),
+            ("$SHELL", json!(shell(&arguments))),
         ];
         let entry = fill(&host.hook(event).entry, &values);
         match entries.iter().position(|e| is_hives(host, event, e)) {
             Some(index) => entries[index] = entry,
             None => entries.push(entry),
         }
+    })?;
+    status_line(host, &text, |old, entry| {
+        let mine = old.is_none_or(|old| is_hives_status_line(host, old));
+        mine.then(|| fill(entry, &[("$SHELL", json!(shell(&["status-line", &host.name])))]))
+            .or(old.cloned())
     })
 }
 
 /// Returns `text` without Hive's hooks.
 pub fn uninstall(host: &Host, text: &str) -> Result<String, String> {
-    edit(host, text, |event, entries| entries.retain(|e| !is_hives(host, event, e)))
+    let text = edit(host, text, |event, entries| entries.retain(|e| !is_hives(host, event, e)))?;
+    status_line(host, &text, |old, _| old.filter(|old| !is_hives_status_line(host, old)).cloned())
+}
+
+/// Sets or removes the status line of a host that reports its limits there.
+fn status_line(
+    host: &Host,
+    text: &str,
+    change: impl FnOnce(Option<&Value>, &str) -> Option<Value>,
+) -> Result<String, String> {
+    let Some(Source::StatusLine { key, entry }) = &host.usage_source else {
+        return Ok(text.to_owned());
+    };
+    let mut file: Map<String, Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    match change(file.get(key), entry) {
+        Some(value) => file.insert(key.clone(), value),
+        None => file.shift_remove(key),
+    };
+    print(&file)
+}
+
+fn is_hives_status_line(host: &Host, entry: &Value) -> bool {
+    let command = entry.get("command").and_then(Value::as_str).unwrap_or("");
+    command.ends_with(&format!(" status-line {}", host.name))
+}
+
+fn print(file: &Map<String, Value>) -> Result<String, String> {
+    Ok(serde_json::to_string_pretty(file).map_err(|e| e.to_string())? + "\n")
 }
 
 /// Checks that `text` has Hive's hooks for this program and that they can run.
@@ -70,8 +103,7 @@ fn edit(
     if events.is_empty() {
         file.shift_remove(key);
     }
-    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
-    Ok(text + "\n")
+    print(&file)
 }
 
 /// True for an entry that runs this hook and nothing else.

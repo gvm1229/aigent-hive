@@ -6,6 +6,8 @@ use crate::{Commitment, Question, Work};
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    /// The session that leads the others, if one does.
+    pub commander: Option<String>,
     pub commitments: Vec<Commitment>,
     pub work: Vec<Work>,
     pub questions: Vec<Question>,

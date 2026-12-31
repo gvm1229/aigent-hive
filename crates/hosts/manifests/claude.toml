@@ -1,6 +1,9 @@
 name = "claude"
 title = "Claude Code"
-gaps = ["Cloud sessions do not read the hooks in your home folder."]
+gaps = [
+  "Cloud sessions do not read the hooks in your home folder.",
+  "Usage is only known from terminal sessions, through the status line.",
+]
 
 [config]
 folder = ".claude"
@@ -14,6 +17,20 @@ off_switch = "disableAllHooks"
 session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
+
+[usage_source.status_line]
+key = "statusLine"
+entry = '{"type":"command","command":"$SHELL"}'
+
+[[usage_windows]]
+name = "5 hours"
+used = "/rate_limits/five_hour/used_percentage"
+resets_at = "/rate_limits/five_hour/resets_at"
+
+[[usage_windows]]
+name = "7 days"
+used = "/rate_limits/seven_day/used_percentage"
+resets_at = "/rate_limits/seven_day/resets_at"
 
 [events.session-start]
 key = "SessionStart"

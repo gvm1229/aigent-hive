@@ -7,9 +7,10 @@ mod setup;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fmt::Write};
 
-use args::{Command, Commitment, LanguageName, Question, Settings, Work};
+use args::{Command, Commitment, LanguageName, Model, Orchestrate, Question, Settings, Work};
 use clap::Parser;
 use hive_core::{Ask, Language, Outcome, Scope, State, Status, Store, Trigger, WorkStatus};
 
@@ -28,6 +29,10 @@ fn run(command: Command) -> Result<(), String> {
         Command::Commitment(command) => commitment(&here()?, command),
         Command::Work(command) => work(&here()?, command),
         Command::Question(command) => question(&here()?, command),
+        Command::Orchestrate(command) => orchestrate(&here()?, command),
+        Command::Model(command) => model(command),
+        Command::Usage => hook::usage(),
+        Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
         Command::Install => setup::install(),
         Command::Uninstall => setup::uninstall(),
@@ -64,12 +69,65 @@ fn work(store: &Store, command: Work) -> Result<(), String> {
             println!("w{}", store.update(|state| state.add_work(&title, needs))?);
         }
         Work::List => print!("{}", work_list(&store.read()?)),
-        Work::Start { id, session } => store.update(|state| state.start_work(id, &session))?,
+        Work::Start { id, session } => {
+            let slots = hive_core::Settings::read(&hive_home()?)?.slots;
+            store.update(|state| state.start_work(id, &session, slots))?;
+        }
         Work::Release { id } => store.update(|state| state.release_work(id))?,
         Work::Done { id } => store.update(|state| state.finish_work(id, false))?,
         Work::Drop { id } => store.update(|state| state.finish_work(id, true))?,
     }
     Ok(())
+}
+
+fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
+    let commander = match command {
+        Orchestrate::Start { session } => Some(session),
+        Orchestrate::Stop => None,
+        Orchestrate::Status => {
+            let slots = hive_core::Settings::read(&hive_home()?)?.slots;
+            println!("{}", store.read()?.status(slots));
+            return Ok(());
+        }
+    };
+    store.update(|state| {
+        if let (Some(old), Some(new)) = (&state.commander, &commander)
+            && old != new
+        {
+            return Err(format!(
+                "session {old} leads this project; run `hive orchestrate stop` first"
+            ));
+        }
+        state.commander = commander;
+        Ok(())
+    })
+}
+
+fn model(command: Model) -> Result<(), String> {
+    let home = hive_home()?;
+    let mut settings = hive_core::Settings::read(&home)?;
+    match command {
+        Model::List => {
+            for (kind, hosts) in &settings.models {
+                for (host, model) in hosts {
+                    println!("{kind} {host} {model}");
+                }
+            }
+            return Ok(());
+        }
+        Model::Set { kind, host, model } => {
+            hive_hosts::find(&host)?;
+            settings.models.entry(kind).or_default().insert(host, model);
+        }
+        Model::Clear { kind, host } => {
+            let hosts = settings.models.get_mut(&kind);
+            hosts
+                .and_then(|h| h.remove(&host))
+                .ok_or_else(|| format!("no choice for {kind} {host}"))?;
+            settings.models.retain(|_, hosts| !hosts.is_empty());
+        }
+    }
+    settings.write(&home)
 }
 
 fn work_list(state: &State) -> String {
@@ -135,6 +193,7 @@ fn settings(command: Settings) -> Result<(), String> {
                 Language::Ko => "ko",
             });
             println!("language: {language}");
+            println!("slots: {}", settings.slots);
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -144,6 +203,8 @@ fn settings(command: Settings) -> Result<(), String> {
                 LanguageName::Ko => Language::Ko,
             });
         }
+        Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
+        Settings::Slots { slots } => settings.slots = slots.into(),
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         }
@@ -170,4 +231,8 @@ fn hive_home() -> Result<PathBuf, String> {
 
 fn home() -> Result<PathBuf, String> {
     env::home_dir().ok_or_else(|| "cannot find your home folder".to_owned())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

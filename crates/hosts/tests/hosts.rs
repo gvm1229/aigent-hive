@@ -112,3 +112,14 @@ fn an_environment_variable_moves_the_host_folder() {
         claude.folder(home, |name| (name == "CLAUDE_CONFIG_DIR").then(|| OsString::from("/x")));
     assert_eq!(claude.hooks_file(&moved), Path::new("/x/settings.json"));
 }
+
+#[test]
+fn a_status_line_of_the_users_own_is_kept() {
+    let claude = find("claude").unwrap();
+    let mine = r#"{"statusLine": {"type": "command", "command": "mine"}}"#;
+    let installed = install(&claude, mine, "/opt/hive", false).unwrap();
+    assert_eq!(parse(&installed)["statusLine"]["command"], "mine");
+    assert_eq!(parse(&uninstall(&claude, &installed).unwrap()), parse(mine));
+    let installed = install(&claude, "", "/opt/hive", false).unwrap();
+    assert_eq!(parse(&installed)["statusLine"]["command"], "\"/opt/hive\" status-line claude");
+}
