@@ -1,0 +1,166 @@
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+const MANIFESTS: [&str; 3] = [
+    include_str!("../manifests/claude.toml"),
+    include_str!("../manifests/codex.toml"),
+    include_str!("../manifests/antigravity.toml"),
+];
+
+/// A moment at which a host calls Hive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Event {
+    SessionStart,
+    Stop,
+}
+
+impl Event {
+    pub const ALL: [Self; 2] = [Self::SessionStart, Self::Stop];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SessionStart => "session-start",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// One host, as its manifest describes it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    pub name: String,
+    pub title: String,
+    /// What this host cannot do, in words for the user.
+    pub gaps: Vec<String>,
+    pub(crate) config: Config,
+    input: Input,
+    pub(crate) events: BTreeMap<Event, Hook>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Config {
+    /// Relative to the user's home folder.
+    folder: String,
+    /// An environment variable that replaces the whole folder.
+    folder_variable: Option<String>,
+    file: String,
+    /// The key in the file that holds the events.
+    pub events_at: String,
+    /// Put before a quoted program in a shell command on Windows.
+    #[serde(default)]
+    pub windows_prefix: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    folder: String,
+    already_continued: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Hook {
+    /// The host's own name for the event.
+    pub key: String,
+    /// The JSON to add to the host's configuration.
+    pub entry: String,
+    /// The JSON that carries text back to the host.
+    reply: String,
+    /// Input values that must match, or Hive stays silent.
+    #[serde(default)]
+    only_if: BTreeMap<String, String>,
+}
+
+/// What a host said when it called.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    pub folder: PathBuf,
+    /// False when Hive must not hold the agent back: it already did in this turn,
+    /// or the turn ended for a reason the agent cannot act on.
+    pub may_hold: bool,
+}
+
+pub fn all() -> Vec<Host> {
+    MANIFESTS.iter().map(|text| toml::from_str(text).expect("built-in manifest")).collect()
+}
+
+pub fn find(name: &str) -> Result<Host, String> {
+    let mut hosts = all();
+    let names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
+    let index = names.iter().position(|n| n == name);
+    index
+        .map(|i| hosts.swap_remove(i))
+        .ok_or_else(|| format!("unknown host {name}; use {}", names.join(", ")))
+}
+
+impl Host {
+    /// The host's own folder. `variable` reads the environment.
+    pub fn folder(&self, home: &Path, variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+        let replaced = self.config.folder_variable.as_deref().and_then(variable);
+        match replaced.filter(|value| !value.is_empty()) {
+            Some(folder) => folder.into(),
+            None => home.join(&self.config.folder),
+        }
+    }
+
+    /// The file in `folder` that holds the hooks.
+    pub fn hooks_file(&self, folder: &Path) -> PathBuf {
+        folder.join(&self.config.file)
+    }
+
+    /// Reads what the host sent. A missing field is an error, so a changed format is noticed.
+    pub fn request(&self, event: Event, input: &str) -> Result<Request, String> {
+        let input: Map<String, Value> = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("{} sent invalid JSON: {e}", self.title))?;
+        let missing = |field: &str| format!("{} did not send `{field}`", self.title);
+
+        let folder = &self.input.folder;
+        let folder = input.get(folder).and_then(Value::as_str).ok_or_else(|| missing(folder))?;
+        let mut may_hold = true;
+        if event == Event::Stop {
+            let field = &self.input.already_continued;
+            may_hold = !input.get(field).and_then(Value::as_bool).ok_or_else(|| missing(field))?;
+        }
+        for (field, wanted) in &self.hook(event).only_if {
+            let found = input.get(field).and_then(Value::as_str).ok_or_else(|| missing(field))?;
+            may_hold &= found == wanted;
+        }
+        Ok(Request { folder: folder.into(), may_hold })
+    }
+
+    /// The reply that shows `text` to the agent: context at the start, a reason to go on at a stop.
+    pub fn reply(&self, event: Event, text: &str) -> String {
+        fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]).to_string()
+    }
+
+    pub(crate) fn hook(&self, event: Event) -> &Hook {
+        self.events.get(&event).expect("every manifest covers every event")
+    }
+}
+
+/// Parses a JSON template and replaces whole string values.
+pub(crate) fn fill(template: &str, values: &[(&str, Value)]) -> Value {
+    fn visit(value: &mut Value, values: &[(&str, Value)]) {
+        match value {
+            Value::String(text) => {
+                if let Some((_, new)) = values.iter().find(|(name, _)| name == text) {
+                    *value = new.clone();
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| visit(item, values)),
+            Value::Object(fields) => fields.values_mut().for_each(|item| visit(item, values)),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::from_str(template).expect("built-in template");
+    visit(&mut value, values);
+    value
+}

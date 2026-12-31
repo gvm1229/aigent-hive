@@ -1,0 +1,24 @@
+name = "antigravity"
+title = "Antigravity"
+gaps = ["The documentation does not say that session-start hooks run again after a compaction."]
+
+[config]
+folder = ".gemini/config"
+file = "hooks.json"
+events_at = "hive"
+
+[input]
+folder = "cwd"
+already_continued = "continuationActive"
+
+[events.session-start]
+key = "SessionStart"
+entry = '{"type":"command","command":"$SHELL","timeout":10}'
+reply = '{"injectSteps":[{"systemMessage":{"systemMessage":"$TEXT"}}]}'
+
+[events.stop]
+key = "Stop"
+entry = '{"type":"command","command":"$SHELL","timeout":10}'
+reply = '{"decision":"continue","reason":"$TEXT"}'
+# Other reasons are errors, limits and user cancels, which must be allowed to end the turn.
+only_if = { terminationReason = "NO_TOOL_CALL" }

@@ -27,9 +27,13 @@ shared_paths = [
 lines = 5000
 may_use = []
 
+[crates.hive-hosts]
+lines = 3000
+may_use = []
+
 [crates.hive]
 lines = 3000
-may_use = ["hive-core"]
+may_use = ["hive-core", "hive-hosts"]
 
 [crates.xtask]
 lines = 1500

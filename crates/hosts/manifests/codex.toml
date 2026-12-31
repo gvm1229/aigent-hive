@@ -1,0 +1,28 @@
+name = "codex"
+title = "Codex"
+gaps = [
+  "Codex skips new or changed hooks until you approve them with /hooks.",
+  "Cloud tasks do not run local hooks.",
+]
+
+[config]
+folder = ".codex"
+folder_variable = "CODEX_HOME"
+file = "hooks.json"
+events_at = "hooks"
+# Codex runs hooks in PowerShell on Windows, where a quoted program needs the call operator.
+windows_prefix = "& "
+
+[input]
+folder = "cwd"
+already_continued = "stop_hook_active"
+
+[events.session-start]
+key = "SessionStart"
+entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
+
+[events.stop]
+key = "Stop"
+entry = '{"hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"decision":"block","reason":"$TEXT"}'
