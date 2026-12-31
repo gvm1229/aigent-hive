@@ -1,5 +1,6 @@
 //! Repository tooling. `cargo xtask check` is what CI and people run.
 
+pub mod package;
 pub mod structure;
 
 use std::path::Path;
