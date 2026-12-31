@@ -1,0 +1,158 @@
+# npm trusts this file name and the environment `release-publication`. Renaming either stops publishing.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in Cargo.toml, typed again as a check
+        required: true
+        type: string
+      publish:
+        description: Publish to npm and GitHub. Off builds and tests only
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The version matches the source and is a numbered test
+        run: |
+          test "$(cargo xtask version)" = "$VERSION"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]; then
+            echo "Only numbered tests ship from here. Stable needs the maintainer's approval." >&2
+            exit 1
+          fi
+
+  build:
+    needs: plan
+    strategy:
+      matrix:
+        include:
+          - { platform: darwin-arm64, os: macos-15, target: aarch64-apple-darwin }
+          - { platform: darwin-x64, os: macos-15-intel, target: x86_64-apple-darwin }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { platform: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { platform: win32-x64, os: windows-2025, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --package hive --release --locked --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: ${{ matrix.platform == 'win32-x64' && '-Ctarget-feature=+crt-static' || '' }}
+      - name: Test the program that will ship
+        run: |
+          program="target/${{ matrix.target }}/release/hive"
+          if [ "$RUNNER_OS" = Windows ]; then program="$program.exe"; fi
+          test "$("$program" --version)" = "hive $VERSION"
+          mkdir programs && cp "$program" programs/
+          HIVE_TEST_PROGRAM="$PWD/$program" cargo test --package hive --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.platform }}
+          path: programs/
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*
+          path: download
+      - name: Pack
+        run: |
+          mkdir programs tarballs
+          for folder in download/program-*; do mv "$folder" "programs/${folder#download/program-}"; done
+          cargo xtask package programs npm
+          for folder in npm/*; do npm pack "./$folder" --pack-destination tarballs; done
+          cd tarballs && sha256sum *.tgz > SHA256SUMS && cat SHA256SUMS
+      - name: Install the packed files and run them
+        run: |
+          npm install --global --prefix "$PWD/try" \
+            "tarballs/aigent-hive-$VERSION.tgz" "tarballs/aigent-hive-linux-x64-$VERSION.tgz"
+          test "$(try/bin/hive --version)" = "hive $VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarballs
+          path: tarballs/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-24.04
+    environment:
+      name: release-publication
+      deployment: false
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarballs
+          path: tarballs
+      - name: Publish the tested files, platform packages first
+        run: |
+          cd tarballs && sha256sum --check SHA256SUMS
+          for file in $(ls aigent-hive-*-"$VERSION".tgz) "aigent-hive-$VERSION.tgz"; do
+            name=$(tar -xzOf "$file" package/package.json | jq -r .name)
+            # A second run after a partial failure continues where the first one stopped.
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then echo "$name is already there"; continue; fi
+            npm publish "./$file" --access public --provenance --tag test
+          done
+      - name: Create the GitHub release and its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" tarballs/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Aigent Hive $VERSION" --generate-notes
+
+  accept:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install from npm as a user would
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            npm install --global "aigent-hive@$VERSION" && break
+            test "$attempt" -lt 6 && sleep 20
+          done
+          test "$(hive --version)" = "hive $VERSION"

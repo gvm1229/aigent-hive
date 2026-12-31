@@ -1,17 +1,21 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use xtask::{run, structure};
+use xtask::{output, package, run, structure};
 
-const USAGE: &str = "usage: cargo xtask <check | structure>";
+const USAGE: &str = "usage: cargo xtask <check | structure | version | package PROGRAMS OUT>";
 
 fn main() -> ExitCode {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits inside the repository");
-    let task = std::env::args().nth(1);
-    let result = match task.as_deref() {
-        Some("check") => check(root),
-        Some("structure") => structure::check(root),
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let result = match arguments[..] {
+        ["check"] => check(root),
+        ["structure"] => structure::check(root),
+        ["version"] => version(root).map(|version| println!("{version}")),
+        ["package", programs, out] => version(root)
+            .and_then(|v| package::package(root, &v, Path::new(programs), Path::new(out))),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -30,4 +34,11 @@ fn check(root: &Path) -> Result<(), String> {
     run(root, "cargo", &["shear"])?;
     run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--locked"])?;
     run(root, "cargo", &["test", "--workspace", "--locked", "--quiet"])
+}
+
+/// The product version, as Cargo reads it.
+fn version(root: &Path) -> Result<String, String> {
+    let id = output(root, "cargo", &["pkgid", "--package", "hive"])?;
+    let version = id.trim().rsplit(['#', '@']).next().unwrap_or_default();
+    Ok(version.to_owned())
 }
