@@ -119,15 +119,28 @@ jobs:
         with:
           name: tarballs
           path: tarballs
-      - name: Publish the tested files, platform packages first
+      # npm shows a new version only minutes after it accepts it. A main package that is visible
+      # before its platform packages installs without a program, and npm does not say so.
+      - name: Publish the tested files, the main package after all others are visible
         run: |
           cd tarballs && sha256sum --check SHA256SUMS
-          for file in $(ls aigent-hive-*-"$VERSION".tgz) "aigent-hive-$VERSION.tgz"; do
-            name=$(tar -xzOf "$file" package/package.json | jq -r .name)
+          publish() {
+            local name
+            name=$(tar -xzOf "$1" package/package.json | jq -r .name)
             # A second run after a partial failure continues where the first one stopped.
-            if npm view "$name@$VERSION" version >/dev/null 2>&1; then echo "$name is already there"; continue; fi
-            npm publish "./$file" --access public --provenance --tag test
-          done
+            if visible "$name"; then echo "$name is already there"; return; fi
+            npm publish "./$1" --access public --provenance --tag test
+          }
+          visible() { curl -sf -o /dev/null "https://registry.npmjs.org/${1/\//%2f}/$VERSION"; }
+          wait_for() {
+            for _ in $(seq 60); do if visible "$1"; then echo "$1 is visible"; return; fi; sleep 10; done
+            echo "$1 is not visible after 10 minutes" >&2; return 1
+          }
+          platforms=(darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64)
+          for platform in "${platforms[@]}"; do publish "aigent-hive-$platform-$VERSION.tgz"; done
+          for platform in "${platforms[@]}"; do wait_for "@aigent-hive/$platform"; done
+          publish "aigent-hive-$VERSION.tgz"
+          wait_for aigent-hive
       - name: Create the GitHub release and its tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,8 +164,8 @@ jobs:
           node-version: 24
       - name: Install from npm as a user would
         run: |
-          for attempt in 1 2 3 4 5 6; do
-            npm install --global "aigent-hive@$VERSION" && break
-            test "$attempt" -lt 6 && sleep 20
+          for attempt in $(seq 10); do
+            npm install --global --prefer-online "aigent-hive@$VERSION" && break
+            test "$attempt" -lt 10 && sleep 30
           done
           test "$(hive --version)" = "hive $VERSION"
