@@ -1,9 +1,19 @@
-//! What is true and what is forbidden: commitments, and the one store every session shares.
+//! What is true and what is forbidden: the user's instructions, the work and the open
+//! questions of a project, in one store that every session shares.
 
+mod briefing;
 mod commitment;
 mod project;
+mod question;
+mod settings;
+mod state;
 mod store;
+mod work;
 
-pub use commitment::{Commitment, State, Status, Trigger};
+pub use commitment::{Commitment, Scope, Status, Trigger};
 pub use project::project_root;
+pub use question::{Ask, Outcome, Question};
+pub use settings::{Language, Settings};
+pub use state::State;
 pub use store::Store;
+pub use work::{Progress, Work, WorkStatus};

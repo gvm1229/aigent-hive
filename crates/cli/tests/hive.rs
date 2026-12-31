@@ -1,4 +1,4 @@
-//! One commitment, from the user to all three hosts, through the real binary.
+//! What a user and a host can observe, through the real binary.
 
 use std::fs;
 use std::io::Write;
@@ -48,6 +48,8 @@ impl Computer {
     /// What a host would send from inside the project.
     fn call(&self, host: &str, event: &str, continued: bool) -> String {
         let input = json!({
+            "session_id": "s1",
+            "conversationId": "s1",
             "cwd": self.project.path(),
             "stop_hook_active": continued,
             "continuationActive": continued,
@@ -63,7 +65,7 @@ const HOSTS: [&str; 3] = ["claude", "codex", "antigravity"];
 fn a_commitment_is_shown_at_the_start_and_holds_a_stop_until_done() {
     let computer = Computer::new();
     for host in HOSTS {
-        assert_eq!(computer.call(host, "session-start", false), "");
+        assert!(!computer.call(host, "session-start", false).contains("테스트를 돌린다"));
         assert_eq!(computer.call(host, "stop", false), "");
     }
     let id = computer.ok(&["commitment", "add", "테스트를 돌린다", "--before-stop"], "");
@@ -108,4 +110,33 @@ fn install_adds_hooks_to_the_hosts_that_exist_and_uninstall_removes_them() {
 
     computer.ok(&["uninstall"], "");
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn an_agent_may_stop_when_only_the_user_can_unblock_its_work() {
+    let computer = Computer::new();
+    computer.ok(&["work", "add", "Pick a database"], "");
+    computer.ok(&["work", "add", "Write docs", "--needs", "w1"], "");
+    computer.ok(&["work", "start", "w1", "--session", "s1"], "");
+    assert!(computer.call("claude", "stop", false).contains("Pick a database"));
+    let ask = ["question", "ask", "Which one?", "--option", "A", "--option", "B", "--holds", "w1"];
+    assert!(computer.ok(&ask, "").contains("Holds w1"));
+    assert_eq!(computer.call("claude", "stop", false), "");
+    let list = computer.ok(&["work", "list"], "");
+    assert!(list.contains("0 of 2 done") && list.contains("w2 [waits for w1]"), "{list}");
+    computer.ok(&["question", "answer", "q1", "A"], "");
+    computer.ok(&["work", "done", "w1"], "");
+    assert!(computer.ok(&["work", "list"], "").contains("w2 [ready]"));
+    assert!(!computer.hive(&["work", "done", "c1"], "").status.success());
+}
+
+#[test]
+fn settings_reach_every_session() {
+    let computer = Computer::new();
+    computer.ok(&["settings", "language", "ko"], "");
+    computer.ok(&["settings", "persona", "짧게 말한다"], "");
+    for host in HOSTS {
+        let briefing = computer.call(host, "session-start", false);
+        assert!(briefing.contains("in Korean") && briefing.contains("짧게 말한다"));
+    }
 }

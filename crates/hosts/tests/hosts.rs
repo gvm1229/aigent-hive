@@ -30,7 +30,7 @@ fn an_agent_is_held_once_per_turn() {
     ] {
         let host = find(host).unwrap();
         let hold = |active: bool, reason: &str| {
-            let input = json!({"cwd": "/p", field: active, "terminationReason": reason});
+            let input = json!({"session_id": "s", "conversationId": "s", "cwd": "/p", field: active, "terminationReason": reason});
             host.request(Event::Stop, &input.to_string()).unwrap().may_hold
         };
         assert!(hold(false, "NO_TOOL_CALL"));
@@ -42,8 +42,11 @@ fn an_agent_is_held_once_per_turn() {
 #[test]
 fn a_changed_host_format_is_an_error() {
     for host in all() {
-        assert!(host.request(Event::SessionStart, "{}").unwrap_err().contains("cwd"));
-        assert!(host.request(Event::Stop, r#"{"cwd":"/p"}"#).is_err());
+        assert!(host.request(Event::SessionStart, "{}").unwrap_err().contains("did not send"));
+        assert!(
+            host.request(Event::Stop, r#"{"session_id":"s","conversationId":"s","cwd":"/p"}"#)
+                .is_err()
+        );
         assert!(host.request(Event::Stop, "").is_err());
     }
 }

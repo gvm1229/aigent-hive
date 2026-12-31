@@ -14,6 +14,7 @@ events_at = "hooks"
 windows_prefix = "& "
 
 [input]
+session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
 

@@ -1,0 +1,73 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const SCHEMA: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Language {
+    En,
+    Ko,
+}
+
+/// The user's choices, the same in every project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    schema: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
+    /// How agents should talk, in the user's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { schema: SCHEMA, language: None, persona: None }
+    }
+}
+
+impl Settings {
+    pub fn path(home: &Path) -> PathBuf {
+        home.join("settings.toml")
+    }
+
+    /// Reads the settings under Hive's own folder `home`. No file means the defaults.
+    pub fn read(home: &Path) -> Result<Self, String> {
+        let path = Self::path(home);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let settings = Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(settings)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Header {
+            schema: u32,
+        }
+        // The schema is checked first, so a newer file gives that reason and not a field error.
+        let Header { schema } = toml::from_str(text).map_err(|e| e.to_string())?;
+        if schema != SCHEMA {
+            return Err(format!("schema {schema}, this Hive reads schema {SCHEMA}"));
+        }
+        toml::from_str(text).map_err(|e| e.to_string())
+    }
+
+    pub fn write(&self, home: &Path) -> Result<(), String> {
+        let path = Self::path(home);
+        let at = |error: io::Error| format!("{}: {error}", path.display());
+        fs::create_dir_all(home).map_err(at)?;
+        let text = toml::to_string(self).map_err(|e| e.to_string())?;
+        let next = home.join("settings.toml.next");
+        fs::write(&next, text).map_err(at)?;
+        fs::rename(&next, &path).map_err(at)
+    }
+}
