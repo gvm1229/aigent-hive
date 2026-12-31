@@ -7,6 +7,8 @@ folder = ".claude"
 folder_variable = "CLAUDE_CONFIG_DIR"
 file = "settings.json"
 events_at = "hooks"
+skills = { in_folder = "skills" }
+off_switch = "disableAllHooks"
 
 [input]
 session = "session_id"

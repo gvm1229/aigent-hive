@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 hive-core = { path = "crates/core" }
 hive-hosts = { path = "crates/hosts" }
+hive-setup = { path = "crates/setup" }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }

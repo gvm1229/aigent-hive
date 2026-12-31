@@ -4,5 +4,5 @@
 mod config;
 mod manifest;
 
-pub use config::{install, uninstall};
+pub use config::{install, uninstall, verify};
 pub use manifest::{Event, Host, Request, all, find};

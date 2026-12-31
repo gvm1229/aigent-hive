@@ -32,6 +32,18 @@ pub fn uninstall(host: &Host, text: &str) -> Result<String, String> {
     edit(host, text, |event, entries| entries.retain(|e| !is_hives(host, event, e)))
 }
 
+/// Checks that `text` has Hive's hooks for this program and that they can run.
+pub fn verify(host: &Host, text: &str, program: &str, windows: bool) -> Result<(), String> {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).ok();
+    let wanted = install(host, text, program, windows)?;
+    if parse(text.trim_start_matches('\u{feff}')) != parse(&wanted) {
+        return Err("Hive's hooks are missing or old; run `hive install`".to_owned());
+    }
+    let off = host.config.off_switch.as_deref();
+    let off = off.filter(|key| parse(&wanted).is_some_and(|file| file[*key] == true));
+    off.map_or(Ok(()), |key| Err(format!("`{key}` is on, so no hook runs")))
+}
+
 fn edit(
     host: &Host,
     text: &str,

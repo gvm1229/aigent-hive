@@ -1,0 +1,38 @@
+---
+name: hive-migrate
+description: Move from an old Aigent Hive (0.17.0-test.39 or earlier) to the new one, keeping the user's settings, knowledge and standing instructions. Use when `hive doctor` reports an old Hive or the user asks to migrate or import.
+---
+
+# Move from an old Hive
+
+You read the old install and write one file. `hive import` does every step that changes something, and moves old files to a backup instead of deleting them. Never move, edit or delete old files yourself.
+
+1. Look, without changing anything. Old versions differ, so read what is there:
+   - `~/.hive/config/*.yml`: language, persona, features.
+   - `~/.hive/knowledge/`: Markdown to keep.
+   - Every other entry in `~/.hive`, except `projects` and `settings.toml`, which are new.
+   - Hive's blocks in the user's rule files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` in the home folder and in `~/.claude`, `~/.codex`, `~/.gemini`. A block starts and ends with a marker line that names Hive.
+   - Skills, plugins and agents that Hive wrote in `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`. If you cannot tell whether Hive wrote something, leave it out and tell the user.
+2. Write `hive-import.toml` in the current folder. Leave out what does not apply. Use full paths.
+
+   ```toml
+   schema = 1
+   language = "ko"                      # en or ko
+   persona = "How the user wants agents to talk, in one or two sentences"
+   knowledge = "/home/me/.hive/knowledge"
+   remove = ["/home/me/.hive/config", "/home/me/.hive/knowledge"]
+
+   [[cut]]
+   file = "/home/me/.claude/CLAUDE.md"
+   from = "the whole first line of the block"
+   to = "the whole last line of the block"
+
+   [[commitments]]
+   project = "/home/me/code/app"
+   text = "A standing instruction from the user that still holds"
+   ```
+
+   On Windows, put paths in single quotes: `'C:\Users\me\.hive\config'`.
+3. Run `hive import hive-import.toml`. It checks the file and lists the steps without doing them. Show the list to the user and ask whether to go on.
+4. After a yes, run `hive import hive-import.toml --yes`, then `hive install`.
+5. Run `hive doctor` and fix what it reports. Tell the user where the backup is, what moved over and what you left out.

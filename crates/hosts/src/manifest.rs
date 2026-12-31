@@ -53,9 +53,20 @@ pub(crate) struct Config {
     file: String,
     /// The key in the file that holds the events.
     pub events_at: String,
+    skills: Skills,
+    /// A key that turns every hook off when it is true.
+    pub off_switch: Option<String>,
     /// Put before a quoted program in a shell command on Windows.
     #[serde(default)]
     pub windows_prefix: String,
+}
+
+/// Where the host looks for the user's own skills.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Skills {
+    InFolder(String),
+    InHome(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +127,14 @@ impl Host {
     /// The file in `folder` that holds the hooks.
     pub fn hooks_file(&self, folder: &Path) -> PathBuf {
         folder.join(&self.config.file)
+    }
+
+    /// The folder for the user's own skills. Hosts may share one.
+    pub fn skills_folder(&self, home: &Path, folder: &Path) -> PathBuf {
+        match &self.config.skills {
+            Skills::InFolder(path) => folder.join(path),
+            Skills::InHome(path) => home.join(path),
+        }
     }
 
     /// Reads what the host sent. A missing field is an error, so a changed format is noticed.
