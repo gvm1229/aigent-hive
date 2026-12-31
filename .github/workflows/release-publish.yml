@@ -92,7 +92,7 @@ jobs:
       - name: Install the packed files and run them
         run: |
           npm install --global --prefix "$PWD/try" \
-            "tarballs/aigent-hive-$VERSION.tgz" "tarballs/aigent-hive-linux-x64-$VERSION.tgz"
+            "./tarballs/aigent-hive-$VERSION.tgz" "./tarballs/aigent-hive-linux-x64-$VERSION.tgz"
           test "$(try/bin/hive --version)" = "hive $VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

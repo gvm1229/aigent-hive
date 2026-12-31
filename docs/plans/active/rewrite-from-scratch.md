@@ -104,7 +104,7 @@ Not built:
 
 Enforced by CI from the first commit, blocking:
 
-- **A line budget per crate and in total.** The first release targets about 30k lines of product Rust (a guess, sized in step 2). Raising a budget needs a maintainer decision.
+- **A line budget per crate and in total.** The first release targets at most 20k lines of product Rust (a guess, set in step 2; step 6 ended at 2.3k). Raising a budget needs a maintainer decision.
 - A product file warns at 500 lines and blocks at 1,000.
 - Tests live in `tests/` against the public interface.
 - Crates are split by domain with a dependency-direction check. The CLI crate only parses and routes.
@@ -149,8 +149,8 @@ Steps 1, 5, 6 and 7 are hard to undo and run only on the maintainer's word. A ru
 ## 10. CI, build and release
 
 - **One toolchain.** Tooling is `cargo xtask`. No Python scripts.
-- **Off-the-shelf release.** An existing tool such as cargo-dist builds, checksums and packages. One distribution channel first. Not verified: whether it covers the npm packaging Hive needs. Step 2 checks this.
-- Fast checks on a PR, then a merge queue that tests the merged result once.
+- **Release tool.** npm packaging is a small `cargo xtask` step. cargo-dist 0.34.0 does not support npm trusted publishing, which this repository uses instead of a stored token (checked in step 2). One distribution channel first: npm.
+- Fast checks on a PR. `develop` requires them on an up-to-date branch, so each PR is tested on the merged result. A merge queue is not possible: GitHub offers it only to repositories owned by an organization (maintainer decision, 2026-12-31).
 - One release workflow: build once, test those bytes, publish. Cut from a pinned commit.
 - The everyday feedback loop is a local or CI build installed on the PC. Numbered public tests are milestones.
 - Tests are behaviour tests against the real binary, plus host contract tests. No test reads source text, docs wording or plan state.
@@ -168,7 +168,7 @@ Steps 1, 5, 6 and 7 are hard to undo and run only on the maintainer's word. A ru
 ## 12. Order
 
 1. Freeze scope and the old code. No stable release from it. Close the OV170 list. Collapse the branches into `legacy` (section 8, branch layout).
-2. New `main` and `develop`, crate layout, budgets and checks, `cargo xtask`, CI, merge queue and the release tool. Size the line budget.
+2. New `main` and `develop`, crate layout, budgets and checks, `cargo xtask`, CI and the release workflow. Size the line budget.
 3. **Thin slice on three hosts.** One commitment is stored, injected at session start and enforced at stop, on Claude Code, Codex and Antigravity, and shipped through the new pipeline. This tests hook capability, the largest unknown.
 4. Widen the core model: work items, question queue, intent store, settings schema.
 5. Install, doctor, import and the agent migration skill.
@@ -191,7 +191,7 @@ All 39 rows of `docs/state/BACKLOG.md` on develop, mapped from their one-line te
 | Merge judge and inbox receipt checks | Not built (section 6) |
 | Remove `authorize` | Not built (section 6) |
 | Changelog fragment per PR | Release notes from merged PRs |
-| Full test before merge, batch PRs | Merge queue |
+| Full test before merge, batch PRs | Required checks on an up-to-date branch |
 | Update sample test as gate, drop version matrix | Clean install removes the matrix |
 | Old-version pty check (0.9.0, 0.9.4), nightly update matrix check | Dropped with clean install |
 | Split old-version data from product code | Not carried over |
@@ -223,7 +223,7 @@ Old proof is void on new code. Each becomes an automated acceptance test where a
 ## 14. Risks and unknowns
 
 - The keep list cuts features some users may rely on, chiefly vector search and cloud sync. Their data stays importable as Markdown.
-- The 30k line budget is a guess until step 2.
+- The 20k line budget is a guess.
 - Hook capability differs per host. Step 3 exists to find out early.
 - Cause labels for the 57 corrections are one reviewer's judgment.
 - The throughput comparison's last two periods are 2 to 3 days and overlap a CI change.
