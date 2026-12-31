@@ -134,3 +134,30 @@ fn settings_reach_every_session() {
         assert!(briefing.contains("in Korean") && briefing.contains("짧게 말한다"));
     }
 }
+
+#[test]
+fn a_commander_leads_through_the_commands() {
+    let computer = Computer::new();
+    computer.ok(&["orchestrate", "start", "--session", "s1"], "");
+    assert!(!computer.hive(&["orchestrate", "start", "--session", "s2"], "").status.success());
+    computer.ok(&["work", "add", "Build it"], "");
+    assert!(computer.call("codex", "stop", false).contains("Build it"));
+    computer.ok(&["work", "start", "w1", "--session", "worker"], "");
+    assert_eq!(computer.call("codex", "stop", false), "");
+    assert!(computer.ok(&["orchestrate", "status"], "").contains("2 of 3 slots free"));
+    computer.ok(&["model", "set", "review", "codex", "some-model"], "");
+    assert_eq!(computer.ok(&["model", "list"], "").trim(), "review codex some-model");
+    computer.ok(&["orchestrate", "stop"], "");
+}
+
+#[test]
+fn high_usage_is_a_notice_and_never_a_stop() {
+    let computer = Computer::new();
+    let line = json!({"rate_limits": {
+        "five_hour": {"used_percentage": 96, "resets_at": 99_999_999_999_u64},
+    }});
+    assert_eq!(computer.ok(&["status-line", "claude"], &line.to_string()).trim(), "5 hours 96%");
+    assert!(computer.call("claude", "session-start", false).contains("usage is high: 5 hours 96%"));
+    assert_eq!(computer.call("claude", "stop", false), "");
+    assert!(computer.ok(&["usage"], "").contains("Codex: unknown"));
+}

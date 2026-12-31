@@ -10,6 +10,7 @@ clap.workspace = true
 hive-core.workspace = true
 hive-hosts.workspace = true
 hive-setup.workspace = true
+hive-usage.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

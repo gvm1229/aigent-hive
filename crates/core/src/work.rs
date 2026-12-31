@@ -48,8 +48,9 @@ impl State {
         Ok(id)
     }
 
-    /// Gives ready work to `session`. Two sessions can never both get it.
-    pub fn start_work(&mut self, id: u32, session: &str) -> Result<(), String> {
+    /// Gives ready work to `session` when one of the `slots` is free. Two sessions can never
+    /// both get it.
+    pub fn start_work(&mut self, id: u32, session: &str, slots: usize) -> Result<(), String> {
         let session = text(session, "a session id")?;
         let work = self.work_item(id)?;
         match &work.status {
@@ -62,7 +63,22 @@ impl State {
         if !waits.is_empty() {
             return Err(format!("w{id} waits for {}", waits.join(", ")));
         }
+        if self.free_slots(slots) == 0 {
+            return Err(format!("all {slots} slots are taken; finish or release work first"));
+        }
         self.set_work(id, WorkStatus::Started(session))
+    }
+
+    pub fn free_slots(&self, slots: usize) -> usize {
+        slots.saturating_sub(self.started().count())
+    }
+
+    /// Started work with the session that has it.
+    pub fn started(&self) -> impl Iterator<Item = (&Work, &str)> {
+        self.work.iter().filter_map(|w| match &w.status {
+            WorkStatus::Started(session) => Some((w, session.as_str())),
+            _ => None,
+        })
     }
 
     /// Returns started work to the pool, for example when its session is gone.

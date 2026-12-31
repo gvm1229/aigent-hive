@@ -1,12 +1,11 @@
 //! Commands that set Hive up, shown in words.
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 use hive_setup::{Computer, Finding, Import};
 
-use crate::{hive_home, home};
+use crate::{hive_home, home, now};
 
 pub fn install() -> Result<(), String> {
     hive_setup::install(&computer()?)?;
@@ -62,6 +61,6 @@ fn computer() -> Result<Computer<'static>, String> {
         program: env::current_exe().map_err(|e| e.to_string())?,
         windows: cfg!(windows),
         variable: &|name| env::var_os(name),
-        now: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        now: now(),
     })
 }

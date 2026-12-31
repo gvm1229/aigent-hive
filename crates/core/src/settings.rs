@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,11 +24,27 @@ pub struct Settings {
     /// How agents should talk, in the user's words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// How many pieces of work may be started at the same time.
+    #[serde(default = "default_slots")]
+    pub slots: usize,
+    /// The user's model for a kind of work, then for a host.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn default_slots() -> usize {
+    3
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema: SCHEMA, language: None, persona: None }
+        Self {
+            schema: SCHEMA,
+            language: None,
+            persona: None,
+            slots: default_slots(),
+            models: BTreeMap::new(),
+        }
     }
 }
 

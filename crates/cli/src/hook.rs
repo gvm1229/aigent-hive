@@ -1,33 +1,68 @@
-//! Answers the calls that hosts make.
+//! Answers the calls that hosts make, and shows what they report.
 
+use std::env;
 use std::io::{self, Read};
 
 use hive_core::Settings;
-use hive_hosts::Event;
+use hive_hosts::{Event, Host, Window};
 
 use crate::args::EventName;
-use crate::{hive_home, store};
+use crate::{hive_home, home, now, store};
 
 pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
-    let mut input = String::new();
-    io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
-    let (event, text) = match event {
-        EventName::SessionStart => {
-            let request = host.request(Event::SessionStart, &input)?;
-            let state = store(&request.folder)?.read()?;
-            let settings = Settings::read(&hive_home()?)?;
-            (Event::SessionStart, Some(state.briefing(&request.session, &settings)))
+    let event = match event {
+        EventName::SessionStart => Event::SessionStart,
+        EventName::Stop => Event::Stop,
+    };
+    let request = host.request(event, &input()?)?;
+    let state = store(&request.folder)?.read()?;
+    let settings = Settings::read(&hive_home()?)?;
+    let text = match event {
+        Event::SessionStart => {
+            let mut text = state.briefing(&request.session, &settings);
+            // Usage is extra. When it cannot be read, the rest must still arrive.
+            match windows(&host) {
+                Ok(windows) => {
+                    if let Some(notice) = hive_usage::notice(&host, &windows) {
+                        text = format!("{text}\n\n{notice}");
+                    }
+                }
+                Err(error) => eprintln!("hive: usage: {error}"),
+            }
+            Some(text)
         }
-        EventName::Stop => {
-            let request = host.request(Event::Stop, &input)?;
-            let state = store(&request.folder)?.read()?;
-            let reason = state.stop_reason(&request.session);
-            (Event::Stop, reason.filter(|_| request.may_hold))
-        }
+        Event::Stop => state.stop_reason(&request.session, &settings).filter(|_| request.may_hold),
     };
     if let Some(text) = text {
         println!("{}", host.reply(event, &text));
     }
     Ok(())
+}
+
+pub fn status_line(host: &str) -> Result<(), String> {
+    let host = hive_hosts::find(host)?;
+    println!("{}", hive_usage::record(&hive_home()?, &host, &input()?)?);
+    Ok(())
+}
+
+pub fn usage() -> Result<(), String> {
+    for host in hive_hosts::all() {
+        let windows = windows(&host)?;
+        let text =
+            if windows.is_empty() { "unknown".to_owned() } else { hive_usage::line(&windows) };
+        println!("{}: {text}", host.title);
+    }
+    Ok(())
+}
+
+fn windows(host: &Host) -> Result<Vec<Window>, String> {
+    let folder = host.folder(&home()?, |name| env::var_os(name));
+    hive_usage::read(&hive_home()?, host, &folder, now())
+}
+
+fn input() -> Result<String, String> {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+    Ok(input)
 }

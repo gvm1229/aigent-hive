@@ -16,6 +16,14 @@ pub enum Command {
     /// Decisions that only the user can make
     #[command(subcommand)]
     Question(Question),
+    /// Lead several worker sessions
+    #[command(subcommand)]
+    Orchestrate(Orchestrate),
+    /// Your model for each kind of work
+    #[command(subcommand)]
+    Model(Model),
+    /// Show how much of each subscription is used
+    Usage,
     /// Show or change your settings
     #[command(subcommand)]
     Settings(Settings),
@@ -37,6 +45,9 @@ pub enum Command {
     /// Answer a host's hook. Hosts call this, not people
     #[command(hide = true)]
     Hook { host: String, event: EventName },
+    /// Fill a host's status line. Hosts call this, not people
+    #[command(hide = true)]
+    StatusLine { host: String },
 }
 
 #[derive(Subcommand)]
@@ -134,11 +145,36 @@ pub enum Question {
 }
 
 #[derive(Subcommand)]
+pub enum Orchestrate {
+    /// Make a session the commander of this project
+    Start {
+        #[arg(long)]
+        session: String,
+    },
+    /// Show progress, slots, ready work and open questions
+    Status,
+    /// End the commander's role. Work stays as it is
+    Stop,
+}
+
+#[derive(Subcommand)]
+pub enum Model {
+    /// Show every choice
+    List,
+    /// Choose a model, for example: hive model set review codex gpt-5
+    Set { kind: String, host: String, model: String },
+    /// Forget a choice
+    Clear { kind: String, host: String },
+}
+
+#[derive(Subcommand)]
 pub enum Settings {
     /// Show the settings
     Show,
     /// Set the language agents use with you: en or ko
     Language { language: LanguageName },
+    /// Set how many pieces of work may run at once
+    Slots { slots: u8 },
     /// Say how agents should talk. Empty text clears it
     Persona { text: String },
 }

@@ -1,6 +1,9 @@
 name = "antigravity"
 title = "Antigravity"
-gaps = ["The documentation does not say that session-start hooks run again after a compaction."]
+gaps = [
+  "The documentation does not say that session-start hooks run again after a compaction.",
+  "Hive cannot read usage here yet.",
+]
 
 [config]
 folder = ".gemini/config"

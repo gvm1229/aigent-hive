@@ -19,6 +19,20 @@ session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
 
+# Codex writes its limits into every session log. This format is not documented.
+[usage_source.session_logs]
+logs = "sessions"
+
+[[usage_windows]]
+name = "5 hours"
+used = "/payload/rate_limits/primary/used_percent"
+resets_at = "/payload/rate_limits/primary/resets_at"
+
+[[usage_windows]]
+name = "7 days"
+used = "/payload/rate_limits/secondary/used_percent"
+resets_at = "/payload/rate_limits/secondary/resets_at"
+
 [events.session-start]
 key = "SessionStart"
 entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'

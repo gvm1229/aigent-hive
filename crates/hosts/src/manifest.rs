@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::usage::WindowPaths;
+
 const MANIFESTS: [&str; 3] = [
     include_str!("../manifests/claude.toml"),
     include_str!("../manifests/codex.toml"),
@@ -40,6 +42,10 @@ pub struct Host {
     pub gaps: Vec<String>,
     pub(crate) config: Config,
     input: Input,
+    /// Where this host leaves its limits. `None` when Hive cannot read them.
+    pub usage_source: Option<Source>,
+    #[serde(default)]
+    pub(crate) usage_windows: Vec<WindowPaths>,
     pub(crate) events: BTreeMap<Event, Hook>,
 }
 
@@ -59,6 +65,15 @@ pub(crate) struct Config {
     /// Put before a quoted program in a shell command on Windows.
     #[serde(default)]
     pub windows_prefix: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Source {
+    /// The host sends its limits to a status line command, set under `key` in its hook file.
+    StatusLine { key: String, entry: String },
+    /// The host writes them to `*.jsonl` files under this folder.
+    SessionLogs { logs: String },
 }
 
 /// Where the host looks for the user's own skills.
