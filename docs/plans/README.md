@@ -9,6 +9,7 @@
 | 재정비 할 일 | [`overhaul/README.md`](overhaul/README.md) | 아니요 |
 | 완료·대체 기록 | [`../archive/README.md`](../archive/README.md) | 아니요 |
 | 외부 참고 | [`references.md`](references.md) | 아니요 |
+| Hive 새로 쓰기 계획 초안(유지관리자 결정 대기) | [`hive-rewrite.md`](hive-rewrite.md) | 아니요 |
 | 단위 시험 호스트 격리(0.17.0 기준 밖) | [`unit-test-host-isolation.md`](unit-test-host-isolation.md) | 아니요 |
 | 후속 목록 정비(0.17.0 기준 밖) | [`backlog-refresh.md`](backlog-refresh.md) | 아니요 |
 
