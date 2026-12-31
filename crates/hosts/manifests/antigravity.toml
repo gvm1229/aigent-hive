@@ -6,6 +6,7 @@ gaps = ["The documentation does not say that session-start hooks run again after
 folder = ".gemini/config"
 file = "hooks.json"
 events_at = "hive"
+skills = { in_home = ".agents/skills" }
 
 [input]
 session = "conversationId"

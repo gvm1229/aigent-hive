@@ -1,7 +1,8 @@
 //! The `hive` command. It parses and routes; the other crates do the work.
 
 mod args;
-mod hosts;
+mod hook;
+mod setup;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,9 +29,12 @@ fn run(command: Command) -> Result<(), String> {
         Command::Work(command) => work(&here()?, command),
         Command::Question(command) => question(&here()?, command),
         Command::Settings(command) => settings(command),
-        Command::Install => hosts::install(),
-        Command::Uninstall => hosts::uninstall(),
-        Command::Hook { host, event } => hosts::hook(&host, event),
+        Command::Install => setup::install(),
+        Command::Uninstall => setup::uninstall(),
+        Command::Doctor => setup::doctor(),
+        Command::Backup => setup::backup(),
+        Command::Import { file, yes } => setup::import(&file, yes),
+        Command::Hook { host, event } => hook::hook(&host, event),
     }
 }
 

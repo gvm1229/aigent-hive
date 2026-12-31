@@ -93,23 +93,17 @@ fn a_broken_hook_call_fails_loudly() {
 }
 
 #[test]
-fn install_adds_hooks_to_the_hosts_that_exist_and_uninstall_removes_them() {
+fn install_puts_this_program_into_the_hosts_that_exist() {
     let computer = Computer::new();
-    let claude = computer.home.path().join(".claude");
-    fs::create_dir(&claude).unwrap();
-    let file = claude.join("settings.json");
-    let before = "{\n  \"model\": \"opus\"\n}\n";
-    fs::write(&file, before).unwrap();
-
-    computer.ok(&["install"], "");
-    let settings: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(settings["model"], "opus");
+    fs::create_dir(computer.home.path().join(".claude")).unwrap();
+    let output = computer.hive(&["install"], "");
+    assert!(String::from_utf8(output.stdout).unwrap().contains("ok       Claude Code: hooks"));
+    let settings = fs::read(computer.home.path().join(".claude/settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
     let handler = &settings["hooks"]["Stop"][0]["hooks"][0];
     assert!(Path::new(handler["command"].as_str().unwrap()).is_absolute());
     assert!(!computer.home.path().join(".codex").exists());
-
     computer.ok(&["uninstall"], "");
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
 }
 
 #[test]

@@ -1,0 +1,77 @@
+use std::env;
+
+use hive_core::Settings;
+
+use crate::{Computer, files, skills};
+
+/// One line of the report.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Finding {
+    Good(String),
+    /// True and worth knowing, but nothing to fix.
+    Note(String),
+    /// Broken, with what to do about it.
+    Problem(String),
+}
+
+/// Looks at everything Hive needs on this computer. It changes nothing.
+pub fn doctor(computer: &Computer) -> Vec<Finding> {
+    let mut found = Vec::new();
+    let mut check = |good: &str, result: Result<(), String>| {
+        found.push(match result {
+            Ok(()) => Finding::Good(good.to_owned()),
+            Err(problem) => Finding::Problem(problem),
+        });
+    };
+    check("settings can be read", Settings::read(&computer.hive).map(|_| ()));
+    check("agents can run `hive`", on_path(computer));
+    check("nothing is left of an old Hive", no_old_hive(computer));
+    let hosts = computer.hosts();
+    if hosts.is_empty() {
+        check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
+    }
+    for (host, folder) in &hosts {
+        let title = &host.title;
+        let file = host.hooks_file(folder);
+        let hooks = files::read(&file).and_then(|text| {
+            let program = computer.program.to_string_lossy();
+            hive_hosts::verify(host, &text, &program, computer.windows)
+                .map_err(|e| files::at(&file, e))
+        });
+        check(&format!("{title}: hooks"), hooks);
+        let current = skills::current(&computer.skills_folder(host, folder));
+        let outdated = || format!("{title}: skills are missing or old; run `hive install`");
+        check(
+            &format!("{title}: skills"),
+            current.and_then(|ok| ok.then_some(()).ok_or_else(outdated)),
+        );
+    }
+    for (host, _) in hosts {
+        let notes = host.gaps.iter().map(|gap| Finding::Note(format!("{}: {gap}", host.title)));
+        found.extend(notes);
+    }
+    found
+}
+
+fn on_path(computer: &Computer) -> Result<(), String> {
+    let path = (computer.variable)("PATH").unwrap_or_default();
+    let names: &[&str] = if computer.windows { &["hive.exe", "hive.cmd"] } else { &["hive"] };
+    let found =
+        env::split_paths(&path).any(|dir| names.iter().any(|name| dir.join(name).is_file()));
+    found.then_some(()).ok_or_else(|| {
+        "`hive` is not on the PATH, so agents cannot run it; run `npm install -g aigent-hive`"
+            .to_owned()
+    })
+}
+
+/// Versions up to 0.17.0-test.39 kept their settings in a folder that this one does not use.
+fn no_old_hive(computer: &Computer) -> Result<(), String> {
+    let old = computer.hive.join("config");
+    if old.exists() {
+        return Err(files::at(
+            &old,
+            "left by an old Hive; ask your agent to use the hive-migrate skill",
+        ));
+    }
+    Ok(())
+}

@@ -1,0 +1,203 @@
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use hive_core::{Settings, Store, project_root};
+use hive_setup::{Computer, Finding, Import, doctor, install, uninstall};
+use tempfile::TempDir;
+
+/// Runs `test` on a made-up computer that has the given host folders and `hive` on the PATH.
+fn on_computer(hosts: &[&str], test: impl FnOnce(&Computer)) {
+    let folder: TempDir = tempfile::tempdir().unwrap();
+    let home = folder.path().to_owned();
+    for host in hosts {
+        fs::create_dir_all(home.join(host)).unwrap();
+    }
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("hive"), "").unwrap();
+    let variable = |name: &str| (name == "PATH").then(|| OsString::from(&bin));
+    test(&Computer {
+        hive: home.join(".hive"),
+        program: "/opt/hive".into(),
+        windows: false,
+        variable: &variable,
+        now: 1,
+        home: home.clone(),
+    });
+}
+
+const ALL: [&str; 3] = [".claude", ".codex", ".gemini/config"];
+
+fn problems(computer: &Computer) -> Vec<String> {
+    let found = doctor(computer).into_iter();
+    found.filter_map(|f| if let Finding::Problem(text) = f { Some(text) } else { None }).collect()
+}
+
+/// Every file under the home folder with its content, without backups.
+fn snapshot(computer: &Computer) -> BTreeMap<PathBuf, String> {
+    fn visit(folder: &Path, found: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("hive-backups") {
+                continue;
+            }
+            if path.is_dir() {
+                visit(&path, found);
+            } else {
+                found.insert(path.clone(), fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    visit(&computer.home, &mut found);
+    found
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn install_makes_doctor_green_and_uninstall_leaves_nothing() {
+    on_computer(&ALL, |computer| {
+        write(&computer.home.join(".claude/settings.json"), "{\n  \"model\": \"opus\"\n}\n");
+        let before = snapshot(computer);
+        assert!(!problems(computer).is_empty());
+        install(computer).unwrap();
+        assert_eq!(problems(computer), [""; 0]);
+        let installed = snapshot(computer);
+        install(computer).unwrap();
+        assert_eq!(snapshot(computer), installed);
+        uninstall(computer).unwrap();
+        let mut after = snapshot(computer);
+        after.retain(|_, text| text != "{}\n");
+        assert_eq!(after, before);
+    });
+}
+
+#[test]
+fn one_file_that_cannot_be_read_stops_the_whole_install() {
+    on_computer(&ALL, |computer| {
+        write(&computer.home.join(".codex/hooks.json"), "// mine\n{}");
+        let before = snapshot(computer);
+        assert!(install(computer).unwrap_err().contains("hooks.json"));
+        assert_eq!(snapshot(computer), before);
+    });
+}
+
+#[test]
+fn a_skill_of_the_same_name_that_is_not_hives_stays() {
+    on_computer(&[".claude"], |computer| {
+        let file = computer.home.join(".claude/skills/hive-migrate/SKILL.md");
+        write(&file, "mine");
+        assert!(install(computer).unwrap_err().contains("not Hive's"));
+        uninstall(computer).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+    });
+}
+
+#[test]
+fn doctor_names_what_would_keep_hive_from_working() {
+    on_computer(&[".claude"], |computer| {
+        install(computer).unwrap();
+        let file = computer.home.join(".claude/settings.json");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replacen('{', "{\"disableAllHooks\": true,", 1)).unwrap();
+        fs::create_dir_all(computer.hive.join("config")).unwrap();
+        fs::remove_file(computer.home.join("bin/hive")).unwrap();
+        let found = problems(computer).join("\n");
+        for part in ["disableAllHooks", "hive-migrate", "PATH"] {
+            assert!(found.contains(part), "{part}: {found}");
+        }
+    });
+    on_computer(&[], |computer| assert!(install(computer).is_err()));
+}
+
+/// An old install with a block in the user's rule file, and the import file for it.
+fn old_hive(computer: &Computer) -> Import {
+    let home = &computer.home;
+    write(&home.join(".hive/config/user.yml"), "language: ko");
+    write(&home.join(".hive/knowledge/Wiki/a.md"), "# 지식");
+    write(
+        &home.join(".claude/CLAUDE.md"),
+        "mine\r\n<!-- old -->\r\nrules\r\n<!-- /old -->\r\nalso mine\r\n",
+    );
+    fs::create_dir_all(home.join("app")).unwrap();
+    let text = "schema = 1\nlanguage = \"ko\"\nknowledge = 'HOME/.hive/knowledge'\n\
+        remove = ['HOME/.hive/config', 'HOME/.hive/knowledge']\n\
+        [[cut]]\nfile = 'HOME/.claude/CLAUDE.md'\nfrom = '<!-- old -->'\nto = '<!-- /old -->'\n\
+        [[commitments]]\nproject = 'HOME/app'\ntext = 'Use tabs'\n";
+    Import::parse(&text.replace("HOME", home.to_str().unwrap())).unwrap()
+}
+
+#[test]
+fn import_moves_the_old_install_to_a_backup_and_keeps_what_matters() {
+    on_computer(&[".claude"], |computer| {
+        let import = old_hive(computer);
+        let before = snapshot(computer);
+        assert_eq!(import.plan(computer).unwrap().len(), 6);
+        assert_eq!(snapshot(computer), before, "a plan changes nothing");
+
+        let backup = import.apply(computer).unwrap();
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+        assert_eq!(read(computer.home.join(".claude/CLAUDE.md")), "mine\r\nalso mine\r\n");
+        assert_eq!(read(computer.hive.join("knowledge/Wiki/a.md")), "# 지식");
+        assert!(!computer.hive.join("config").exists());
+        for (path, text) in &before {
+            let inside = path.strip_prefix(&computer.home).unwrap();
+            if !inside.starts_with("bin") {
+                assert_eq!(&read(backup.join(inside)), text);
+            }
+        }
+        assert!(Settings::read(&computer.hive).unwrap().language.is_some());
+        let root = project_root(&computer.home.join("app")).unwrap();
+        assert_eq!(
+            Store::new(&computer.hive, &root).read().unwrap().commitments[0].text,
+            "Use tabs"
+        );
+    });
+}
+
+#[test]
+fn import_refuses_paths_that_are_not_an_old_hives() {
+    on_computer(&ALL, |computer| {
+        write(&computer.home.join("Documents/a.txt"), "mine");
+        let home = computer.home.to_str().unwrap();
+        for path in [
+            "",
+            "/.claude",
+            "/.gemini",
+            "/.hive",
+            "/Documents/a.txt",
+            "/.claude/../Documents",
+            "/.hive/projects",
+            "/.hive/projects/x",
+            "/.hive/settings.toml",
+            "/hive-backups/old",
+        ] {
+            let import = Import::parse(&format!("schema = 1\nremove = ['{home}{path}']")).unwrap();
+            assert!(import.apply(computer).is_err(), "{path}");
+        }
+        assert!(
+            Import::parse("schema = 1\nremove = ['.claude/x']").unwrap().plan(computer).is_err()
+        );
+        assert!(Import::parse("schema = 2").is_err());
+        assert!(Import::parse("schema = 1\nother = 1").is_err());
+        assert!(!computer.home.join("hive-backups").exists());
+    });
+}
+
+#[test]
+fn import_can_be_run_again() {
+    on_computer(&[".claude"], |computer| {
+        let import = old_hive(computer);
+        import.apply(computer).unwrap();
+        let once = snapshot(computer);
+        // The knowledge folder now is the new one, which the file still names as old.
+        import.apply(computer).unwrap();
+        assert_eq!(snapshot(computer), once);
+    });
+}

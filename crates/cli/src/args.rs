@@ -1,5 +1,7 @@
 //! Every command, in one place.
 
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
@@ -17,10 +19,21 @@ pub enum Command {
     /// Show or change your settings
     #[command(subcommand)]
     Settings(Settings),
-    /// Add Hive's hooks to each host on this computer
+    /// Set Hive up in every host on this computer, then check it
     Install,
-    /// Remove Hive's hooks from each host
+    /// Take Hive out of every host. Your data stays
     Uninstall,
+    /// Check that Hive works on this computer
+    Doctor,
+    /// Copy Hive's data and the hosts' hook files to a new folder
+    Backup,
+    /// Move from an old Hive with a file your agent wrote
+    Import {
+        file: PathBuf,
+        /// Do the steps. Without this they are only listed
+        #[arg(long)]
+        yes: bool,
+    },
     /// Answer a host's hook. Hosts call this, not people
     #[command(hide = true)]
     Hook { host: String, event: EventName },
