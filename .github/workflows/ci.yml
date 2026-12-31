@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the file list of the old code
+        run: git fetch --depth=1 --filter=blob:none origin 38052e990f9e63ff688cd9c7342490148e2e21f8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
+        with:
+          tool: cargo-shear@1.14.1
+      - run: cargo xtask check
+
+  # Rulesets require this one name, so jobs above can change freely.
+  gate:
+    name: Protected merge gate
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.check.result }}" = success

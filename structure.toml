@@ -1,0 +1,36 @@
+# Limits enforced by `cargo xtask structure`. Raising a budget needs a maintainer decision.
+
+# Lines of Rust in all product crates together (crates/*/src).
+total_lines = 20000
+file_warn = 500
+file_block = 1000
+
+# The last commit of the old code. No path in it may reappear here, except these.
+old_commit = "38052e990f9e63ff688cd9c7342490148e2e21f8"
+shared_paths = [
+  ".gitattributes",
+  ".github/dependabot.yml",
+  ".github/workflows/ci.yml",
+  ".github/workflows/release-publish.yml",
+  ".gitignore",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "Cargo.lock",
+  "Cargo.toml",
+  "LICENSE",
+  "README.md",
+  "rust-toolchain.toml",
+]
+
+# Every crate, its line budget, and the workspace crates it may depend on.
+[crates.hive-core]
+lines = 5000
+may_use = []
+
+[crates.hive]
+lines = 3000
+may_use = ["hive-core"]
+
+[crates.xtask]
+lines = 1500
+may_use = []
