@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# Compared byte by byte with its source.
+upstream/** -text

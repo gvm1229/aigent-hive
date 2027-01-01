@@ -51,3 +51,5 @@ Hive runs on your computer and sends nothing anywhere: no telemetry, no crash re
 - Old code: the `legacy` branch, frozen
 
 Licensed under [Apache-2.0](LICENSE). Your own files stay yours.
+
+Three skills build on the work of others, which comes along unchanged with its licence: [im-not-ai](https://github.com/epoko77-ai/im-not-ai), [oh-my-claudecode](https://github.com/Yeachan-Heo/oh-my-claudecode), [hallmark](https://github.com/nutlope/hallmark), [Anthropic's skills](https://github.com/anthropics/skills) and [impeccable](https://github.com/pbakaus/impeccable).

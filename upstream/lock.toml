@@ -1,0 +1,61 @@
+# Text from other projects that Hive's skills build on. `cargo xtask upstream check` compares
+# the files with this list. `cargo xtask upstream update` fetches the newest ones, and a person
+# reviews the difference in a pull request.
+
+[[source]]
+name = "im-not-ai"
+repository = "epoko77-ai/im-not-ai"
+license = "MIT"
+commit = "2b38e63cbb48ac23d2909bce6d8206e214f90b20"
+
+[source.files]
+LICENSE = "035888fab55c5418b718575a1bdde0da7a2ff306"
+"skills/humanize-korean/references/quick-rules.md" = "b970601447b9510282b5a09199e6f5ef87ee663f"
+
+[[source]]
+name = "oh-my-claudecode"
+repository = "Yeachan-Heo/oh-my-claudecode"
+license = "MIT"
+commit = "3531abcce758c9170637699c86a1830accf76075"
+
+[source.files]
+LICENSE = "edb286944905c6cd324210de92786a2829d9bec4"
+"skills/ai-slop-cleaner/SKILL.md" = "002b04b3e2e5e2d4431c2df4647220860f85ae10"
+
+[[source]]
+name = "hallmark"
+repository = "nutlope/hallmark"
+license = "MIT"
+commit = "04977e15f3dfd6ee4b74c887dac3eb52665d6c92"
+
+[source.files]
+LICENSE = "f4bfc53d8d773d3b10d95c2d58a5773dd4e2f3aa"
+"skills/hallmark/SKILL.md" = "d27771723e827baa5e2b34d01492783a42df9174"
+"skills/hallmark/references/craft.md" = "8f7d1101b33845302b5a3b9015752166df1c54a2"
+"skills/hallmark/references/direction.md" = "b7fc330d79b93fb35e63979da14438057b63da3e"
+
+[[source]]
+name = "anthropic-skills"
+repository = "anthropics/skills"
+license = "Apache-2.0"
+commit = "719bc4d770751e89b8937629f83a2f87bcdef070"
+
+[source.files]
+"skills/frontend-design/LICENSE.txt" = "f433b1a53f5b830a205fd2df78e2b34974656c7b"
+"skills/frontend-design/SKILL.md" = "a5333457c414d20d625f307df945842c0952ecc3"
+
+[[source]]
+name = "impeccable"
+repository = "pbakaus/impeccable"
+license = "Apache-2.0"
+commit = "b6ac55db8e4d880695f2a5f03dc39e9facf0e839"
+
+[source.files]
+LICENSE = "bb3f6d23b1f8025514a62a12b51b47d73e3c9aa9"
+"NOTICE.md" = "b3b0b36f8cacff90fe8fab2c9a17c69b0365cea6"
+"plugin/skills/impeccable/reference/craft-floor.md" = "bc2cf3081ad5f6df5208a4a4d4f4ca9aa50790dd"
+"plugin/skills/impeccable/reference/critique-rubric.md" = "525c60a3ba8b3edbcbcf1fb0de1104eb8168d2cf"
+"plugin/skills/impeccable/reference/critique.md" = "a3721ba214578eea1541c024ae5adcc4be38c9c0"
+"plugin/skills/impeccable/reference/layout.md" = "dc9fb121916528e680a7c703018d0affa9e11a32"
+"plugin/skills/impeccable/reference/shape.md" = "8405a069338ee74c10941d5058ba8e94e8a74727"
+"plugin/skills/impeccable/reference/typeset.md" = "98b747f545bb2fd3c008c3aba612c64beb7ede79"

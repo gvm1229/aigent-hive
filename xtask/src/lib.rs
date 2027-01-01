@@ -2,6 +2,7 @@
 
 pub mod package;
 pub mod structure;
+pub mod upstream;
 
 use std::path::Path;
 use std::process::Command;

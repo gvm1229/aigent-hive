@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use xtask::{output, package, run, structure};
+use xtask::{output, package, run, structure, upstream};
 
-const USAGE: &str = "usage: cargo xtask <check | structure | version | package PROGRAMS OUT>";
+const USAGE: &str = "usage: cargo xtask <check | structure | version | package PROGRAMS OUT | upstream check | upstream update>";
 
 fn main() -> ExitCode {
     // Asked for now and not when this was built: two checkouts may share one build folder.
@@ -14,6 +14,8 @@ fn main() -> ExitCode {
     let result = match arguments[..] {
         ["check"] => check(root),
         ["structure"] => structure::check(root),
+        ["upstream", "check"] => upstream::check(root),
+        ["upstream", "update"] => upstream::update(root),
         ["version"] => version(root).map(|version| println!("{version}")),
         ["package", programs, out] => version(root)
             .and_then(|v| package::package(root, &v, Path::new(programs), Path::new(out))),
@@ -31,6 +33,7 @@ fn main() -> ExitCode {
 /// Everything a pull request must pass, cheapest first.
 fn check(root: &Path) -> Result<(), String> {
     structure::check(root)?;
+    upstream::check(root)?;
     run(root, "cargo", &["fmt", "--all", "--check"])?;
     run(root, "cargo", &["shear"])?;
     run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--locked"])?;

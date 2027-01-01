@@ -50,3 +50,5 @@ Hive는 내 컴퓨터에서만 실행되고 아무것도 밖으로 보내지 않
 - 옛 코드: `legacy` 브랜치(동결)
 
 [Apache-2.0](LICENSE) 라이선스입니다. 내가 만든 파일은 그대로 내 것입니다.
+
+스킬 세 개는 다른 프로젝트를 바탕으로 만들었고, 원문과 라이선스를 그대로 담고 있습니다: [im-not-ai](https://github.com/epoko77-ai/im-not-ai), [oh-my-claudecode](https://github.com/Yeachan-Heo/oh-my-claudecode), [hallmark](https://github.com/nutlope/hallmark), [Anthropic skills](https://github.com/anthropics/skills), [impeccable](https://github.com/pbakaus/impeccable).

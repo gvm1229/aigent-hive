@@ -94,13 +94,41 @@ fn one_file_that_cannot_be_read_stops_the_whole_install() {
 }
 
 #[test]
-fn a_skill_of_the_same_name_that_is_not_hives_stays() {
+fn a_skill_of_the_same_name_that_is_not_hives_stays_and_the_others_come() {
     on_computer(&[".claude"], |computer| {
-        let file = computer.home.join(".claude/skills/hive-migrate/SKILL.md");
+        let skills = computer.home.join(".claude/skills");
+        let file = skills.join("design-curate/SKILL.md");
         write(&file, "mine");
-        assert!(install(computer).unwrap_err().contains("not Hive's"));
+        install(computer).unwrap();
+        assert!(skills.join("wrap-up/SKILL.md").is_file());
+        assert!(!skills.join("design-curate/references").exists());
+        let notes = doctor(computer).into_iter().filter_map(|finding| match finding {
+            Finding::Note(text) => Some(text),
+            _ => None,
+        });
+        assert!(notes.into_iter().any(|note| note.contains("skills named design-curate")));
         uninstall(computer).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+        assert!(!skills.join("wrap-up").exists());
+    });
+}
+
+#[test]
+fn a_skill_built_on_another_project_brings_its_text_and_licence() {
+    on_computer(&[".claude"], |computer| {
+        install(computer).unwrap();
+        let folder = computer.home.join(".claude/skills/humanize-kor");
+        let source = folder.join("references/im-not-ai.md");
+        let licence = fs::read_to_string(folder.join("references/im-not-ai.LICENSE")).unwrap();
+        assert!(licence.contains("MIT"));
+        let text = fs::read_to_string(&source).unwrap();
+        fs::write(&source, "changed").unwrap();
+        install(computer).unwrap();
+        assert_eq!(fs::read_to_string(&source).unwrap(), text);
+        write(&folder.join("references/my-notes.md"), "mine");
+        uninstall(computer).unwrap();
+        assert!(!source.exists());
+        assert!(folder.join("references/my-notes.md").is_file());
     });
 }
 
