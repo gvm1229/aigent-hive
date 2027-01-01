@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use hive_core::{Settings, Store, project_names, project_root};
 use hive_knowledge::Knowledge;
 use hive_setup::{
-    Computer, Finding, Import, backup, backup_due, backups, convert, doctor, install, restore,
-    uninstall,
+    Computer, Finding, Import, backup, backup_due, backups, check, check_due, clean, convert,
+    doctor, install, leftovers, news, restore, uninstall, update,
 };
 use tempfile::TempDir;
 
@@ -24,7 +24,7 @@ fn on_computer(hosts: &[&str], test: impl FnOnce(&Computer)) {
     let variable = |name: &str| (name == "PATH").then(|| OsString::from(&bin));
     test(&Computer {
         hive: home.join(".hive"),
-        program: "/opt/hive".into(),
+        program: bin.join("hive"),
         windows: false,
         variable: &variable,
         now: 1,
@@ -455,5 +455,103 @@ fn backups_go_where_the_user_wants_without_what_they_leave_out() {
         assert!(!copy.join(".hive/private").exists());
         fs::remove_dir_all(&drive).unwrap();
         assert!(backup(computer).unwrap_err().contains("is its drive connected"));
+    });
+}
+
+#[test]
+fn the_hooks_call_a_program_that_stays_where_it_is() {
+    on_computer(&[".claude"], |computer| {
+        install(computer).unwrap();
+        let own =
+            computer.hive.join("bin").join(if computer.windows { "hive.exe" } else { "hive" });
+        let hooks = fs::read_to_string(computer.home.join(".claude/settings.json")).unwrap();
+        let path = own.to_str().unwrap().replace('\\', "\\\\");
+        assert!(hooks.contains(&path), "{path}");
+
+        // A newer program at another place, as after a change of Node.
+        fs::write(&computer.program, "newer").unwrap();
+        assert!(problems(computer).join("\n").contains("another version of Hive"));
+        install(computer).unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), "newer");
+        assert!(!problems(computer).join("\n").contains("another version"));
+        uninstall(computer).unwrap();
+        assert!(!own.exists());
+    });
+}
+
+#[test]
+fn an_update_goes_to_the_newest_version_of_the_same_kind() {
+    on_computer(&[], |computer| {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let root = computer.program.parent().unwrap().display().to_string();
+        let npm = |arguments: &[&str]| {
+            calls.borrow_mut().push(arguments.join(" "));
+            Ok(match arguments[0] {
+                "view" => r#"{"latest": "0.17.0", "test": "0.18.0-test.2"}"#.to_owned(),
+                "root" => root.clone(),
+                _ => String::new(),
+            })
+        };
+        for (have, newer) in [
+            ("0.17.0", None),
+            ("0.16.1", Some("0.17.0")),
+            ("0.17.0-test.41", Some("0.18.0-test.2")),
+            ("0.18.0-test.2", None),
+        ] {
+            check(computer, have, &npm).unwrap();
+            assert_eq!(news(computer, have).as_deref(), newer, "{have}");
+        }
+        assert!(!check_due(computer) && check_due(&later(computer, 100_000)));
+        update(computer, "0.17.0", &npm).unwrap();
+        assert_eq!(calls.borrow().last().unwrap(), "install -g aigent-hive@0.17.0");
+
+        let offline = |_: &[&str]| Err("no network".to_owned());
+        let tomorrow = later(computer, 100_000);
+        assert!(check(&tomorrow, "0.17.0", &offline).is_err());
+        assert!(!check_due(&tomorrow), "it tries again in a day");
+        let elsewhere = |_: &[&str]| Ok("/somewhere/else".to_owned());
+        assert!(update(computer, "0.17.0", &elsewhere).unwrap_err().contains("the tool"));
+    });
+}
+
+#[test]
+fn an_old_hive_leaves_a_project_and_what_people_changed_stays() {
+    on_computer(&[], |computer| {
+        let root = computer.home.join("code/app");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        write(&root.join(".claude/skills/athena/SKILL.md"), "hello\r\n");
+        write(&root.join(".agents/directives/01.md"), "changed by me");
+        let hello = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+        let entry = |path: &str| format!("[[files]]\npath = \"{path}\"\ndigest = \"{hello}\"\n");
+        let lock =
+            [".claude/skills/athena/SKILL.md", ".agents/directives/01.md", "../../x", "gone.md"];
+        write(&root.join(".hive/project.lock"), &lock.map(entry).join("\n"));
+        let fact = "---\nclaim_key: \"deploy-day\"\nstatus: active\n---\nFridays.\n";
+        write(&root.join(".hive/knowledge/Wiki/deploy.md"), fact);
+        let block = "mine\n<!-- AIGENT-HIVE:START -->\nold\n<!-- AIGENT-HIVE:END -->\nmine too\n";
+        write(&root.join("AGENTS.md"), block);
+        write(&root.join("CLAUDE.md"), "<!-- AIGENT-HIVE:START -->\n<!-- AIGENT-HIVE:END -->\n");
+
+        let before = snapshot(computer);
+        let found = leftovers(computer, &root).unwrap();
+        assert_eq!((found.old.len(), found.blocks.len(), found.edited.len()), (2, 2, 1));
+        assert_eq!(snapshot(computer), before, "looking changes nothing");
+
+        let (backup, done) = clean(computer, &root).unwrap();
+        assert_eq!(done.kept, 1);
+        assert!(!root.join(".hive").exists() && !root.join(".claude").exists());
+        assert!(!root.join("CLAUDE.md").exists());
+        assert_eq!(fs::read_to_string(root.join("AGENTS.md")).unwrap(), "mine\nmine too\n");
+        assert!(root.join(".agents/directives/01.md").is_file());
+        for kept in
+            ["AGENTS.md", "CLAUDE.md", ".hive/project.lock", ".claude/skills/athena/SKILL.md"]
+        {
+            assert!(backup.join("code/app").join(kept).is_file(), "{kept}");
+        }
+        let names = project_names(&project_root(&root).unwrap());
+        let facts = Knowledge::new(&computer.hive, names).facts("2027-01-02").unwrap();
+        assert_eq!(facts[0].key, "deploy-day");
+        assert!(leftovers(computer, &root).unwrap().old.is_empty());
+        assert!(clean(computer, &computer.home).is_err());
     });
 }

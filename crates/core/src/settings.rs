@@ -101,6 +101,9 @@ pub struct Settings {
     /// Whether an agent may credit an AI in commits and pull requests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_attribution: bool,
+    /// Whether Hive asks npm once a day for a newer version.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub update_check: bool,
     /// Whether the user sees a line when a part of Hive did something.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub notices: bool,
@@ -184,6 +187,7 @@ impl Default for Settings {
             backup_confidential: true,
             ai_attribution: false,
             notices: true,
+            update_check: true,
             models: BTreeMap::new(),
         }
     }

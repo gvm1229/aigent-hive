@@ -37,4 +37,5 @@ You read the old install and write one file. `hive import` does every step that 
 4. After a yes, run `hive import hive-import.toml --yes`, then `hive install`.
 5. Run `hive doctor` and fix what it reports. If it names facts of an old Hive, run `hive knowledge convert`. With `--projects` and the old `collections.yml` (in `~/.hive/config`, or in a backup under `~/hive-backups`) each fact also finds its project.
 6. Give the moved facts other names, or a question in the other language will not find them. In each project folder and once anywhere: `hive knowledge list --unnamed` shows them, and `hive knowledge name KEY "NAME IN THE USER'S LANGUAGE" "ENGLISH NAME" "ANOTHER WORDING"` sets them: what the user would call the subject, 1 to 5 words each. With many facts, give batches to helpers.
-7. Tell the user where the backup is, what moved over and what you left out.
+7. Ask in which projects they used the old Hive. For each one run `hive clean FOLDER`, show the list, and after a yes run it again with `--yes`. Files that somebody changed stay; look at them with the user. Nothing is committed.
+8. Tell the user where the backup is, what moved over and what you left out.

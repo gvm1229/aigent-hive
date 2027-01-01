@@ -50,7 +50,11 @@ fn main() -> ExitCode {
     });
     let quiet = matches!(
         command,
-        Command::Install | Command::Uninstall | Command::Doctor | Command::Hook { .. }
+        Command::Install
+            | Command::Uninstall
+            | Command::Doctor
+            | Command::Daily
+            | Command::Hook { .. }
     );
     let done = run(command);
     // A person at a terminal has no session that would tell them.
@@ -127,8 +131,11 @@ fn run(command: Command) -> Result<(), String> {
         Command::Install => setup::install(),
         Command::Uninstall => setup::uninstall(),
         Command::Doctor => setup::doctor(),
-        Command::Backup { command: Some(command), .. } => setup::old_backups(command),
-        Command::Backup { daily, command: None } => setup::backup(daily),
+        Command::Backup { command: Some(command) } => setup::old_backups(command),
+        Command::Backup { command: None } => setup::backup(),
+        Command::Update => setup::update(),
+        Command::Clean { project, yes } => setup::clean(&project, yes),
+        Command::Daily => setup::daily(),
         Command::Import { file, yes } => setup::import(&file, yes),
         Command::Notice { role, ran, why, result } => notice(&role, &ran, &why, &result),
         Command::Hook { host, event } => hook::hook(&host, event),
@@ -363,6 +370,7 @@ fn settings(command: Settings) -> Result<(), String> {
             let credit = if settings.ai_attribution { "allowed" } else { "refused" };
             say!("AI credit in commits: {credit}");
             say!("notices: {}", settings.notices);
+            say!("daily check for a new version: {}", settings.update_check);
             say!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -426,6 +434,7 @@ fn settings(command: Settings) -> Result<(), String> {
         }
         Settings::OwnBrowser { own } => settings.own_browser = own,
         Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
+        Settings::UpdateCheck { on } => settings.update_check = on,
         Settings::Notices { shown } => settings.notices = shown,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());

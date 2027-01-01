@@ -182,7 +182,6 @@ fn session_start(
         }
         Err(error) => problems.push(format!("usage: {error}")),
     }
-    seen.write().unwrap_or_else(|error| problems.push(error));
     match setup::unhooked() {
         Ok(hosts) if hosts.is_empty() => {}
         Ok(hosts) => parts.push(format!(
@@ -201,7 +200,29 @@ fn session_start(
         )),
         Err(error) => problems.push(error),
     }
-    setup::start_daily_backup().unwrap_or_else(|e| problems.push(format!("backup: {e}")));
+    match setup::news() {
+        Ok(Some(version)) if settings.update_check => {
+            let day = format!("version {version} {}", today());
+            if seen.first("any", &day) {
+                parts.push(format!(
+                    "Tell the user once: Hive {version} is out. `hive update` installs it when they \
+                     want it."
+                ));
+                let why = "a new version is out";
+                let result = format!("`hive update` installs {version}");
+                answer.notices.push(Notice::new(
+                    "eileithyia",
+                    "Looked for a new version",
+                    why,
+                    &result,
+                ));
+            }
+        }
+        Ok(_) => {}
+        Err(error) => problems.push(error),
+    }
+    seen.write().unwrap_or_else(|error| problems.push(error));
+    setup::start_daily().unwrap_or_else(|e| problems.push(format!("daily work: {e}")));
     answer.reply = Some(parts.join("\n\n"));
     Ok(())
 }

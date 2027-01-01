@@ -103,6 +103,9 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
             "title": say("Put confidential facts, such as your address, into backups?", "주소 같은 기밀 지식도 백업에 넣을까요?"),
             "detail": now("Yes: they survive when this computer breaks, if the backups are on another drive. Whoever can open that place can read them. No: they cannot leak from there, and are lost with this computer.", "예: 백업이 다른 드라이브에 있으면 이 컴퓨터가 고장 나도 남습니다. 대신 그곳을 열 수 있는 사람은 읽을 수 있습니다. 아니요: 백업에서 새지 않지만, 이 컴퓨터와 함께 사라집니다.", &yes_no(settings.backup_confidential))}),
     ];
+    safety.push(json!({"id": "update-check", "suggest": "yes",
+        "title": say("Look for a new version of Hive once a day?", "하루에 한 번 새 버전이 있는지 확인할까요?"),
+        "detail": now("Hive asks npm for the newest version number and sends nothing about you. It never installs by itself.", "npm에 최신 버전 번호만 물어보고, 사용자에 관한 것은 보내지 않습니다. 저절로 설치하지도 않습니다.", &yes_no(settings.update_check))}));
     for host in hosts.iter().filter(|host| host.has_preview()) {
         let title = &host.title;
         safety.push(json!({"id": "own-browser",
@@ -192,6 +195,7 @@ fn apply(answers: &Answers, settings: &mut Settings, hive: &Path) -> Vec<String>
         said(answers, "backup-confidential").unwrap_or(settings.backup_confidential);
     settings.ai_attribution =
         said(answers, "ai-credit").map_or(settings.ai_attribution, |block| !block);
+    settings.update_check = said(answers, "update-check").unwrap_or(settings.update_check);
     settings.own_browser = said(answers, "own-browser").unwrap_or(settings.own_browser);
     problems
 }

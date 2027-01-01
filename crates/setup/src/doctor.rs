@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, backup, convert, files, ran, skills};
+use crate::{Computer, backup, convert, files, ran, skills, update};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +25,13 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     };
     check("settings can be read", Settings::read(&computer.hive).map(|_| ()));
     check("agents can run `hive`", on_path(computer));
+    check(
+        "the hooks run this version",
+        update::same(computer).and_then(|same| {
+            let old = "the hooks use another version of Hive; run `hive install`";
+            same.then_some(()).ok_or_else(|| old.to_owned())
+        }),
+    );
     check("nothing is left of an old Hive", no_old_hive(computer));
     check("every fact can be found", no_old_facts(computer));
     check("no Git repository takes Hive's data along", outside_git(computer));
@@ -43,7 +50,8 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
         }
         let file = host.hooks_file(folder);
         let hooks = files::read(&file).and_then(|text| {
-            let program = computer.program.to_string_lossy();
+            let program = computer.hook_program();
+            let program = program.to_string_lossy();
             hive_hosts::verify(host, &text, &program, computer.windows)
                 .map_err(|e| files::at(&file, e))
         });

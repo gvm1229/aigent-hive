@@ -45,31 +45,11 @@ pub fn convert(computer: &Computer, projects: &str) -> Result<Option<Converted>,
             Some(path) => names(path),
             None => vec![id.clone()],
         };
-        let store = Knowledge::new(&computer.hive, names);
-        let mut used: BTreeMap<String, usize> = BTreeMap::new();
-        for file in facts(&folder)? {
-            let text = files::read(&file)?.replace("\r\n", "\n");
-            let Some(mut fact) = parse(&text) else {
-                done.retired += 1;
-                continue;
-            };
-            let count = used.entry(fact.key.clone()).or_default();
-            *count += 1;
-            if *count > 1 {
-                fact.key = format!("{}-{count}", fact.key);
-            }
-            let found = sensitive(&format!("{} {}", fact.text, fact.names.join(" ")));
-            if matches!(found, Some(Sensitive::Secret(_))) {
-                done.secret.push(fact.key);
-                continue;
-            }
-            fact.confidential = found.is_some() || text.contains("\nvisibility: confidential\n");
-            store.put(&fact, everywhere)?;
-            done.kept += 1;
-            done.confidential += usize::from(fact.confidential);
-            if !everywhere && !places.contains_key(&id) {
-                *done.homeless.entry(id.clone()).or_default() += 1;
-            }
+        let homeless = !everywhere && !places.contains_key(&id);
+        let before = done.kept;
+        take(computer, &folder, names, everywhere, &mut done)?;
+        if homeless && done.kept > before {
+            done.homeless.insert(id, done.kept - before);
         }
     }
     let moved = Moved::new(computer)?;
@@ -80,6 +60,49 @@ pub fn convert(computer: &Computer, projects: &str) -> Result<Option<Converted>,
     }
     done.backup = moved.folder;
     Ok(Some(done))
+}
+
+/// Converts the facts that an old Hive kept inside a project.
+pub(crate) fn take_over(
+    computer: &Computer,
+    folder: &Path,
+    root: &Path,
+    done: &mut Converted,
+) -> Result<(), String> {
+    take(computer, folder, project_names(root), false, done)
+}
+
+fn take(
+    computer: &Computer,
+    folder: &Path,
+    names: Vec<String>,
+    everywhere: bool,
+    done: &mut Converted,
+) -> Result<(), String> {
+    let store = Knowledge::new(&computer.hive, names);
+    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    for file in facts(folder)? {
+        let text = files::read(&file)?.replace("\r\n", "\n");
+        let Some(mut fact) = parse(&text) else {
+            done.retired += 1;
+            continue;
+        };
+        let count = used.entry(fact.key.clone()).or_default();
+        *count += 1;
+        if *count > 1 {
+            fact.key = format!("{}-{count}", fact.key);
+        }
+        let found = sensitive(&format!("{} {}", fact.text, fact.names.join(" ")));
+        if matches!(found, Some(Sensitive::Secret(_))) {
+            done.secret.push(fact.key);
+            continue;
+        }
+        fact.confidential = found.is_some() || text.contains("\nvisibility: confidential\n");
+        store.put(&fact, everywhere)?;
+        done.kept += 1;
+        done.confidential += usize::from(fact.confidential);
+    }
+    Ok(())
 }
 
 /// The names of a project that may be gone by now.

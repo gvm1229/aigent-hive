@@ -69,7 +69,8 @@ pub fn unheard(computer: &Computer) -> Result<Vec<String>, String> {
 
 /// Hosts that came to this computer after Hive, or whose hooks are old. Named once a day.
 pub fn unhooked(computer: &Computer) -> Result<Vec<String>, String> {
-    let program = computer.program.to_string_lossy();
+    let program = computer.hook_program();
+    let program = program.to_string_lossy();
     let mut found = Vec::new();
     for (host, folder) in computer.hosts() {
         let hooks = files::read(&host.hooks_file(&folder))?;
