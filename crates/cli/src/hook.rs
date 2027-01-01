@@ -79,7 +79,7 @@ fn answer(
         if !request.may_hold {
             return Ok(None);
         }
-        let open = state.stop_reason(&request.session, &settings);
+        let open = state.stop_reason(&request.session, &settings, now());
         let broken = guard::aftermath(&request, &store, &state, &settings)?;
         let parts: Vec<String> = broken.into_iter().chain(open).collect();
         return Ok((!parts.is_empty()).then(|| parts.join("\n\n")));
@@ -112,6 +112,15 @@ fn answer(
         Err(error) => notices.push(format!("usage: {error}")),
     }
     seen.write().unwrap_or_else(|error| notices.push(error));
+    match setup::unhooked() {
+        Ok(hosts) if hosts.is_empty() => {}
+        Ok(hosts) => parts.push(format!(
+            "Tell the user once: {} on this computer does not have Hive's present hooks, so Hive \
+             does not work there. `hive install` adds them.",
+            hosts.join(" and ")
+        )),
+        Err(error) => notices.push(error),
+    }
     match setup::unheard() {
         Ok(hosts) if hosts.is_empty() => {}
         Ok(hosts) => parts.push(format!(

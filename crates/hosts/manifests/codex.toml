@@ -78,3 +78,7 @@ context = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContex
 key = "Stop"
 entry = '{"hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"decision":"block","reason":"$TEXT"}'
+
+[memory]
+place = "~/.codex/memories_v2 or ~/.codex/memories"
+off = "set `memories` to false under `[features]` in ~/.codex/config.toml"

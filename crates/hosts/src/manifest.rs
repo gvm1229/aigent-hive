@@ -45,6 +45,8 @@ pub struct Host {
     /// What this host cannot do, in words for the user.
     pub gaps: Vec<String>,
     pub(crate) config: Config,
+    /// What this host remembers by itself, where that can be turned off.
+    pub memory: Option<Memory>,
     /// The JSON that shows text to the user and not to the agent, where the host has one.
     notice: Option<String>,
     input: Input,
@@ -56,6 +58,14 @@ pub struct Host {
     #[serde(default)]
     pub(crate) usage_windows: Vec<WindowPaths>,
     pub(crate) events: BTreeMap<Event, Hook>,
+}
+
+/// A memory of the host's own, in words for the agent that moves it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    pub place: String,
+    pub off: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,6 +225,11 @@ impl Host {
             Some(folder) => folder.into(),
             None => home.join(&self.config.folder),
         }
+    }
+
+    /// Whether the host has a browser of its own that Hive can keep closed.
+    pub fn has_preview(&self) -> bool {
+        self.tool.groups.contains_key(&Group::Preview)
     }
 
     /// The file in `folder` that holds the hooks.

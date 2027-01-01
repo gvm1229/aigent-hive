@@ -42,6 +42,11 @@ button[aria-pressed=true] { color: var(--on); font-weight: 600; }
 #filter[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--page); }
 button.yes[aria-pressed=true] { background: var(--yes); border-color: var(--yes); }
 button.no[aria-pressed=true] { background: var(--no); border-color: var(--no); }
+article.wide .choice { grid-column: 1 / -1; flex-wrap: wrap; }
+button.option { white-space: normal; text-align: start; }
+button.option[aria-pressed=true] { background: var(--yes); border-color: var(--yes); }
+input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 42px; width: 8em; }
+input::placeholder { color: var(--soft); opacity: 1; }
 textarea { grid-column: 1 / -1; width: 100%; font: inherit; font-size: .94rem; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 42px; field-sizing: content; resize: vertical; }
 textarea::placeholder { color: var(--soft); opacity: 1; }
 #finish { background: var(--text); color: var(--page); border-color: var(--text); font-weight: 600; }
@@ -146,15 +151,43 @@ function card(item, label) {
   title.id = `t-${item.id}`;
   text.append(title);
   if (item.detail) text.append(make("p", "detail", item.detail));
-  if (item.suggest) {
+  const suggested = item.suggest_value === null ? label[item.suggest]
+    : item.options.find((option) => option.value === item.suggest_value)?.title ?? item.suggest_value;
+  if (suggested) {
     const why = make("p", "why");
-    why.append(make("b", "", `${say.suggest}: ${label[item.suggest]}`), item.why ? `. ${item.why}` : "");
+    why.append(make("b", "", `${say.suggest}: ${suggested}`), item.why ? `. ${item.why}` : "");
     text.append(why);
   }
   const choice = make("div", "choice");
   choice.role = "group";
   choice.setAttribute("aria-labelledby", title.id);
-  const buttons = ["yes", "no"].map((value) => {
+  // A question with options or a field has a value, and answering it is a yes.
+  const options = item.options.map((option) => {
+    const button = make("button", "option", option.title);
+    button.onclick = () => {
+      const again = answers[item.id].value === option.value;
+      change(item.id, again ? { choice: "postponed", value: null } : { choice: "yes", value: option.value });
+      options.forEach(([b, v]) => b.setAttribute("aria-pressed", String(answers[item.id].value === v)));
+      count();
+    };
+    button.setAttribute("aria-pressed", String(answers[item.id].value === option.value));
+    return [button, option.value];
+  });
+  const field = item.input && make(item.input === "number" ? "input" : "textarea", "field");
+  if (field) {
+    if (item.input === "number") Object.assign(field, { type: "number", min: 1, inputMode: "numeric" });
+    else field.rows = 1;
+    field.value = answers[item.id].value ?? "";
+    field.setAttribute("aria-labelledby", title.id);
+    field.oninput = () => {
+      const typed = field.value.trim();
+      const value = item.input === "number" && !/^\d{1,9}$/.test(typed) ? "" : typed;
+      change(item.id, value ? { choice: "yes", value } : { choice: "postponed", value: null });
+      count();
+    };
+  }
+  const plain = !field && !options.length;
+  const buttons = (plain ? ["yes", "no"] : []).map((value) => {
     const button = make("button", value, label[value]);
     button.onclick = () => {
       change(item.id, { choice: answers[item.id].choice === value ? "postponed" : value });
@@ -164,14 +197,15 @@ function card(item, label) {
     return button;
   });
   const show = () => buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.classList.contains(answers[item.id].choice))));
-  choice.append(...buttons);
+  choice.append(...buttons, ...options.map(([button]) => button), ...(field ? [field] : []));
+  if (!plain) box.classList.add("wide");
   const note = make("textarea");
   note.rows = 1;
   note.placeholder = say.note;
   note.setAttribute("aria-label", `${item.title}: ${say.note}`);
   note.value = answers[item.id].note;
   note.oninput = () => change(item.id, { note: note.value });
-  box.append(text, choice, note);
+  box.append(text, choice, ...(box.ownerDocument.body.dataset.notes === "false" ? [] : [note]));
   show();
   return box;
 }
@@ -185,7 +219,8 @@ async function start() {
   document.documentElement.lang = data.language;
   document.title = $("title").textContent = list.title;
   $("intro").textContent = list.intro;
-  $("rule").textContent = say.rule;
+  document.body.dataset.notes = String(list.notes);
+  $("rule").textContent = list.notes ? say.rule : "";
   $("finish").textContent = say.finish;
   $("filter").textContent = say.left;
   $("file").textContent = `${say.file}: ${data.file}`;
@@ -205,7 +240,7 @@ async function start() {
     if (waiting.size) return;
     try { await post("finish", {}); } catch { return state(say.lost, true); }
     ended = true;
-    document.querySelectorAll("button, textarea").forEach((part) => { part.disabled = true; });
+    document.querySelectorAll("button, textarea, input").forEach((part) => { part.disabled = true; });
     $("rule").textContent = say.ended;
     state(say.saved);
   };

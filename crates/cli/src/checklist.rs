@@ -12,14 +12,16 @@ use hive_core::{Language, Settings};
 use crate::hive_home;
 
 pub fn ask(file: &Path, open: bool) -> Result<(), String> {
+    show(file, open, Settings::read(&hive_home()?)?.language.unwrap_or(Language::En))
+}
+
+/// Serves the page until the user presses the finish button.
+pub fn show(file: &Path, open: bool, language: Language) -> Result<(), String> {
     // The page shows where the answers are, so the path must make sense anywhere.
     let file = &std::path::absolute(file).map_err(|e| e.to_string())?;
     let list = Checklist::read(file)?;
     let sheet = Sheet::open(&list, file)?;
-    let language = match Settings::read(&hive_home()?)?.language {
-        Some(Language::Ko) => "ko",
-        _ => "en",
-    };
+    let language = language.pick("en", "ko");
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     // The system seeds each `RandomState`, so other programs cannot guess the address.

@@ -21,7 +21,7 @@ pub use project::project_root;
 pub use question::{Ask, Outcome, Question};
 pub use recent::{Message, Recent};
 pub use seen::Seen;
-pub use settings::{Language, Settings, Usage};
+pub use settings::{Language, Settings, Usage, WorkStyle};
 pub use state::{Note, State};
 pub use store::Store;
 pub use work::{Progress, Work, WorkStatus};

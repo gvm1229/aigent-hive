@@ -30,6 +30,40 @@ fn saved(file: &Path) -> Answers {
 }
 
 #[test]
+fn a_question_may_have_options_or_a_field() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("setup.json");
+    let list = r#"{"schema": 1, "title": "Setup", "groups": [{"title": "All", "items": [
+        {"id": "tone", "title": "Tone", "options": [{"value": "short", "title": "Short"}]},
+        {"id": "level", "title": "Level", "input": "number", "suggest_value": "80"}
+    ]}]}"#;
+    fs::write(&file, list).unwrap();
+    let list = Checklist::read(&file).unwrap();
+    let sheet = Sheet::open(&list, &file).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = address.to_string();
+    let page = thread::spawn(move || serve(listener, "s", "en", list, sheet).unwrap());
+    let click = |body: &str| {
+        let reply = ask(address, &host, "POST", "/s/answer", body);
+        reply.starts_with("HTTP/1.1 200")
+    };
+    assert!(click(r#"{"id": "tone", "choice": "yes", "value": "short"}"#));
+    assert!(click(r#"{"id": "level", "choice": "yes", "value": "70"}"#));
+    for wrong in [
+        r#"{"id": "tone", "choice": "yes", "value": "loud"}"#,
+        r#"{"id": "tone", "choice": "yes"}"#,
+        r#"{"id": "level", "choice": "yes", "value": "many"}"#,
+    ] {
+        assert!(!click(wrong), "{wrong}");
+    }
+    ask(address, &host, "POST", "/s/finish", "{}");
+    let sheet = page.join().unwrap();
+    assert_eq!(sheet.answers.answers["level"].value.as_deref(), Some("70"));
+    assert_eq!(sheet.answers.answers["tone"].value.as_deref(), Some("short"));
+}
+
+#[test]
 fn every_click_is_in_the_file_and_no_click_means_postponed() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("features.json");

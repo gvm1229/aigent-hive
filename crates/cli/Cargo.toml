@@ -14,9 +14,9 @@ hive-hosts.workspace = true
 hive-knowledge.workspace = true
 hive-setup.workspace = true
 hive-usage.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

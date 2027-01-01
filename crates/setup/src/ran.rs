@@ -67,6 +67,26 @@ pub fn unheard(computer: &Computer) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
+/// Hosts that came to this computer after Hive, or whose hooks are old. Named once a day.
+pub fn unhooked(computer: &Computer) -> Result<Vec<String>, String> {
+    let program = computer.program.to_string_lossy();
+    let mut found = Vec::new();
+    for (host, folder) in computer.hosts() {
+        let hooks = files::read(&host.hooks_file(&folder))?;
+        if hive_hosts::verify(&host, &hooks, &program, computer.windows).is_ok() {
+            continue;
+        }
+        let named = file(computer, &host, "unhooked");
+        let recent = changed(&named)
+            .is_some_and(|last| computer.now.saturating_sub(seconds(last)) < PATIENCE);
+        if !recent {
+            touch(&named)?;
+            found.push(host.title);
+        }
+    }
+    Ok(found)
+}
+
 /// Whether the user was told exactly this in this host within the hour. A lasting problem would otherwise
 /// come back with every command.
 pub fn told(computer: &Computer, host: &Host, notice: &str) -> Result<bool, String> {

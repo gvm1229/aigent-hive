@@ -152,6 +152,9 @@ impl Session {
                 }))
             }
             ("POST", "/answer", true) => match serde_json::from_slice::<Change>(&request.body) {
+                Ok(change) if !self.list.takes(&change.id, &change.answer) => {
+                    Reply::error("400 Bad Request", "this answer does not fit the question")
+                }
                 Ok(change) => done(self.sheet().answer(&change.id, change.answer), false),
                 Err(error) => Reply::error("400 Bad Request", &error.to_string()),
             },

@@ -25,6 +25,15 @@ pub enum Command {
     /// Save and find what agents should know again later
     #[command(subcommand)]
     Knowledge(Knowledge),
+    /// Choose how Hive and your agents behave, on a page in your browser
+    Setup {
+        /// The language of the page: en or ko
+        #[arg(long)]
+        language: Option<LanguageName>,
+        /// Ask here instead, on a computer without a browser
+        #[arg(long)]
+        terminal: bool,
+    },
     /// Keep files from being changed or deleted by agents
     #[command(subcommand)]
     Protect(Protect),
@@ -318,7 +327,14 @@ pub enum Settings {
     /// Set the language agents use with you: en or ko
     Language { language: LanguageName },
     /// Set how many pieces of work may run at once
-    Slots { slots: u8 },
+    Slots {
+        slots: u8,
+        /// Only for so many hours. Then the usual number holds again
+        #[arg(long)]
+        hours: Option<u8>,
+    },
+    /// Say how much agents do before they come back: hand-over, together or short
+    WorkStyle { style: WorkStyleName },
     /// Set how much space backups may take. The oldest go first, and the newest always stays
     BackupLimit {
         #[arg(value_name = "MB")]
@@ -392,4 +408,11 @@ fn question_id(text: &str) -> Result<u32, String> {
 fn id(text: &str, letter: char) -> Result<u32, String> {
     let number = text.strip_prefix(letter).unwrap_or(text);
     number.parse().map_err(|_| format!("use an id such as {letter}3"))
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum WorkStyleName {
+    HandOver,
+    Together,
+    Short,
 }
