@@ -34,7 +34,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
-        Command::Recent => recent(&here()?),
+        Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
@@ -110,12 +110,19 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
     })
 }
 
-fn recent(store: &Store) -> Result<(), String> {
-    let now = now();
-    for message in hive_core::Recent::read(store.local())?.messages {
-        let minutes = now.saturating_sub(message.at) / 60;
-        let (host, session) = (message.host, message.session);
-        println!("{host}, session {session}, {minutes} minutes ago:\n{}\n", message.text);
+fn recent(store: &Store, forget: bool) -> Result<(), String> {
+    if forget {
+        hive_core::Recent::forget(store.local())?;
+        println!("Forgotten.");
+        return Ok(());
+    }
+    let messages = hive_core::Recent::read(store.local())?.messages;
+    if messages.is_empty() {
+        println!("Hive keeps no messages here.");
+    }
+    for message in messages {
+        let ago = message.ago(now());
+        println!("{}, session {}, {ago}:\n{}\n", message.host, message.session, message.text);
     }
     Ok(())
 }
@@ -212,7 +219,8 @@ fn settings(command: Settings) -> Result<(), String> {
             println!("language: {language}");
             println!("slots: {}", settings.slots);
             println!("backup limit: {} MB", settings.backup_limit_mb);
-            println!("AI attribution in commits: {}", settings.ai_attribution);
+            let credit = if settings.ai_attribution { "allowed" } else { "refused" };
+            println!("AI credit in commits: {credit}");
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }

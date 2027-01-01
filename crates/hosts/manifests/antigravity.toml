@@ -3,6 +3,8 @@ title = "Antigravity"
 gaps = [
   "The documentation does not say that session-start hooks run again after a compaction.",
   "Hive cannot read usage here yet.",
+  "Hive cannot show its own errors at a stop or before a command.",
+  "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 
 [config]

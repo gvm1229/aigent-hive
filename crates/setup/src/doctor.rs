@@ -52,6 +52,12 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
             current.and_then(|ok| ok.then_some(()).ok_or_else(outdated)),
         );
     }
+    if Settings::read(&computer.hive).is_ok_and(|settings| !settings.ai_attribution) {
+        found.push(Finding::Note(
+            "agents may not credit an AI in commits; `hive settings ai-attribution true` allows it"
+                .to_owned(),
+        ));
+    }
     found.push(match backup::summary(computer) {
         Ok(None) => Finding::Note("no backup yet; Hive makes one a day".to_owned()),
         Ok(Some((count, bytes, newest))) => {
@@ -64,14 +70,16 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     for (host, _) in hosts {
         let silent = ran::silent(computer, &host);
         let title = &host.title;
-        found.push(if silent.is_empty() {
-            Finding::Good(format!("{title}: hooks have run"))
-        } else {
-            let silent = silent.join(", ");
+        let names = silent.iter().map(|event| event.name()).collect::<Vec<_>>().join(", ");
+        found.push(if ran::skips(&silent) {
             Finding::Note(format!(
-                "{title}: not run since Hive last changed them: {silent}. Send a message there; if \
-                 this stays, the app skips Hive's hooks"
+                "{title}: these hooks have not run since Hive last changed them: {names}. Start a \
+                 new session there and send a message. If this stays, the app skips Hive's hooks"
             ))
+        } else {
+            let days = ran::days_since(computer, &host);
+            let rest = if names.is_empty() { names } else { format!("; not seen yet: {names}") };
+            Finding::Good(format!("{title}: hooks run, last {days} days ago{rest}"))
         });
         let notes = host.gaps.iter().map(|gap| Finding::Note(format!("{}: {gap}", host.title)));
         found.extend(notes);

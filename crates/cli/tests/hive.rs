@@ -116,12 +116,12 @@ fn doctor_says_which_hooks_a_host_has_not_run() {
     let computer = Computer::new();
     fs::create_dir(computer.home.path().join(".claude")).unwrap();
     let doctor = |command: &str| String::from_utf8(computer.hive(&[command], "").stdout).unwrap();
-    assert!(doctor("install").contains("last changed them: session-start, prompt, stop"));
+    assert!(doctor("install").contains("last changed them: session-start, prompt, pre-tool, stop"));
     computer.call("claude", "session-start", false);
-    assert!(doctor("doctor").contains("last changed them: prompt, stop"));
+    assert!(doctor("doctor").contains("last changed them: prompt, pre-tool, stop"));
     computer.call("claude", "prompt", false);
     computer.call("claude", "stop", false);
-    assert!(doctor("install").contains("Claude Code: hooks have run"), "nothing changed");
+    assert!(doctor("install").contains("Claude Code: hooks run"), "nothing changed");
 }
 
 #[test]
@@ -266,4 +266,41 @@ fn a_fact_saved_once_is_found_again() {
     assert!(String::from_utf8(refused.stderr).unwrap().contains("--confidential"));
     computer.ok(&["knowledge", "remove", "commit-language"], "");
     assert_eq!(computer.ok(&["knowledge", "list"], ""), "");
+}
+
+#[test]
+fn a_lasting_problem_is_told_once_and_heals_where_it_can() {
+    let computer = Computer::new();
+    let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": "hello"});
+    let say = || computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    say();
+    let local = fs::read_dir(computer.home.path().join(".hive/local")).unwrap();
+    let kept = local.map(|entry| entry.unwrap().path().join("recent.json"));
+    let kept = kept.into_iter().find(|path| path.is_file()).unwrap();
+    fs::write(&kept, "{\"messages\": [").unwrap();
+    assert_eq!(say(), "");
+    assert!(computer.ok(&["recent"], "").contains("hello"), "the file starts again");
+    computer.ok(&["recent", "--forget"], "");
+    assert!(computer.ok(&["recent"], "").contains("keeps no messages"));
+
+    let broken = || computer.ok(&["hook", "claude", "stop"], "{}");
+    assert!(broken().contains("did not send"));
+    assert_eq!(broken(), "", "the same notice comes at most once an hour");
+}
+
+#[test]
+fn what_looks_like_a_key_is_not_kept() {
+    let computer = Computer::new();
+    let text = format!("use sk-{} please", "a1".repeat(20));
+    let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": text});
+    computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    assert!(computer.ok(&["recent"], "").contains("keeps no messages"));
+}
+
+#[test]
+fn a_conversation_without_a_folder_works() {
+    let computer = Computer::new();
+    let input = json!({"conversationId": "s1", "cwd": ""});
+    let told = computer.ok(&["hook", "antigravity", "session-start"], &input.to_string());
+    assert!(told.contains("Hive keeps what the user decided") && !told.contains("problem"));
 }

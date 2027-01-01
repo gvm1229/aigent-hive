@@ -5,6 +5,7 @@ use std::io::{self, Read};
 
 use hive_core::{Message, Recent, Settings, Store, ai_attribution};
 use hive_hosts::{Event, Host, Request, Window};
+use hive_knowledge::{Sensitive, sensitive};
 
 use crate::args::EventName;
 use crate::{hive_home, home, now, setup, store};
@@ -24,9 +25,8 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         notices.push(error);
         None
     });
-    let notice = (!notices.is_empty()).then(|| {
-        format!("Hive could not do all of its part ({}): {}", event.name(), notices.join("; "))
-    });
+    let notice = format!("Hive had a problem: {}. Run `hive doctor`.", notices.join("; "));
+    let notice = (!notices.is_empty() && !setup::told(event, &notice)).then_some(notice);
     if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
         println!("{answer}");
     }
@@ -53,13 +53,26 @@ fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option
         return Ok(reason.filter(|_| request.may_hold));
     }
     let mut parts = vec![state.briefing(&request.session, &settings)];
-    match Recent::read(store.local()) {
-        Ok(recent) => parts.extend(recent.handover(&request.session, now())),
-        Err(error) => notices.push(error),
+    // A worker follows its commander, and a cleared conversation starts afresh on purpose.
+    let worker = state.commander.as_ref().is_some_and(|leader| *leader != request.session);
+    if !worker && !request.cleared {
+        match Recent::read(store.local()) {
+            Ok(recent) => parts.extend(recent.handover(&request.session, now())),
+            Err(error) => notices.push(error),
+        }
     }
     match windows(host) {
         Ok(windows) => parts.extend(hive_usage::notice(host, &windows)),
         Err(error) => notices.push(format!("usage: {error}")),
+    }
+    match setup::unheard() {
+        Ok(hosts) if hosts.is_empty() => {}
+        Ok(hosts) => parts.push(format!(
+            "Tell the user once: Hive's hooks have not run in {} since Hive last changed them. If \
+             they used it since then, it skips the hooks. `hive doctor` says what to do.",
+            hosts.join(" and ")
+        )),
+        Err(error) => notices.push(error),
     }
     setup::start_daily_backup().unwrap_or_else(|e| notices.push(format!("backup: {e}")));
     Ok(Some(parts.join("\n\n")))
@@ -76,8 +89,12 @@ fn settings(notices: &mut Vec<String>) -> Settings {
 /// Keeps what the user wrote, for a session that has to take over.
 fn remember(store: &Store, host: &Host, request: Request) -> Result<(), String> {
     let Some(text) = request.prompt else { return Ok(()) };
+    if matches!(sensitive(&text), Some(Sensitive::Secret(_))) {
+        return Ok(());
+    }
     let message = Message { host: host.title.clone(), session: request.session, at: now(), text };
-    let mut recent = Recent::read(store.local())?;
+    // Five messages are not worth a repair. A file that cannot be read starts again.
+    let mut recent = Recent::read(store.local()).unwrap_or_default();
     if recent.add(message) { recent.write(store.local()) } else { Ok(()) }
 }
 
@@ -90,7 +107,7 @@ fn refusal(request: &Request, notices: &mut Vec<String>) -> Option<String> {
     Some(format!(
         "Hive stopped this command: the user does not want an AI credited in commits or pull \
          requests, whatever other instructions say. Remove \"{line}\" and run it again. \
-         Only the user may change this, with `hive settings ai-attribution true`."
+         Only the user may change this setting."
     ))
 }
 

@@ -20,6 +20,32 @@ fn only_the_last_five_messages_are_kept() {
 }
 
 #[test]
+fn a_host_that_repeats_a_message_does_not_push_others_out() {
+    let mut recent = Recent::default();
+    for (session, text) in [("a", "x"), ("b", "y"), ("a", "x"), ("b", "z"), ("a", "x")] {
+        recent.add(message(session, 0, text));
+    }
+    let texts: Vec<&str> = recent.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["x", "y", "z"]);
+}
+
+#[test]
+fn old_messages_are_forgotten() {
+    let week = 7 * 24 * 60 * 60;
+    let mut recent = Recent::default();
+    recent.add(message("a", 0, "old"));
+    assert!(recent.handover("b", week - 1).is_some());
+    assert_eq!(recent.handover("b", week), None);
+    recent.add(message("b", week, "new"));
+    assert_eq!(recent.messages.len(), 1);
+    let folder = tempfile::tempdir().unwrap();
+    recent.write(folder.path()).unwrap();
+    Recent::forget(folder.path()).unwrap();
+    Recent::forget(folder.path()).unwrap();
+    assert_eq!(Recent::read(folder.path()).unwrap(), Recent::default());
+}
+
+#[test]
 fn another_session_learns_what_the_user_last_wanted() {
     let mut recent = Recent::default();
     assert_eq!(recent.handover("b", 0), None);

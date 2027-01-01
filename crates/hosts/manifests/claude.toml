@@ -4,6 +4,7 @@ notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
   "Usage is only known from terminal sessions, through the status line.",
+  "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 
 [config]
@@ -19,6 +20,7 @@ session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
 prompt = "prompt"
+cleared = ["source", "clear"]
 not_the_user = ["<task-notification", "<agent-message", "<cross-session-message", "[SYSTEM NOTIFICATION"]
 
 [usage_source.status_line]
