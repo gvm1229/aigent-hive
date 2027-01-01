@@ -38,6 +38,8 @@ struct Lock {
 #[derive(Deserialize)]
 struct Entry {
     path: PathBuf,
+    /// 0.16 had another name for it.
+    #[serde(alias = "content_digest")]
     digest: String,
 }
 
@@ -51,7 +53,11 @@ pub fn leftovers(computer: &Computer, root: &Path) -> Result<Leftovers, String> 
     }
     let mut found = Leftovers::default();
     let lock = files::read(&hive.join("project.lock"))?;
-    let lock: Lock = toml::from_str(&lock).map_err(|e| files::at(&hive, e))?;
+    let mut lock: Lock = toml::from_str(&lock).map_err(|e| files::at(&hive, e))?;
+    let older = files::read(&hive.join("config").join("project-base.json"))?;
+    if lock.files.is_empty() && !older.is_empty() {
+        lock = serde_json::from_str(&older).map_err(|e| files::at(&hive, e))?;
+    }
     for entry in lock.files {
         let plain = entry.path.components().all(|part| matches!(part, Component::Normal(_)));
         let file = root.join(&entry.path);

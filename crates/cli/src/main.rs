@@ -342,13 +342,13 @@ fn question(store: &Store, command: Question) -> Result<(), String> {
             let here = env::current_dir().map_err(|e| e.to_string())?;
             let project = hive_core::project_root(&here).map_err(|e| e.to_string())?;
             // The question is kept either way.
-            if let Err(error) = discord::ask(store, &project, &question) {
-                println!("It did not reach Discord: {error}");
-            } else if discord::waits(store) {
-                println!(
+            match discord::ask(store, &project, &question) {
+                Err(error) => println!("It cannot be answered from Discord: {error}"),
+                Ok(true) => println!(
                     "It is in Discord too. Run `hive question wait` in the background to hear the \
-                     answer."
-                );
+                     answer. An answer that comes later reaches the next session."
+                ),
+                Ok(false) => {}
             }
         }
         Question::List => {

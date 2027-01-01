@@ -42,6 +42,12 @@ pub fn refusal(
                 let why = "it would credit an AI in a commit or pull request";
                 return Ok(Some((text, told("hephaistos", "Stopped a command", why))));
             }
+            if command.replace('\\', "/").contains("local/discord.json") {
+                let text = "Hive stopped this: that file holds the user's keys for Discord, which no \
+                            agent may see. `hive discord status` says what is connected.";
+                let why = "it would show your keys for Discord";
+                return Ok(Some((text.to_owned(), told("hades", "Stopped a command", why))));
+            }
             let (home, kept) = (home()?, kept()?);
             let guarded = Guarded { home: &home, kept: &kept, locked: &locked };
             let folder = place.as_ref().unwrap_or(&request.folder);

@@ -46,8 +46,7 @@ pub fn sensitive(text: &str) -> Option<Sensitive> {
     if text.split("://").skip(1).any(signs_in) {
         return Some(Sensitive::Secret("an address with a password in it"));
     }
-    let words = text.split(|c: char| c.is_whitespace() || "\"'`,;()<>[]{}=|".contains(c));
-    if words.into_iter().any(is_email) {
+    if text.match_indices('@').any(|(at, _)| is_email(&text[..at], &text[at + 1..])) {
         return Some(Sensitive::Personal("an email address"));
     }
     digits(text).map(Sensitive::Personal)
@@ -79,15 +78,24 @@ fn signs_in(rest: &str) -> bool {
     })
 }
 
-fn is_email(word: &str) -> bool {
-    let word = word.trim_start_matches("mailto:").trim_matches(['.', ':']);
-    let Some((name, host)) = word.split_once('@') else { return false };
-    let host_ok = host.split('.').count() > 1
-        && host.split('.').all(|part| !part.is_empty())
-        && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
-    let ending = host.rsplit('.').next().unwrap_or("");
+/// Whether an address stands around an `@`, whatever touches it: a question mark, a Korean
+/// particle or a star of Markdown.
+fn is_email(before: &str, after: &str) -> bool {
+    let name_start = before.rfind(|c: char| !c.is_ascii_alphanumeric() && !"._%+-".contains(c));
+    let rest = name_start.map_or(before, |at| &before[at..]);
+    let name = rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    let end = after.find(|c: char| !c.is_ascii_alphanumeric() && !".-".contains(c));
+    let (host, next) = after.split_at(end.unwrap_or(after.len()));
+    let host = host.trim_end_matches(['.', '-']);
+    // A path after the host makes it the address of a repository or a page.
+    let place = next.starts_with('/')
+        || next.starts_with(':') && next[1..].starts_with(|c: char| !c.is_whitespace());
+    let parts: Vec<&str> = host.split('.').collect();
+    let ending = parts
+        .last()
+        .is_some_and(|last| last.len() > 1 && last.chars().all(|c| c.is_ascii_alphabetic()));
     let public = ["noreply", "no-reply", "git"].contains(&name) || host.ends_with("example.com");
-    !name.is_empty() && host_ok && ending.chars().all(|c| c.is_ascii_alphabetic()) && !public
+    !name.is_empty() && !place && !public && ending && parts.len() > 1 && !parts.contains(&"")
 }
 
 /// Phone, resident registration and card numbers, by the lengths of their groups.

@@ -5,12 +5,18 @@ description: Move from an old Aigent Hive (0.17.0-test.39 or earlier) to the new
 
 # Move from an old Hive
 
+**If the old version is still installed** (`hive --version` shows 0.16 or 0.17.0-test.39 or earlier), the easiest start is its own `hive uninstall --dry-run`, and after a yes `hive uninstall --confirm`. It takes its rules, plugin and monitor out and keeps the knowledge. Then the user installs the new Hive, and you go on below.
+
 You read the old install and write one file. `hive import` does every step that changes something, and moves old files to a backup instead of deleting them. Never move, edit or delete old files yourself.
 
 1. Look, without changing anything. Old versions differ, so read what is there:
    - `~/.hive/config/*.yml`: language, persona, features.
    - `~/.hive/knowledge/`: Markdown to keep.
-   - Every other entry in `~/.hive`, except `projects` and `settings.toml`, which are new.
+   - Every other entry in `~/.hive`, except `projects`, `settings.toml`, `local`, `private`, `checklists` and `bin`, which are new.
+   - `statusLine` in `~/.claude/settings.json` when its command names `hive usage statusline`. `hive install` puts its own there, so tell the user if it does not.
+   - `~/.agents/directives/00-hive-user.md`, and `aigent-hive` under `~/.gemini/config/skills` and `~/.gemini/config/plugins`.
+   - A second program: `~/.local/bin/hive` or `%LOCALAPPDATA%\AigentHive\bin\hive.exe` from the old installer. If `hive --version` still shows an old version, it comes first on the PATH. Tell the user which one to remove.
+   - On Windows a scheduled task whose name starts with `AigentHive-UsageMonitor`. Show the user how to remove it, for example with `schtasks /Delete /TN NAME`.
    - Hive's blocks in the user's rule files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` in the home folder and in `~/.claude`, `~/.codex`, `~/.gemini`. A block starts and ends with a marker line that names Hive.
    - The plugin of 0.16: `aigent-hive@aigent-hive` in `enabledPlugins` of `~/.claude/settings.json`, and the same in Codex's `config.toml`. The app removes it itself, see step 4.
    - Skills, plugins and agents that Hive wrote in `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`. If you cannot tell whether Hive wrote something, leave it out and tell the user.

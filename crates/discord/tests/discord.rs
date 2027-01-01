@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use hive_discord::{Account, Bot, Posted, Request};
+use hive_discord::{Account, Bot, Posted, Request, Waiting};
 use serde_json::json;
 
 const HOOK: &str = "https://discord.com/api/webhooks/1/abc-DEF_9";
@@ -51,12 +51,14 @@ fn a_question_comes_with_one_emoji_for_each_option() {
     let reply = |_: &Request| (200, json!({"id": "8", "channel_id": "7"}).to_string());
     let server = Server { seen: RefCell::default(), reply: &reply };
     let options = ["A".to_owned(), "B".to_owned()];
-    let sent = with_bot().send(&server.http(), "Which one? @everyone", &options).unwrap();
+    let sent = with_bot()
+        .question(&server.http(), "Which one? @everyone", &options, "Click", "In the app")
+        .unwrap();
     assert_eq!(sent, posted());
     let seen = server.seen.borrow();
     assert_eq!(seen.len(), 3);
     let body = seen[0].body.as_ref().unwrap();
-    assert!(body.contains("2️⃣ B") && body.contains(r#""allowed_mentions":{"parse":[]}"#));
+    assert!(body.contains("2️⃣ B\\nClick") && body.contains(r#""allowed_mentions":{"parse":[]}"#));
     assert_eq!(seen[0].authorization, None, "the token goes only to the bot's own addresses");
     assert!(
         seen[1].url.starts_with("https://discord.com/api/v10/channels/7/messages/8/reactions/")
@@ -64,8 +66,25 @@ fn a_question_comes_with_one_emoji_for_each_option() {
     assert_eq!(seen[1].authorization.as_deref(), Some("Bot t0k"));
     drop(seen);
 
-    let alone = Account::new(HOOK).unwrap().send(&server.http(), "x", &options).unwrap();
-    assert!(alone.options.is_empty(), "without a bot nobody could read an answer");
+    // Nobody could read or choose these, so they are only listed.
+    let many: Vec<String> = (0..10).map(|n| format!("Option {n}")).collect();
+    let long = ["x".repeat(1200), "y".to_owned()];
+    let alone = Account::new(HOOK).unwrap();
+    for (account, options) in [(alone, &options[..]), (with_bot(), &many), (with_bot(), &long)] {
+        server.seen.borrow_mut().clear();
+        let sent =
+            account.question(&server.http(), &"?".repeat(3000), options, "Click", "In the app");
+        assert!(sent.unwrap().options.is_empty());
+        let seen = server.seen.borrow();
+        let body: serde_json::Value = serde_json::from_str(seen[0].body.as_ref().unwrap()).unwrap();
+        let text = body["content"].as_str().unwrap();
+        assert!(seen.len() == 1 && text.contains("- ") && !text.contains("1️⃣"));
+        assert!(text.chars().count() <= 2000, "{}", text.chars().count());
+    }
+    // A long question is cut, and its options are not.
+    server.seen.borrow_mut().clear();
+    with_bot().question(&server.http(), &"?".repeat(3000), &options, "Click", "x").unwrap();
+    assert!(server.seen.borrow()[0].body.as_ref().unwrap().contains("…\\n1️⃣ A\\n2️⃣ B"));
 }
 
 #[test]
@@ -73,7 +92,7 @@ fn only_the_users_own_click_is_an_answer() {
     let ask = |count: u64, people: serde_json::Value| {
         let reply = move |request: &Request| {
             let message = json!({"reactions": [
-                {"emoji": {"name": "1️⃣"}, "count": 1}, {"emoji": {"name": "2️⃣"}, "count": count},
+                {"emoji": {"name": "1\u{20e3}"}, "count": 1}, {"emoji": {"name": "2\u{20e3}"}, "count": count},
             ]});
             let text = if request.url.contains("reactions/") { &people } else { &message };
             (200, text.to_string())
@@ -119,7 +138,7 @@ fn what_discord_refuses_is_said_in_words_and_without_keys() {
     for (status, word) in [(401, "token"), (403, "may not"), (404, "webhook"), (500, "500")] {
         let reply = move |_: &Request| (status, "{}".to_owned());
         let server = Server { seen: RefCell::default(), reply: &reply };
-        let error = with_bot().send(&server.http(), "x", &[]).unwrap_err();
+        let error = with_bot().send(&server.http(), "x").unwrap_err();
         assert!(error.contains(word) && !error.contains("t0k") && !error.contains("abc-DEF"));
     }
 }
@@ -138,4 +157,21 @@ fn the_keys_stay_in_one_file() {
     }
     Account::forget(hive.path()).unwrap();
     assert!(Account::read(hive.path()).unwrap().is_none());
+}
+
+#[test]
+fn two_sessions_add_to_the_same_list() {
+    let folder = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for id in 0..8 {
+            let folder = folder.path();
+            scope.spawn(move || {
+                Waiting::change(folder, |waiting| {
+                    waiting.posted.insert(id, posted());
+                })
+                .unwrap();
+            });
+        }
+    });
+    assert_eq!(Waiting::read(folder.path()).unwrap().posted.len(), 8);
 }

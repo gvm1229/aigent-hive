@@ -569,5 +569,27 @@ fn an_old_hive_leaves_a_project_and_what_people_changed_stays() {
         assert_eq!(facts[0].key, "deploy-day");
         assert!(leftovers(computer, &root).unwrap().old.is_empty());
         assert!(clean(computer, &computer.home).is_err());
+
+        // 0.16 kept another record of the same.
+        let older = computer.home.join("code/older");
+        write(&older.join(".agents/skills/x/SKILL.md"), "hello\n");
+        let record = format!(
+            r#"{{"schema_version": 1, "files": [{{"path": ".agents/skills/x/SKILL.md", "kind": "k",
+            "content_digest": "{hello}", "content": ""}}]}}"#
+        );
+        write(&older.join(".hive/config/project-base.json"), &record);
+        let found = leftovers(computer, &older).unwrap();
+        assert!(found.old.contains(&older.join(".agents/skills/x/SKILL.md")));
+    });
+}
+
+#[test]
+fn an_import_never_moves_what_the_new_hive_keeps() {
+    on_computer(&[], |computer| {
+        for name in ["local", "private", "checklists", "projects", "settings.toml"] {
+            let path = computer.hive.join(name);
+            let text = format!("schema = 1\nremove = ['{}']\n", path.display());
+            assert!(Import::parse(&text).unwrap().plan(computer).is_err(), "{name}");
+        }
     });
 }

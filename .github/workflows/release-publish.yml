@@ -40,7 +40,12 @@ jobs:
           APPROVAL: ${{ inputs.approval }}
         run: |
           test "$(cargo xtask version)" = "$VERSION"
-          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]; then exit 0; fi
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]; then
+            if [ "$GITHUB_REF" != refs/heads/develop ]; then
+              echo "A numbered test ships from develop only" >&2; exit 1
+            fi
+            exit 0
+          fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "$VERSION is neither a numbered test nor a stable version" >&2; exit 1
           fi
@@ -51,6 +56,9 @@ jobs:
             echo "The maintainer has not approved exactly this version" >&2; exit 1
           fi
           test -s "docs/notes/$VERSION.md"
+          if grep -q "aigent-hive@test" README.md README.ko.md; then
+            echo "A README still tells people to install the test version" >&2; exit 1
+          fi
 
   build:
     needs: plan
@@ -167,6 +175,9 @@ jobs:
             notes=(--latest --notes-file "docs/notes/$VERSION.md")
           else
             notes=(--prerelease --generate-notes)
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "The release is already there"; exit 0
           fi
           gh release create "v$VERSION" tarballs/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Aigent Hive $VERSION" "${notes[@]}"
