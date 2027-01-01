@@ -163,7 +163,9 @@ pub fn daily() -> Result<(), String> {
 
 fn curl(address: &str) -> Result<String, String> {
     let mut command = Command::new("curl");
-    command.args(["-fsS", "--proto", "=https", "--max-time", "20", address]).stdin(Stdio::null());
+    command
+        .args(["-fsS", "--proto", "=https", "--max-time", "20", "--max-filesize", "65536", address])
+        .stdin(Stdio::null());
     let output = command.output().map_err(|e| format!("curl: {e}"))?;
     if !output.status.success() {
         return Err(format!("curl: {}", String::from_utf8_lossy(&output.stderr).trim()));

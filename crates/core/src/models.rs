@@ -5,10 +5,14 @@ use std::path::{Path, PathBuf};
 /// Models by host, then by kind of work.
 pub type Models = BTreeMap<String, BTreeMap<String, String>>;
 
-/// The models that Hive suggests: the newest table that was fetched, or the one built in.
+/// The models that Hive suggests: those built in, and over them the table fetched last.
 pub fn suggested(hive: &Path) -> Models {
+    let mut models = read(include_str!("../../../models/table.json")).unwrap_or_default();
     let fetched = fs::read_to_string(file(hive)).ok().and_then(|text| read(&text));
-    fetched.or_else(|| read(include_str!("../../../models/table.json"))).unwrap_or_default()
+    for (host, kinds) in fetched.unwrap_or_default() {
+        models.entry(host).or_default().extend(kinds);
+    }
+    models
 }
 
 /// Keeps a fetched table. It comes over the network, so it may hold names and nothing else.

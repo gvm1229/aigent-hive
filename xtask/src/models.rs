@@ -24,6 +24,8 @@ struct Family {
     kind: String,
     page: String,
     id: String,
+    #[serde(default)]
+    dash: bool,
     /// The maintainer's hold: this version, until one appears that is not in `skip`.
     stay: Option<String>,
     #[serde(default)]
@@ -40,7 +42,12 @@ pub fn update(root: &Path) -> Result<(), String> {
     let mut pages = BTreeMap::new();
     for (name, address) in &families.pages {
         let arguments = ["-fsSL", "--proto", "=https", "--max-time", "60", address];
-        pages.insert(name.as_str(), output(root, "curl", &arguments)?);
+        // A page that fails names nothing, so its families keep their models and are reported.
+        let page = output(root, "curl", &arguments).unwrap_or_else(|error| {
+            eprintln!("{name}: {error}");
+            String::new()
+        });
+        pages.insert(name.as_str(), page);
     }
     let old = read("table.json").ok().and_then(|text| serde_json::from_str(&text).ok());
     let (table, missing) = choose(&families.family, &pages, &old.unwrap_or_default());
@@ -81,9 +88,7 @@ fn choose(
         let before = old.get(&family.host).and_then(|kinds| kinds.get(&family.kind));
         let id = match held.or(newest.as_ref()) {
             Some(version) => {
-                // The page decides how a version is written, such as 5-6 or 6.1.
-                let dash = family.host == "claude";
-                let version = if dash { version.replace('.', "-") } else { version.clone() };
+                let version = if family.dash { version.replace('.', "-") } else { version.clone() };
                 Some(family.id.replace("{}", &version))
             }
             None => {
@@ -114,8 +119,9 @@ fn versions(page: &str, id: &str) -> Vec<String> {
     found.collect()
 }
 
-fn same(one: &str, other: &str) -> bool {
-    parts(one) == parts(other)
+/// Whether `one` is the skipped version or a small change of it, such as 6.2.1 for 6.2.
+fn same(skip: &str, one: &str) -> bool {
+    parts(one).starts_with(&parts(skip))
 }
 
 fn parts(version: &str) -> Vec<u32> {

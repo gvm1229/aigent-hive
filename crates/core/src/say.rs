@@ -2,48 +2,82 @@
 //! Agents always get the English text.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use crate::Language;
 
-/// `text` in this language. What the table does not know stays as it is.
-pub fn say(language: Language, text: &str) -> String {
-    if language == Language::En {
-        return text.to_owned();
-    }
-    let table: BTreeMap<String, String> =
-        toml::from_str(include_str!("../korean.toml")).expect("built-in table");
-    let mut patterns: Vec<(&str, &str)> =
-        table.iter().filter(|(en, _)| en.contains("{1}")).map(|(en, ko)| (&**en, &**ko)).collect();
-    // The one that says most about the text is tried first.
-    patterns.sort_by_key(|(en, _)| std::cmp::Reverse(en.len()));
-    let lines = text.split('\n').map(|line| one(&table, &patterns, line));
-    lines.collect::<Vec<_>>().join("\n")
+/// The English texts with the user's. Those with parts that change come again as patterns, the one
+/// that says most about a text first.
+struct Table {
+    all: BTreeMap<String, String>,
+    patterns: Vec<(String, String)>,
 }
 
-fn one(table: &BTreeMap<String, String>, patterns: &[(&str, &str)], line: &str) -> String {
+static KOREAN: LazyLock<Table> = LazyLock::new(|| {
+    let all: BTreeMap<String, String> =
+        toml::from_str(include_str!("../korean.toml")).expect("built-in table");
+    let changing = all.iter().filter(|(en, _)| en.contains("{1}"));
+    let mut patterns: Vec<_> = changing.map(|(en, ko)| (en.clone(), ko.clone())).collect();
+    patterns.sort_by_key(|(en, _)| std::cmp::Reverse(en.len()));
+    Table { all, patterns }
+});
+
+/// What joins several messages into one line.
+const JOINTS: [&str; 3] = [": ", "; ", ", "];
+/// A pattern with fewer letters than this fits much by chance.
+const SHORT: usize = 12;
+
+/// `text` in this language. What the table does not know stays as it is.
+pub fn say(language: Language, text: &str) -> String {
+    match language {
+        Language::En => text.to_owned(),
+        Language::Ko => text.split('\n').map(one).collect::<Vec<_>>().join("\n"),
+    }
+}
+
+fn one(line: &str) -> String {
     let text = line.trim_start();
     let indent = &line[..line.len() - text.len()];
-    if let Some(known) = table.get(text) {
-        return format!("{indent}{known}");
+    format!("{indent}{}", translated(text, indent.is_empty()))
+}
+
+fn translated(text: &str, first: bool) -> String {
+    let Table { all, patterns } = &*KOREAN;
+    if let Some(known) = all.get(text) {
+        return known.clone();
     }
     // A command or setting, and after some spaces what it does.
     if let Some((name, about)) = text.split_once("  ") {
         let gap = &about[..about.len() - about.trim_start().len()];
         // `note` at the start of a line is a word, and indented it is a command.
-        let word = table.get(name).filter(|_| indent.is_empty()).map_or(name, String::as_str);
-        return format!("{indent}{word}  {gap}{}", one(table, patterns, about.trim_start()));
+        let word = all.get(name).filter(|_| first).map_or(name, String::as_str);
+        return format!("{word}  {gap}{}", translated(about.trim_start(), false));
+    }
+    // A name before a message that is known as a whole.
+    if let Some((name, rest)) = text.split_once(": ")
+        && let Some(known) = all.get(rest)
+    {
+        return format!("{name}: {known}");
     }
     for (en, ko) in patterns {
-        if let Some(parts) = fit(en, text) {
-            let mut said = (*ko).to_owned();
+        let letters: usize =
+            en.split('{').map(|part| part.split_once('}').map_or(part, |p| p.1).len()).sum();
+        let joined = |part: &&str| JOINTS.iter().any(|joint| part.contains(joint));
+        let parts = fit(en, text).filter(|parts| letters >= SHORT || !parts.iter().any(joined));
+        if let Some(parts) = parts {
+            let mut said = ko.clone();
             for (index, part) in parts.iter().enumerate() {
-                let part = one(table, patterns, part);
-                said = said.replace(&format!("{{{}}}", index + 1), &part);
+                said = said.replace(&format!("{{{}}}", index + 1), &translated(part, false));
             }
-            return format!("{indent}{said}");
+            return said;
         }
     }
-    line.to_owned()
+    for joint in JOINTS {
+        if let Some((left, right)) = text.split_once(joint) {
+            return format!("{}{joint}{}", translated(left, false), translated(right, false));
+        }
+    }
+    text.to_owned()
 }
 
 /// What stands in `text` where the pattern has `{1}`, `{2}` and so on, in this order.

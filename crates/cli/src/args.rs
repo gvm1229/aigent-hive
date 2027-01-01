@@ -116,7 +116,7 @@ pub enum Command {
     Hook { host: String, event: EventName },
     /// Ask hosts for their limits. Hive starts this itself
     #[command(hide = true)]
-    RefreshUsage,
+    RefreshUsage { host: String },
     /// Fill a host's status line. Hosts call this, not people
     #[command(hide = true)]
     StatusLine { host: String },
@@ -444,7 +444,8 @@ pub enum Settings {
         #[arg(action = clap::ArgAction::Set)]
         sent: bool,
     },
-    /// Say whether Hive asks npm once a day for a newer version: true or false
+    /// Say whether Hive looks online once a day for a newer version and suggested models: true
+    /// or false
     UpdateCheck {
         #[arg(action = clap::ArgAction::Set)]
         on: bool,

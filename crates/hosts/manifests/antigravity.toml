@@ -3,7 +3,7 @@ title = "Antigravity"
 gaps = [
   "Its own memory has no documented switch, so it stays beside Hive's.",
   "The documentation does not say that session-start hooks run again after a compaction.",
-  "Usage comes from `agy usage` at most every half hour, so it can lag behind, and needs the command line of Antigravity.",
+  "Hive reads usage here with `agy usage`, only while you work here or when you run `hive usage`. That command starts a part of Antigravity and contacts Google.",
   "Hive cannot show its own errors at a stop or before a command.",
   "Hive cannot show notices here. It asks the agent to show them.",
   "Hive cannot remind the agent of your instructions when it is about to ask you something.",
@@ -22,8 +22,9 @@ folder = "cwd"
 already_continued = "continuationActive"
 prompt = "lastUserInput"
 
-# Its documentation calls this command read-only. Its output is not documented, so the fields are
-# found by name.
+# Measured 2027-01-02: it starts Antigravity's own server and writes files of that app, so Hive
+# runs it only for someone who uses the app. Its output is not documented, so the fields are found
+# by name.
 [usage_source.command]
 program = "agy"
 arguments = ["usage", "--json"]

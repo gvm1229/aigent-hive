@@ -8,6 +8,8 @@ use crate::{Language, say};
 pub struct Role {
     pub name: String,
     pub title: String,
+    /// Other spellings that the user may write or say.
+    pub also: String,
     pub does: String,
     pub commands: Vec<String>,
     pub skills: Vec<String>,
@@ -78,7 +80,7 @@ impl Role {
         let what = language.pick("Ran", "실행");
         let (because, so) = (language.pick("Why", "이유"), language.pick("Result", "결과"));
         format!(
-            "---\n**Hive · {}** · {does}\n\n- {what}: {ran}\n- {because}: {why}\n- {so}: {result}\n\n---",
+            "\n---\n**Hive · {}** · {does}\n\n- {what}: {ran}\n- {because}: {why}\n- {so}: {result}\n\n---",
             self.title
         )
     }

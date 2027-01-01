@@ -27,6 +27,8 @@ impl Computer {
             .current_dir(self.project.path())
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
+            // The computer that runs the tests may speak another language.
+            .env("HIVE_LANGUAGE", "en")
             .env_remove("HIVE_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")

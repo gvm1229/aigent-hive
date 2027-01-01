@@ -25,15 +25,18 @@ const told = atom({ plugin: 'hive-screen', key: 'told' }, null)
 // The status line knows the limits only in a terminal. This knows them in the desktop app too.
 async function limits($, e, next) {
   const result = await next(e)
-  const { rateLimits } = await $.session.usage()
-  const known = rateLimits.filter(one => one.resetsAt)
+  const known = e.changed.includes('rateLimits') ? e.rateLimits.filter(one => one.resetsAt) : []
   if (known.length) {
     const windows = known.map(one => [
       one.kind,
       { used_percentage: one.percentUsed, resets_at: Math.round(Date.parse(one.resetsAt) / 1000) },
     ])
     const stdin = JSON.stringify({ rate_limits: Object.fromEntries(windows) })
-    await $.process.run([PROGRAM, 'status-line', 'claude'], { stdin, timeoutMs: 5000 })
+    try {
+      await $.process.run([PROGRAM, 'status-line', 'claude'], { stdin, timeoutMs: 5000 })
+    } catch {
+      // Hive was removed or moved. Its check says so, and nothing here depends on it.
+    }
   }
   return result
 }

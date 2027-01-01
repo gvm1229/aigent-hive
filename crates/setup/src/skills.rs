@@ -115,10 +115,10 @@ fn called(role: &Role) -> String {
             code(&role.commands)
         ));
     }
-    let (name, title, does) = (&role.name, &role.title, &role.does);
+    let (name, title, also, does) = (&role.name, &role.title, &role.also, &role.does);
     format!(
         "---\nname: {name}\ndescription: The part of Hive that {does}. Use only when the user says \
-         the name {title}.\n---\n\n# {title}\n\nThe user called this part of Hive by its name. It \
+         the name {title} ({also}).\n---\n\n# {title}\n\nThe user called this part of Hive by its name. It \
          {does}. Do what they ask with what fits:\n\n{ways}\nIf they gave no task, say in one or \
          two sentences what {title} can do here and ask what they want. Before you delete \
          anything, show what goes and wait for a yes.\n{}",
