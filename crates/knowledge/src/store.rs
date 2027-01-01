@@ -4,8 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::date::is_date;
+use crate::upkeep::{Concern, concerns};
 use crate::words::{all_words, same, words};
-use crate::{Fact, Sensitive, sensitive};
+use crate::{Fact, Sensitive, history, sensitive};
 
 /// The facts of one project and those that hold everywhere.
 ///
@@ -25,6 +26,11 @@ pub struct New {
     pub text: String,
     pub names: Vec<String>,
     pub until: Option<String>,
+    pub from: Option<String>,
+    /// Makes it a topic page.
+    pub title: Option<String>,
+    /// Why an older text with this key no longer holds.
+    pub because: Option<String>,
     pub everywhere: bool,
     pub confidential: bool,
     /// The user or agent looked at what seemed personal and says it is not.
@@ -50,13 +56,24 @@ impl Knowledge {
 
     /// Every fact that holds here on the day `today`, the project's own first.
     pub fn facts(&self, today: &str) -> Result<Vec<Fact>, String> {
+        let mut facts = self.all()?;
+        facts.retain(|fact| fact.holds(today));
+        Ok(facts)
+    }
+
+    /// What a person should look at.
+    pub fn concerns(&self, today: &str) -> Result<Vec<Concern>, String> {
+        Ok(concerns(&self.all()?, today))
+    }
+
+    fn all(&self) -> Result<Vec<Fact>, String> {
         let mut found: BTreeMap<String, Fact> = BTreeMap::new();
         let mut order = Vec::new();
         for folder in self.folders() {
             for path in files(&folder)? {
                 let mut fact = read(&path)?;
                 fact.confidential = folder.starts_with(&self.private);
-                if fact.holds(today) && !found.contains_key(&fact.key) {
+                if !found.contains_key(&fact.key) {
                     order.push(fact.key.clone());
                     found.insert(fact.key.clone(), fact);
                 }
@@ -71,11 +88,18 @@ impl Knowledge {
         let similar = self.similar(&new, today)?;
         let old = self.places(&new.key);
         let replaced = old.first().map(|path| read(path)).transpose()?.map(|fact| fact.text);
+        let replaced = replaced.filter(|text| *text != new.text.trim());
+        if let (Some(text), Some(path)) = (&replaced, old.first()) {
+            let because = new.because.as_deref();
+            history::note(&self.history(path), &new.key, today, "replaced", because, text)?;
+        }
         let fact = Fact {
             key: new.key,
             names: new.names,
             added: today.to_owned(),
             until: new.until,
+            from: new.from,
+            title: new.title,
             text: new.text.trim().to_owned(),
             confidential: new.confidential,
         };
@@ -83,7 +107,7 @@ impl Knowledge {
         for path in old.iter().filter(|path| **path != file) {
             fs::remove_file(path).map_err(|e| at(path, e))?;
         }
-        Ok(Added { replaced: replaced.filter(|text| *text != fact.text), similar })
+        Ok(Added { replaced, similar })
     }
 
     /// Writes a fact as it is, without the checks of `add`.
@@ -108,14 +132,43 @@ impl Knowledge {
         fs::write(path, fact.print()).map_err(|e| at(path, e))
     }
 
-    /// Deletes a fact and returns its text.
-    pub fn remove(&self, key: &str) -> Result<String, String> {
+    /// Deletes a fact and returns its text, which goes to the history.
+    pub fn remove(&self, key: &str, because: Option<&str>, today: &str) -> Result<String, String> {
         let places = self.places(key);
-        let text = read(places.first().ok_or_else(|| format!("there is no fact {key}"))?)?.text;
-        for path in places {
-            fs::remove_file(&path).map_err(|e| at(&path, e))?;
+        let path = places.first().ok_or_else(|| format!("there is no fact {key}"))?;
+        let text = read(path)?.text;
+        history::note(&self.history(path), key, today, "removed", because, &text)?;
+        for path in &places {
+            fs::remove_file(path).map_err(|e| at(path, e))?;
         }
         Ok(text)
+    }
+
+    /// Deletes a fact and everything the history says about it.
+    pub fn forget(&self, key: &str) -> Result<(), String> {
+        for path in self.places(key) {
+            fs::remove_file(&path).map_err(|e| at(&path, e))?;
+        }
+        for folder in self.folders() {
+            history::forget(&self.history(&folder.join("any")), key)?;
+        }
+        Ok(())
+    }
+
+    /// What a fact said before.
+    pub fn past(&self, key: &str) -> Result<Vec<String>, String> {
+        let mut found = Vec::new();
+        for folder in self.folders() {
+            found.extend(history::of(&self.history(&folder.join("any")), key)?);
+        }
+        Ok(found)
+    }
+
+    /// The file that keeps the history for the folder of `fact`.
+    fn history(&self, fact: &Path) -> PathBuf {
+        let folder = fact.parent().unwrap_or(fact);
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        folder.with_file_name("history").join(format!("{name}.md"))
     }
 
     /// The facts that best match a search, best first.
@@ -166,6 +219,10 @@ fn check(new: &New, today: &str) -> Result<(), String> {
     {
         return Err(format!("`{until}` is not a coming day; write it like {today}"));
     }
+    let one_line = |text: &Option<String>| text.as_ref().is_none_or(|text| !text.contains('\n'));
+    if !one_line(&new.from) || !one_line(&new.title) {
+        return Err("a source or title is one line".to_owned());
+    }
     let all = format!("{}\n{}", new.text, new.names.join("\n"));
     match sensitive(&all) {
         Some(Sensitive::Secret(what)) => {
@@ -198,7 +255,8 @@ struct Entry {
 
 impl Entry {
     fn new(fact: Fact) -> Self {
-        let subject = all_words(&format!("{} {}", fact.key, fact.names.join(" ")));
+        let title = fact.title.as_deref().unwrap_or("");
+        let subject = all_words(&format!("{} {title} {}", fact.key, fact.names.join(" ")));
         let text = all_words(&fact.text);
         Self { fact, subject, text }
     }
@@ -215,7 +273,7 @@ impl Entry {
 }
 
 /// The facts that match best, by the usual measure for text (BM25). `least` words must match.
-fn ranked(facts: Vec<Fact>, query: &str, least: usize, most: usize) -> Vec<Fact> {
+pub(crate) fn ranked(facts: Vec<Fact>, query: &str, least: usize, most: usize) -> Vec<Fact> {
     let query = words(query);
     let least = least.min(query.len()).max(1);
     let entries: Vec<Entry> = facts.into_iter().map(Entry::new).collect();
@@ -254,7 +312,7 @@ fn ranked(facts: Vec<Fact>, query: &str, least: usize, most: usize) -> Vec<Fact>
 }
 
 /// The share of words that two texts have in common, from 0 to 1.
-fn alike(a: &[String], b: &[String]) -> f64 {
+pub(crate) fn alike(a: &[String], b: &[String]) -> f64 {
     let common = a.iter().filter(|word| b.iter().any(|other| same(word, other))).count();
     let all = a.len() + b.len() - common.min(b.len());
     if all == 0 { 0.0 } else { as_float(common) / as_float(all) }

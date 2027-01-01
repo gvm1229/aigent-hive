@@ -19,10 +19,12 @@ An instruction to follow, such as "always" or "never", is not a fact. Use `hive 
    - `KEY` names the subject in small English letters and dashes: `commit-language`, not `user-wants-korean-commits`.
    - `TEXT` is one or two sentences that make sense alone in a year. Write real dates, never "today". Give the reason if the user gave one.
    - `--name` up to three times: what the user would call it in Korean and in English. Without it a question in the other language may not find the fact.
+   - `--from`: who said it and when, or the file or link that shows it. Without a source nobody can check it later.
    - `--global` if it holds in every project.
+   - Link a fact that belongs to it with `[[key]]` in the text.
 3. Something about a person, such as a name with an address, phone, email or career: add `--confidential`. Never put a confidential fact into a file of a project, a commit, an issue or a message to others unless the user asks for that.
 4. Passwords, keys and tokens: never save them anywhere.
-5. When the user asks to forget something: `hive knowledge remove KEY`, and nothing else. Do not save that it was removed.
+5. When a fact is wrong and nothing takes its place: `hive knowledge remove KEY --because "REASON"`. When the user wants something forgotten: `hive knowledge remove KEY --forget`, which clears its history too. Never save that something was removed.
 
 A correction applies to the mistake it was about. Do not turn it into a general rule.
 

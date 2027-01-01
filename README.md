@@ -13,6 +13,7 @@ A small harness for Claude Code, Codex and Antigravity. It keeps agents from for
 - **Keeps your instructions.** They are stored per project and shown again in every new session, in all three apps.
 - **Keeps track of work.** Agents see what is ready, what waits and what is done. Hive computes it, so nobody has to remember.
 - **Holds an early stop.** An agent that wants to stop with open work is reminded once.
+- **Remembers what matters.** Facts about you and your projects are plain Markdown files with a source, links and topic pages. Agents search them in every app. What is personal is kept apart, and nothing is tidied up without your consent. You can also connect folders of your own notes; Hive only reads them.
 - **Collects questions.** Agents queue a question and go on with the rest.
 - **Leads several sessions** with a limit you set, and shows how much of a subscription is used.
 

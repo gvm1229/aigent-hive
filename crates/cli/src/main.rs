@@ -240,6 +240,9 @@ fn settings(command: Settings) -> Result<(), String> {
             });
             println!("language: {language}");
             println!("slots: {}", settings.slots);
+            for folder in &settings.knowledge_folders {
+                println!("connected folder: {}", folder.display());
+            }
             println!("usage notice from: {}%", settings.usage.notice);
             for (host, levels) in &settings.usage.hosts {
                 for (limit, level) in levels {

@@ -91,6 +91,13 @@ fn answer(
             Err(error) => notices.push(error),
         }
     }
+    if !worker {
+        let folder = if nowhere { home()? } else { request.folder.clone() };
+        match knowledge::at_start(&folder) {
+            Ok(text) => parts.extend(text),
+            Err(error) => notices.push(error),
+        }
+    }
     match usage::reminder(host, &request.session, &settings, &mut seen) {
         Ok(text) => parts.extend(text),
         Err(error) => notices.push(format!("usage: {error}")),
