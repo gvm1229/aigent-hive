@@ -9,6 +9,7 @@ publish.workspace = true
 clap.workspace = true
 hive-checklist.workspace = true
 hive-core.workspace = true
+hive-guard.workspace = true
 hive-hosts.workspace = true
 hive-knowledge.workspace = true
 hive-setup.workspace = true

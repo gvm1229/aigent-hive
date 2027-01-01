@@ -15,10 +15,12 @@ pub fn install(host: &Host, text: &str, program: &str, windows: bool) -> Result<
     let shell = |arguments: &[&str]| format!("{prefix}\"{program}\" {}", arguments.join(" "));
     let text = edit(host, text, |event, entries| {
         let arguments = ["hook", &host.name, event.name()];
+        let tools: Vec<&str> = host.tool.groups.values().flatten().map(String::as_str).collect();
         let values = [
             ("$PROGRAM", json!(program)),
             ("$ARGUMENTS", json!(arguments)),
             ("$SHELL", json!(shell(&arguments))),
+            ("$TOOLS", json!(tools.join("|"))),
         ];
         let entry = fill(&host.hook(event).entry, &values);
         match entries.iter().position(|e| is_hives(host, event, e)) {

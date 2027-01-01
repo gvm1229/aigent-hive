@@ -390,3 +390,124 @@ fn a_folder_is_connected_only_when_the_user_says_so() {
     let own = computer.home.path().to_str().unwrap().to_owned();
     assert!(!computer.hive(&["knowledge", "connect", &own], "").status.success());
 }
+
+/// What a host sends before a tool runs in Claude Code.
+fn before(computer: &Computer, tool: &str, input: &Value) -> Option<Value> {
+    let input = json!({
+        "session_id": "s1", "cwd": computer.project.path(), "tool_name": tool, "tool_input": input,
+    });
+    let answer = computer.ok(&["hook", "claude", "pre-tool"], &input.to_string());
+    (!answer.is_empty())
+        .then(|| serde_json::from_str::<Value>(&answer).unwrap()["hookSpecificOutput"].clone())
+}
+
+fn refused(answer: Option<Value>) -> bool {
+    answer.is_some_and(|answer| answer["permissionDecision"] == "deny")
+}
+
+fn git(computer: &Computer, args: &[&str]) {
+    let done = Command::new("git")
+        .args(["-c", "user.email=me@x.y", "-c", "user.name=Me", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(computer.project.path())
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+#[test]
+fn a_protected_file_is_refused_noticed_and_brought_back() {
+    let computer = Computer::new();
+    let file = computer.project.path().join("orders.db");
+    fs::write(&file, "orders").unwrap();
+    fs::write(computer.project.path().join(".env"), "KEY=1").unwrap();
+    computer.ok(&["protect", "add", "orders.db"], "");
+    computer.call("claude", "session-start", false);
+    let path = file.to_str().unwrap();
+    assert!(refused(before(&computer, "Write", &json!({"file_path": path}))));
+    for command in ["rm orders.db", "echo > orders.db", "rm -rf .", "rm .env"] {
+        assert!(refused(before(&computer, "Bash", &json!({"command": command}))), "{command}");
+    }
+    assert!(before(&computer, "Bash", &json!({"command": "cat orders.db .env"})).is_none());
+
+    // Something the check cannot read destroys them all the same.
+    fs::write(&file, "broken").unwrap();
+    fs::remove_file(computer.project.path().join(".env")).unwrap();
+    let told = computer.call("claude", "stop", false);
+    assert!(told.contains("orders.db changed") && told.contains(".env is gone"), "{told}");
+    assert_eq!(computer.call("claude", "stop", false), "", "once is enough");
+    computer.ok(&["protect", "restore", "orders.db"], "");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "orders");
+    computer.ok(&["protect", "remove", "orders.db"], "");
+    assert!(!refused(before(&computer, "Write", &json!({"file_path": path}))));
+}
+
+#[test]
+fn git_may_not_throw_away_work_that_is_not_committed() {
+    let computer = Computer::new();
+    git(&computer, &["init", "-q"]);
+    fs::write(computer.project.path().join("a.txt"), "1").unwrap();
+    git(&computer, &["add", "."]);
+    git(&computer, &["commit", "-qm", "first"]);
+    let reset = || refused(before(&computer, "Bash", &json!({"command": "git reset --hard"})));
+    assert!(!reset(), "there is nothing to lose");
+    fs::write(computer.project.path().join("a.txt"), "2").unwrap();
+    assert!(reset());
+}
+
+#[test]
+fn a_commit_that_credits_an_ai_through_a_file_is_noticed_at_the_end() {
+    let computer = Computer::new();
+    git(&computer, &["init", "-q"]);
+    git(&computer, &["config", "user.email", "me@x.y"]);
+    let message = computer.home.path().join("message");
+    let commit = |text: &str| {
+        fs::write(&message, text).unwrap();
+        git(&computer, &["commit", "--allow-empty", "-qF", message.to_str().unwrap()]);
+    };
+    commit("before\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+    computer.call("claude", "session-start", false);
+    assert_eq!(computer.call("claude", "stop", false), "", "older commits are not this session's");
+    commit("it's done\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+    assert!(computer.call("claude", "stop", false).contains("credits an AI"));
+    assert_eq!(computer.call("claude", "stop", false), "");
+}
+
+#[test]
+fn a_commander_cannot_start_more_workers_than_slots() {
+    let computer = Computer::new();
+    let spawn = || refused(before(&computer, "Agent", &json!({"prompt": "look"})));
+    computer.ok(&["settings", "slots", "1"], "");
+    computer.ok(&["work", "add", "one"], "");
+    computer.ok(&["work", "start", "w1", "--session", "s2"], "");
+    assert!(!spawn(), "a session that leads nobody may use helpers as it likes");
+    computer.ok(&["orchestrate", "start", "--session", "s1"], "");
+    assert!(spawn());
+    computer.ok(&["work", "done", "w1"], "");
+    assert!(!spawn());
+}
+
+#[test]
+fn a_question_brings_up_what_the_user_already_said() {
+    let computer = Computer::new();
+    computer.ok(&["commitment", "add", "Numbered test releases need no approval"], "");
+    let asked =
+        json!({"questions": [{"question": "May I publish the next numbered test release?"}]});
+    let told = before(&computer, "AskUserQuestion", &asked).unwrap();
+    assert!(told["additionalContext"].as_str().unwrap().contains("need no approval"));
+    let other = json!({"questions": [{"question": "Which color?"}]});
+    assert!(before(&computer, "AskUserQuestion", &other).is_none());
+
+    let added =
+        computer.ok(&["commitment", "add", "Every numbered test release needs approval"], "");
+    assert!(added.contains("may be about the same") && added.contains("c1"));
+}
+
+#[test]
+fn the_apps_browser_is_refused_only_when_the_user_wants_their_own() {
+    let computer = Computer::new();
+    let open = || refused(before(&computer, "mcp__Claude_Browser__navigate", &json!({})));
+    assert!(!open());
+    computer.ok(&["settings", "own-browser", "true"], "");
+    assert!(open());
+}

@@ -34,11 +34,17 @@ reply = '{"injectSteps":[{"systemMessage":{"systemMessage":"$TEXT"}}]}'
 [tool]
 name = "/toolCall/name"
 command = "/toolCall/args/CommandLine"
-shells = ["run_command"]
+paths = ["/toolCall/args/Path"]
+
+[tool.groups]
+shell = ["run_command"]
+edit = ["write_file", "edit_file"]
+spawn = ["invoke_subagent"]
+ask = ["ask_question"]
 
 [events.pre-tool]
 key = "PreToolUse"
-entry = '{"matcher":"run_command","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+entry = '{"matcher":"$TOOLS","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"decision":"deny","reason":"$TEXT"}'
 
 [events.stop]

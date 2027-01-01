@@ -36,6 +36,9 @@ pub struct Settings {
     /// Whether backups hold the confidential facts.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub backup_confidential: bool,
+    /// Whether web pages open in the user's own browser and not in the one of the app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_browser: bool,
     /// Folders of Markdown of the user's own that a search also looks into. Never changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledge_folders: Vec<PathBuf>,
@@ -105,6 +108,7 @@ impl Default for Settings {
             persona: None,
             slots: default_slots(),
             backup_limit_mb: default_backup_limit(),
+            own_browser: false,
             knowledge_folders: Vec::new(),
             usage: Usage::default(),
             backup_place: None,

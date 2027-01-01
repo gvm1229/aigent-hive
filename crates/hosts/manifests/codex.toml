@@ -60,11 +60,17 @@ reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalCo
 [tool]
 name = "/tool_name"
 command = "/tool_input/command"
-shells = ["Bash"]
+patch = "/tool_input/command"
+
+[tool.groups]
+shell = ["Bash"]
+edit = ["apply_patch"]
+spawn = ["spawn_agent"]
+ask = ["request_user_input"]
 
 [events.pre-tool]
 key = "PreToolUse"
-entry = '{"matcher":"Bash","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+entry = '{"matcher":"$TOOLS","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
 context = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"$TEXT"}}'
 

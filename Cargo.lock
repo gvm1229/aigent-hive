@@ -168,6 +168,7 @@ dependencies = [
  "clap",
  "hive-checklist",
  "hive-core",
+ "hive-guard",
  "hive-hosts",
  "hive-knowledge",
  "hive-setup",
@@ -189,10 +190,19 @@ dependencies = [
 name = "hive-core"
 version = "0.17.0-test.40"
 dependencies = [
+ "hive-guard",
  "serde",
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "hive-guard"
+version = "0.17.0-test.40"
+dependencies = [
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

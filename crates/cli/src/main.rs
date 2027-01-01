@@ -2,6 +2,7 @@
 
 mod args;
 mod checklist;
+mod guard;
 mod hook;
 mod knowledge;
 mod setup;
@@ -35,6 +36,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
+        Command::Protect(command) => guard::protect(&here()?, command),
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => usage::show(),
@@ -56,8 +58,10 @@ fn commitment(store: &Store, command: Commitment) -> Result<(), String> {
         Commitment::Add { text, before_stop, session, supersedes } => {
             let trigger = if before_stop { Trigger::BeforeStop } else { Trigger::Always };
             let scope = session.map_or(Scope::Project, Scope::Session);
+            let before = store.read()?;
             let id = store.update(|state| state.commit(&text, scope, trigger, supersedes))?;
             println!("c{id}");
+            similar(&before, &text, supersedes);
         }
         Commitment::List { session } => {
             for item in store.read()?.binding(session.as_deref()) {
@@ -71,6 +75,24 @@ fn commitment(store: &Store, command: Commitment) -> Result<(), String> {
         Commitment::Withdraw { id } => store.update(|state| state.close(id, Status::Withdrawn))?,
     }
     Ok(())
+}
+
+/// Shows instructions on the same subject. Only the agent and the user can tell a conflict.
+fn similar(before: &State, text: &str, supersedes: Option<u32>) {
+    let others: Vec<_> =
+        before.binding(None).into_iter().filter(|one| Some(one.id) != supersedes).collect();
+    let texts: Vec<&str> = others.iter().map(|one| one.text.as_str()).collect();
+    let found = hive_knowledge::matching(text, &texts, 3, 3);
+    if found.is_empty() {
+        return;
+    }
+    println!(
+        "These instructions may be about the same. If they conflict with the new one, ask the user \
+         whether it replaces them, joins them or both stay, then use `hive commitment withdraw ID`:"
+    );
+    for index in found {
+        println!("- c{} {}", others[index].id, texts[index]);
+    }
 }
 
 fn work(store: &Store, command: Work) -> Result<(), String> {
@@ -254,6 +276,7 @@ fn settings(command: Settings) -> Result<(), String> {
             let place = settings.backup_place.as_deref().unwrap_or(Path::new("default"));
             println!("backup place: {}", place.display());
             println!("confidential facts in backups: {}", settings.backup_confidential);
+            println!("web pages in your own browser: {}", settings.own_browser);
             let credit = if settings.ai_attribution { "allowed" } else { "refused" };
             println!("AI credit in commits: {credit}");
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
@@ -299,6 +322,7 @@ fn settings(command: Settings) -> Result<(), String> {
                 }
             );
         }
+        Settings::OwnBrowser { own } => settings.own_browser = own,
         Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use hive_hosts::{Event, all, find, install, uninstall};
+use hive_hosts::{Event, Tool, all, find, install, uninstall};
 use serde_json::{Value, json};
 
 fn parse(text: &str) -> Value {
@@ -46,25 +46,35 @@ fn an_agent_is_held_once_per_turn() {
 }
 
 #[test]
-fn a_shell_command_is_read_and_other_tools_are_not() {
-    for (host, shell, other) in [
-        ("claude", "PowerShell", "Write"),
-        ("codex", "Bash", "apply_patch"),
-        ("antigravity", "run_command", "edit_file"),
-    ] {
-        let host = find(host).unwrap();
-        let command = |tool: &str, command: Value| {
-            let input = json!({
-                "session_id": "s", "conversationId": "s", "cwd": "/p",
-                "tool_name": tool, "tool_input": {"command": command},
-                "toolCall": {"name": tool, "args": {"CommandLine": command}},
-            });
-            host.request(Event::PreTool, &input.to_string()).map(|request| request.command)
-        };
-        assert_eq!(command(shell, json!("git status")).unwrap().as_deref(), Some("git status"));
-        assert_eq!(command(other, json!("x")).unwrap(), None);
-        assert!(command(shell, json!(1)).unwrap_err().contains("did not send"));
-    }
+fn what_an_agent_is_about_to_do_is_read_from_every_host() {
+    let read = |host: &str, tool: &str, input: Value| {
+        let message = json!({
+            "session_id": "s", "conversationId": "s", "cwd": "/p",
+            "tool_name": tool, "tool_input": input, "toolCall": {"name": tool, "args": input},
+        });
+        find(host).unwrap().request(Event::PreTool, &message.to_string()).map(|r| r.tool)
+    };
+    let shell = Ok(Some(Tool::Shell("git status".into())));
+    assert_eq!(read("claude", "PowerShell", json!({"command": "git status"})), shell);
+    assert_eq!(read("codex", "Bash", json!({"command": "git status"})), shell);
+    assert_eq!(read("antigravity", "run_command", json!({"CommandLine": "git status"})), shell);
+    assert!(read("claude", "Bash", json!({})).unwrap_err().contains("did not send"));
+
+    let edit = |path: &str| Ok(Some(Tool::Edit(vec![(path.into(), false)])));
+    assert_eq!(read("claude", "Write", json!({"file_path": "/p/a"})), edit("/p/a"));
+    assert_eq!(read("claude", "NotebookEdit", json!({"notebook_path": "/p/b"})), edit("/p/b"));
+    assert_eq!(read("antigravity", "edit_file", json!({"Path": "/p/c"})), edit("/p/c"));
+    let patch =
+        "*** Begin Patch\n*** Update File: a.rs\n-x\n+y\n*** Delete File: b c.rs\n*** End Patch";
+    let files = vec![("a.rs".into(), false), ("b c.rs".into(), true)];
+    assert_eq!(
+        read("codex", "apply_patch", json!({"command": patch})),
+        Ok(Some(Tool::Edit(files)))
+    );
+
+    assert_eq!(read("codex", "spawn_agent", json!({})), Ok(Some(Tool::Spawn)));
+    assert!(matches!(read("claude", "AskUserQuestion", json!({})), Ok(Some(Tool::Ask(_)))));
+    assert_eq!(read("claude", "Read", json!({"file_path": "/p/a"})), Ok(None));
 }
 
 #[test]
