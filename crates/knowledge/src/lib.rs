@@ -4,12 +4,10 @@
 mod date;
 mod fact;
 mod sensitive;
-mod shown;
 mod store;
 mod words;
 
 pub use date::today;
 pub use fact::Fact;
 pub use sensitive::{Sensitive, sensitive};
-pub use shown::Shown;
 pub use store::{Added, Knowledge, New};

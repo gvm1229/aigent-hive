@@ -22,6 +22,9 @@ pub struct Work {
     /// Work that must be finished first. Only older items, so there is never a cycle.
     pub needs: Vec<u32>,
     pub status: WorkStatus,
+    /// What is done, what comes next and why, for whoever takes it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,7 +47,7 @@ impl State {
             self.work_item(*id)?;
         }
         let id = next(self.work.iter().map(|w| w.id));
-        self.work.push(Work { id, title, needs, status: WorkStatus::Open });
+        self.work.push(Work { id, title, needs, status: WorkStatus::Open, note: None });
         Ok(id)
     }
 
@@ -56,7 +59,12 @@ impl State {
         match &work.status {
             WorkStatus::Open => {}
             WorkStatus::Started(owner) if *owner == session => return Ok(()),
-            WorkStatus::Started(owner) => return Err(format!("w{id} belongs to session {owner}")),
+            WorkStatus::Started(owner) => {
+                return Err(format!(
+                    "w{id} belongs to session {owner}. If that one has ended, run `hive work \
+                     release w{id}` first"
+                ));
+            }
             WorkStatus::Done | WorkStatus::Dropped => return Err(format!("w{id} is finished")),
         }
         let waits = self.waits_for(work);
@@ -79,6 +87,14 @@ impl State {
             WorkStatus::Started(session) => Some((w, session.as_str())),
             _ => None,
         })
+    }
+
+    /// Says where a piece of work stands.
+    pub fn note_work(&mut self, id: u32, note: &str) -> Result<(), String> {
+        let note = text(note, "a note")?;
+        let work = self.work.iter_mut().find(|w| w.id == id);
+        work.ok_or_else(|| format!("there is no work w{id}"))?.note = Some(note);
+        Ok(())
     }
 
     /// Returns started work to the pool, for example when its session is gone.

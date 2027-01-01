@@ -142,6 +142,8 @@ pub(crate) struct Hook {
     pub entry: String,
     /// The JSON that carries text back to the host.
     reply: String,
+    /// The JSON that only tells the agent something, where `reply` would refuse or hold.
+    context: Option<String>,
     /// Input values that must match, or Hive stays silent.
     #[serde(default)]
     only_if: BTreeMap<String, String>,
@@ -284,6 +286,13 @@ impl Host {
             }
         }
         Ok(Some(answer.to_string()))
+    }
+
+    /// The answer that lets a tool run and tells the agent something. `None` where the host
+    /// cannot do that.
+    pub fn aside(&self, event: Event, text: &str) -> Option<String> {
+        let template = self.hook(event).context.as_ref()?;
+        Some(fill(template, &[("$TEXT", Value::from(text))]).to_string())
     }
 
     pub(crate) fn hook(&self, event: Event) -> &Hook {

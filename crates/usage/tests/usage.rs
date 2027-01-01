@@ -1,7 +1,7 @@
 use std::fs;
 
 use hive_hosts::find;
-use hive_usage::{notice, read, record};
+use hive_usage::{read, record};
 use serde_json::json;
 
 #[test]
@@ -23,10 +23,7 @@ fn claude_limits_come_from_its_status_line() {
     );
     assert_eq!(record(hive.path(), &claude, "{}").unwrap(), "");
     assert_eq!(seen(1000).len(), 2);
-    let text = notice(&claude, &seen(1000)).unwrap();
-    assert!(text.contains("5 hours 85%") && !text.contains("7 days"));
     assert_eq!(seen(3000).len(), 1, "a window that has reset says nothing");
-    assert!(notice(&claude, &seen(3000)).is_none());
 }
 
 #[test]

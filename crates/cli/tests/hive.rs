@@ -183,15 +183,50 @@ fn a_commander_leads_through_the_commands() {
 }
 
 #[test]
-fn high_usage_is_a_notice_and_never_a_stop() {
+fn high_usage_is_told_once_and_only_keeps_extra_workers_from_starting() {
     let computer = Computer::new();
-    let line = json!({"rate_limits": {
-        "five_hour": {"used_percentage": 96, "resets_at": 99_999_999_999_u64},
-    }});
-    assert_eq!(computer.ok(&["status-line", "claude"], &line.to_string()).trim(), "5 hours 96%");
-    assert!(computer.call("claude", "session-start", false).contains("usage is high: 5 hours 96%"));
-    assert_eq!(computer.call("claude", "stop", false), "");
-    assert!(computer.ok(&["usage"], "").contains("Codex: unknown"));
+    let report = |used: u32| {
+        let input = json!({"rate_limits": {
+            "seven_day": {"used_percentage": used, "resets_at": 4_102_444_800_u64},
+        }});
+        computer.ok(&["status-line", "claude"], &input.to_string());
+    };
+    let command = || {
+        let cwd = computer.project.path();
+        let input = json!({
+            "session_id": "s1", "cwd": cwd, "tool_name": "Bash", "tool_input": {"command": "ls"},
+        });
+        computer.ok(&["hook", "claude", "pre-tool"], &input.to_string())
+    };
+    report(70);
+    assert!(!computer.call("claude", "session-start", false).contains("usage is high"));
+    assert_eq!(command(), "");
+    computer.ok(&["settings", "usage-notice", "60", "--host", "claude", "--limit", "7 days"], "");
+    let told: Value = serde_json::from_str(&command()).unwrap();
+    let told = &told["hookSpecificOutput"];
+    assert!(told["additionalContext"].as_str().unwrap().contains("7 days 70%"));
+    assert!(told.get("permissionDecision").is_none(), "the command still runs");
+    assert_eq!(command(), "", "once is enough");
+    assert!(!computer.call("claude", "stop", false).contains("usage"));
+
+    for title in ["one", "two"] {
+        computer.ok(&["work", "add", title], "");
+    }
+    computer.ok(&["work", "start", "w1", "--session", "s2"], "");
+    computer.ok(&["settings", "usage-hold", "65"], "");
+    let refused = computer.hive(&["work", "start", "w2", "--session", "s1"], "");
+    assert!(String::from_utf8(refused.stderr).unwrap().contains("no extra worker"));
+    computer.ok(&["work", "start", "w1", "--session", "s2"], "");
+    computer.ok(&["work", "done", "w1"], "");
+    computer.ok(&["work", "start", "w2", "--session", "s1"], "");
+}
+
+#[test]
+fn a_note_reaches_the_next_app() {
+    let computer = Computer::new();
+    assert!(computer.ok(&["note"], "").contains("no note"));
+    computer.ok(&["note", "login works, logout is next"], "");
+    assert!(computer.call("antigravity", "session-start", false).contains("logout is next"));
 }
 
 #[test]

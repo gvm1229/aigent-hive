@@ -6,8 +6,9 @@ use xtask::{output, package, run, structure};
 const USAGE: &str = "usage: cargo xtask <check | structure | version | package PROGRAMS OUT>";
 
 fn main() -> ExitCode {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits inside the repository");
+    // Asked for now and not when this was built: two checkouts may share one build folder.
+    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR").to_owned());
+    let root = Path::new(&here).parent().expect("xtask sits inside the repository");
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {

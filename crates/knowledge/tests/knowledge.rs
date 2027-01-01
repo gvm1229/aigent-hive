@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use hive_knowledge::{Knowledge, New, Sensitive, Shown, sensitive, today};
+use hive_knowledge::{Knowledge, New, Sensitive, sensitive, today};
 
 const DAY: &str = "2027-01-02";
 
@@ -164,20 +164,6 @@ fn nothing_is_shown_unasked_for_one_chance_word() {
     assert_eq!(shown("Fix the login page"), 1, "two facts that say the same take one place");
     assert_eq!(shown("login"), 1);
     assert_eq!(shown(""), 0);
-}
-
-#[test]
-fn a_session_sees_each_fact_once_until_it_loses_its_memory() {
-    let home = tempfile::tempdir().unwrap();
-    let store = at(home.path());
-    store.add(new("font", "Use Pretendard."), DAY).unwrap();
-    let shown = |session: &str| {
-        let mut shown = Shown::read(home.path()).unwrap();
-        shown.new_for(session, store.facts(DAY).unwrap()).unwrap().len()
-    };
-    assert_eq!([shown("a"), shown("a"), shown("b")], [1, 0, 1]);
-    Shown::read(home.path()).unwrap().forget("a").unwrap();
-    assert_eq!([shown("a"), shown("b")], [1, 0]);
 }
 
 #[test]

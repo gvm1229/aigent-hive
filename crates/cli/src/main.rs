@@ -5,6 +5,7 @@ mod checklist;
 mod hook;
 mod knowledge;
 mod setup;
+mod usage;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,9 @@ fn run(command: Command) -> Result<(), String> {
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
+        Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
-        Command::Usage => hook::usage(),
+        Command::Usage => usage::show(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
         Command::Checklist { file, no_open } => checklist::ask(&file, !no_open),
@@ -78,9 +80,17 @@ fn work(store: &Store, command: Work) -> Result<(), String> {
         }
         Work::List => print!("{}", work_list(&store.read()?)),
         Work::Start { id, session } => {
-            let slots = hive_core::Settings::read(&hive_home()?)?.slots;
-            store.update(|state| state.start_work(id, &session, slots))?;
+            let settings = hive_core::Settings::read(&hive_home()?)?;
+            let seen = hive_core::Seen::read(store.local())?;
+            store.update(|state| {
+                let extra = state.started().any(|(_, owner)| owner != session);
+                if extra && let Some(reason) = usage::hold(&session, &settings, &seen)? {
+                    return Err(reason);
+                }
+                state.start_work(id, &session, settings.slots)
+            })?;
         }
+        Work::Note { id, text } => store.update(|state| state.note_work(id, &text))?,
         Work::Release { id } => store.update(|state| state.release_work(id))?,
         Work::Done { id } => store.update(|state| state.finish_work(id, false))?,
         Work::Drop { id } => store.update(|state| state.finish_work(id, true))?,
@@ -109,6 +119,17 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
         state.commander = commander;
         Ok(())
     })
+}
+
+fn note(store: &Store, text: Option<String>) -> Result<(), String> {
+    match text {
+        Some(text) => store.update(|state| state.write_note(&text, now())),
+        None => {
+            let note = store.read()?.note;
+            println!("{}", note.map_or("There is no note.".to_owned(), |note| note.text));
+            Ok(())
+        }
+    }
 }
 
 fn recent(store: &Store, forget: bool) -> Result<(), String> {
@@ -219,6 +240,13 @@ fn settings(command: Settings) -> Result<(), String> {
             });
             println!("language: {language}");
             println!("slots: {}", settings.slots);
+            println!("usage notice from: {}%", settings.usage.notice);
+            for (host, levels) in &settings.usage.hosts {
+                for (limit, level) in levels {
+                    println!("usage notice from: {level}% in {host} {limit}");
+                }
+            }
+            println!("no extra worker from: {}%", settings.usage.hold);
             println!("backup limit: {} MB", settings.backup_limit_mb);
             let place = settings.backup_place.as_deref().unwrap_or(Path::new("default"));
             println!("backup place: {}", place.display());
@@ -237,6 +265,13 @@ fn settings(command: Settings) -> Result<(), String> {
         Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots } => settings.slots = slots.into(),
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
+        Settings::UsageNotice { percent, host: Some(host), limit } => {
+            hive_hosts::find(&host)?;
+            let levels = settings.usage.hosts.entry(host).or_default();
+            levels.insert(limit.unwrap_or_default(), percent);
+        }
+        Settings::UsageNotice { percent, .. } => settings.usage.notice = percent,
+        Settings::UsageHold { percent } => settings.usage.hold = percent,
         Settings::BackupPlace { folder } if folder.as_os_str() == "default" => {
             settings.backup_place = None;
         }

@@ -11,6 +11,25 @@ pub struct State {
     pub commitments: Vec<Commitment>,
     pub work: Vec<Work>,
     pub questions: Vec<Question>,
+    /// Where the work stands, for whoever goes on with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
+}
+
+/// A short text that the next one replaces.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub text: String,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+impl State {
+    pub fn write_note(&mut self, note: &str, at: u64) -> Result<(), String> {
+        self.note = Some(Note { text: text(note, "a note")?, at });
+        Ok(())
+    }
 }
 
 /// The next id after the largest one in use.
