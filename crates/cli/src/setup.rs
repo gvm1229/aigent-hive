@@ -10,7 +10,15 @@ use crate::{hive_home, home, now};
 
 pub fn install() -> Result<(), String> {
     hive_setup::install(&computer()?)?;
-    doctor()
+    let first = !hive_core::Settings::path(&hive_home()?).exists();
+    let done = doctor();
+    if first {
+        println!(
+            "\nNext: `hive setup` asks how you want to work. 다음으로 `hive setup`을 실행하면 \
+             원하는 작업 방식을 고를 수 있습니다."
+        );
+    }
+    done
 }
 
 pub fn uninstall() -> Result<(), String> {
@@ -101,6 +109,10 @@ pub fn told(host: &hive_hosts::Host, event: hive_hosts::Event, notice: &str) -> 
 
 pub fn unheard() -> Result<Vec<String>, String> {
     hive_setup::unheard(&computer()?)
+}
+
+pub fn unhooked() -> Result<Vec<String>, String> {
+    hive_setup::unhooked(&computer()?)
 }
 
 pub fn hook_ran(host: &hive_hosts::Host, event: hive_hosts::Event) -> Result<(), String> {

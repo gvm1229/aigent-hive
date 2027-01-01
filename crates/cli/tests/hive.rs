@@ -511,3 +511,46 @@ fn the_apps_browser_is_refused_only_when_the_user_wants_their_own() {
     computer.ok(&["settings", "own-browser", "true"], "");
     assert!(open());
 }
+
+#[test]
+fn setup_asks_everything_itself_and_changes_only_what_was_answered() {
+    let computer = Computer::new();
+    fs::create_dir(computer.home.path().join(".claude")).unwrap();
+    let notes = tempfile::tempdir().unwrap();
+    // Language, style, tone, workers, two levels, own notes, Claude's memory. Then nothing more.
+    let typed = format!("2\\nnope\\n1\\n\\n4\\n70\\n\\n{}\\ny\\n", notes.path().display());
+    let typed = typed.replace("\\n", "\n");
+    let told = computer.ok(&["setup", "--terminal", "--language", "en"], &typed);
+    assert!(told.contains("How do you want to work together?"));
+    assert!(told.contains("For the agent") && told.contains("autoMemoryEnabled"));
+    let shown = computer.ok(&["settings", "show"], "");
+    for part in ["language: ko", "slots: 4", "work style: hand-over", "usage notice from: 70%"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    assert!(shown.contains("no extra worker from: 90%") && shown.contains("connected folder"));
+    assert!(computer.call("claude", "session-start", false).contains("hands work over"));
+}
+
+#[test]
+fn a_raised_number_of_workers_is_shown_and_can_be_taken_back() {
+    let computer = Computer::new();
+    computer.ok(&["settings", "slots", "6", "--hours", "4"], "");
+    assert!(computer.ok(&["settings", "show"], "").contains("slots: 6"));
+    let file = computer.home.path().join(".hive/settings.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let line = text.lines().find(|line| line.starts_with("more_slots")).unwrap();
+    fs::write(&file, text.replace(line, "more_slots = [6, 1000]")).unwrap();
+    assert!(computer.ok(&["settings", "show"], "").contains("slots: 3"), "the hours are over");
+}
+
+#[test]
+fn an_app_that_came_after_hive_is_named_in_the_others() {
+    let computer = Computer::new();
+    fs::create_dir(computer.home.path().join(".claude")).unwrap();
+    computer.hive(&["install"], "");
+    let start = || computer.call("claude", "session-start", false);
+    assert!(!start().contains("does not have Hive's present hooks"));
+    fs::create_dir(computer.home.path().join(".codex")).unwrap();
+    assert!(start().contains("Codex on this computer does not have Hive's present hooks"));
+    assert!(!start().contains("present hooks"), "once a day is enough");
+}

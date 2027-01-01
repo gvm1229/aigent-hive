@@ -25,10 +25,11 @@ impl State {
         if let Some(persona) = &settings.persona {
             parts.push(format!("How the user wants you to talk: {persona}"));
         }
+        parts.extend(settings.work_style.map(|style| style.rule().to_owned()));
         if self.commander.as_deref() == Some(session) {
             parts.push(format!(
                 "You lead the workers of this project. Follow the hive-orchestrate skill.\n{}",
-                self.status(settings.slots)
+                self.status(settings.slots(now))
             ));
         }
         let commitments = self.binding(Some(session)).into_iter().map(|c| commitment(c, session));
@@ -58,8 +59,8 @@ impl State {
     }
 
     /// Why `session` may not stop yet. `None` when it may.
-    pub fn stop_reason(&self, session: &str, settings: &Settings) -> Option<String> {
-        self.unfinished(session).or_else(|| self.idle_commander(session, settings.slots))
+    pub fn stop_reason(&self, session: &str, settings: &Settings, now: u64) -> Option<String> {
+        self.unfinished(session).or_else(|| self.idle_commander(session, settings.slots(now)))
     }
 
     /// Where the work stands, for the commander.

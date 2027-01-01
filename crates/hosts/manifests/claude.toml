@@ -69,3 +69,7 @@ context = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContex
 key = "Stop"
 entry = '{"hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
 reply = '{"decision":"block","reason":"$TEXT"}'
+
+[memory]
+place = "~/.claude/projects/*/memory/*.md"
+off = "set `autoMemoryEnabled` to false in ~/.claude/settings.json"

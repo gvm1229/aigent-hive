@@ -14,6 +14,54 @@ pub enum Language {
     Ko,
 }
 
+impl Language {
+    /// The text in this language.
+    pub fn pick<'a>(self, en: &'a str, ko: &'a str) -> &'a str {
+        match self {
+            Self::En => en,
+            Self::Ko => ko,
+        }
+    }
+}
+
+/// How much an agent does before it comes back to the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkStyle {
+    HandOver,
+    Together,
+    Short,
+}
+
+impl WorkStyle {
+    pub const ALL: [Self; 3] = [Self::HandOver, Self::Together, Self::Short];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HandOver => "hand-over",
+            Self::Together => "together",
+            Self::Short => "short",
+        }
+    }
+
+    /// What an agent is told.
+    pub(crate) fn rule(self) -> &'static str {
+        match self {
+            Self::HandOver => {
+                "The user hands work over. Do everything that needs no one, decide small things that \
+                 are easy to undo and say so, and ask the real questions together at the end."
+            }
+            Self::Together => {
+                "The user works along. Before each larger step, show in a few lines what you will do \
+                 and wait for a yes."
+            }
+            Self::Short => {
+                "The user wants short sessions. Finish one task, check it, run `hive note`, and stop."
+            }
+        }
+    }
+}
+
 /// The user's choices, the same in every project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,9 +72,14 @@ pub struct Settings {
     /// How agents should talk, in the user's words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_style: Option<WorkStyle>,
     /// How many pieces of work may be started at the same time.
     #[serde(default = "default_slots")]
     pub slots: usize,
+    /// Another number until a moment in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_slots: Option<(usize, u64)>,
     /// Older backups go when all together take more than this.
     #[serde(default = "default_backup_limit", skip_serializing_if = "is_default_backup_limit")]
     pub backup_limit_mb: u64,
@@ -106,7 +159,9 @@ impl Default for Settings {
             schema: SCHEMA,
             language: None,
             persona: None,
+            work_style: None,
             slots: default_slots(),
+            more_slots: None,
             backup_limit_mb: default_backup_limit(),
             own_browser: false,
             knowledge_folders: Vec::new(),
@@ -120,6 +175,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// How many pieces of work may run now. A raised number ends by itself.
+    pub fn slots(&self, now: u64) -> usize {
+        self.more_slots.filter(|(_, until)| now < *until).map_or(self.slots, |(more, _)| more)
+    }
+
     pub fn path(home: &Path) -> PathBuf {
         home.join("settings.toml")
     }

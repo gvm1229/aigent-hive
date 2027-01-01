@@ -7,5 +7,5 @@ mod sandbox;
 mod usage;
 
 pub use config::{install, uninstall, verify};
-pub use manifest::{Event, Host, Request, Source, Tool, all, find};
+pub use manifest::{Event, Host, Memory, Request, Source, Tool, all, find};
 pub use usage::Window;

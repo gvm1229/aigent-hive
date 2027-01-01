@@ -26,7 +26,14 @@ pub struct Checklist {
     yes: Option<String>,
     #[serde(default)]
     no: Option<String>,
+    /// Whether each question has room for a reason.
+    #[serde(default = "yes")]
+    notes: bool,
     groups: Vec<Group>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,6 +55,36 @@ struct Item {
     /// Why the agent suggests it.
     #[serde(default)]
     why: String,
+    /// Things to choose one from, instead of yes and no.
+    #[serde(default)]
+    options: Vec<Choosable>,
+    /// A field to fill in, instead of yes and no.
+    #[serde(default)]
+    input: Option<Input>,
+    /// The option or the content of the field that the agent suggests.
+    #[serde(default)]
+    suggest_value: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choosable {
+    value: String,
+    title: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Input {
+    Number,
+    Text,
+}
+
+impl Item {
+    /// Whether the question takes a yes or a no.
+    fn plain(&self) -> bool {
+        self.options.is_empty() && self.input.is_none()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -72,6 +109,9 @@ pub struct Answer {
     pub choice: Choice,
     #[serde(default)]
     pub note: String,
+    /// The chosen option or the filled in field. With it, `choice` is yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 /// What the agent reads. Every question is in it from the start, as postponed.
@@ -95,6 +135,10 @@ impl Checklist {
         if self.schema != SCHEMA {
             return Err(format!("schema {}, this Hive reads schema {SCHEMA}", self.schema));
         }
+        let mut items = self.groups.iter().flat_map(|group| &group.items);
+        if let Some(item) = items.find(|item| !item.options.is_empty() && item.input.is_some()) {
+            return Err(format!("\"{}\" has both options and a field", item.id));
+        }
         let mut seen = BTreeSet::new();
         for id in self.ids() {
             if !seen.insert(id) {
@@ -102,6 +146,17 @@ impl Checklist {
             }
         }
         if seen.is_empty() { Err("there are no questions".to_owned()) } else { Ok(()) }
+    }
+
+    /// Whether an answer fits its question.
+    fn takes(&self, id: &str, answer: &Answer) -> bool {
+        let item = self.groups.iter().flat_map(|g| &g.items).find(|item| item.id == id);
+        item.is_some_and(|item| match (&answer.value, item.input) {
+            (None, _) => answer.choice != Choice::Yes || item.plain(),
+            (Some(value), Some(Input::Number)) => value.parse::<u32>().is_ok(),
+            (Some(value), Some(Input::Text)) => !value.trim().is_empty(),
+            (Some(value), None) => item.options.iter().any(|option| option.value == *value),
+        })
     }
 
     fn ids(&self) -> impl Iterator<Item = &str> {

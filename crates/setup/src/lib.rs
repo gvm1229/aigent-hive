@@ -18,7 +18,7 @@ pub use convert::{Converted, convert};
 pub use doctor::{Finding, doctor};
 pub use import::Import;
 pub use install::{install, uninstall};
-pub use ran::{hook_ran, told, unheard};
+pub use ran::{hook_ran, told, unheard, unhooked};
 pub use restore::{Copy, backups, restore};
 
 /// The computer to work on. Nothing in this crate looks at the real one by itself.

@@ -5,6 +5,7 @@ mod checklist;
 mod guard;
 mod hook;
 mod knowledge;
+mod questions;
 mod setup;
 mod usage;
 
@@ -14,9 +15,13 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fmt::Write};
 
-use args::{Command, Commitment, LanguageName, Model, Orchestrate, Question, Settings, Work};
+use args::{
+    Command, Commitment, LanguageName, Model, Orchestrate, Question, Settings, Work, WorkStyleName,
+};
 use clap::Parser;
-use hive_core::{Ask, Language, Outcome, Scope, State, Status, Store, Trigger, WorkStatus};
+use hive_core::{
+    Ask, Language, Outcome, Scope, State, Status, Store, Trigger, WorkStatus, WorkStyle,
+};
 
 fn main() -> ExitCode {
     match run(Command::parse()) {
@@ -36,6 +41,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
+        Command::Setup { language, terminal } => questions::run(language.map(chosen), terminal),
         Command::Protect(command) => guard::protect(&here()?, command),
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
@@ -109,7 +115,7 @@ fn work(store: &Store, command: Work) -> Result<(), String> {
                 if extra && let Some(reason) = usage::hold(&session, &settings, &seen)? {
                     return Err(reason);
                 }
-                state.start_work(id, &session, settings.slots)
+                state.start_work(id, &session, settings.slots(now()))
             })?;
         }
         Work::Note { id, text } => store.update(|state| state.note_work(id, &text))?,
@@ -125,7 +131,7 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
         Orchestrate::Start { session } => Some(session),
         Orchestrate::Stop => None,
         Orchestrate::Status => {
-            let slots = hive_core::Settings::read(&hive_home()?)?.slots;
+            let slots = hive_core::Settings::read(&hive_home()?)?.slots(now());
             println!("{}", store.read()?.status(slots));
             return Ok(());
         }
@@ -261,7 +267,8 @@ fn settings(command: Settings) -> Result<(), String> {
                 Language::Ko => "ko",
             });
             println!("language: {language}");
-            println!("slots: {}", settings.slots);
+            println!("slots: {}", settings.slots(now()));
+            println!("work style: {}", settings.work_style.map_or("not set", WorkStyle::name));
             for folder in &settings.knowledge_folders {
                 println!("connected folder: {}", folder.display());
             }
@@ -283,13 +290,23 @@ fn settings(command: Settings) -> Result<(), String> {
             return Ok(());
         }
         Settings::Language { language } => {
-            settings.language = Some(match language {
-                LanguageName::En => Language::En,
-                LanguageName::Ko => Language::Ko,
+            settings.language = Some(chosen(language));
+        }
+        Settings::WorkStyle { style } => {
+            settings.work_style = Some(match style {
+                WorkStyleName::HandOver => WorkStyle::HandOver,
+                WorkStyleName::Together => WorkStyle::Together,
+                WorkStyleName::Short => WorkStyle::Short,
             });
         }
-        Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
-        Settings::Slots { slots } => settings.slots = slots.into(),
+        Settings::Slots { slots: 0, .. } => return Err("at least one slot is needed".to_owned()),
+        Settings::Slots { slots, hours: Some(hours) } => {
+            settings.more_slots = Some((slots.into(), now() + u64::from(hours) * 3600));
+        }
+        Settings::Slots { slots, hours: None } => {
+            settings.slots = slots.into();
+            settings.more_slots = None;
+        }
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
         Settings::UsageNotice { percent, host: Some(host), limit } => {
             hive_hosts::find(&host)?;
@@ -329,6 +346,13 @@ fn settings(command: Settings) -> Result<(), String> {
         }
     }
     settings.write(&home)
+}
+
+fn chosen(language: LanguageName) -> Language {
+    match language {
+        LanguageName::En => Language::En,
+        LanguageName::Ko => Language::Ko,
+    }
 }
 
 /// The store of the project in the current folder.

@@ -54,11 +54,11 @@ fn work_has_one_owner_who_may_not_leave_it() {
     state.start_work(id, "a", 3).unwrap();
     assert!(state.start_work(id, "b", 3).unwrap_err().contains("session a"));
     assert!(
-        state.stop_reason("a", &Settings::default()).is_some()
-            && state.stop_reason("b", &Settings::default()).is_none()
+        state.stop_reason("a", &Settings::default(), 0).is_some()
+            && state.stop_reason("b", &Settings::default(), 0).is_none()
     );
     state.release_work(id).unwrap();
-    assert!(state.stop_reason("a", &Settings::default()).is_none());
+    assert!(state.stop_reason("a", &Settings::default(), 0).is_none());
     state.start_work(id, "b", 3).unwrap();
 }
 
@@ -71,11 +71,11 @@ fn an_open_question_holds_only_the_work_that_depends_on_it() {
     let question = state.ask(ask("Which one?", &[held], false)).unwrap().id;
     assert_eq!(ready(&state), [free]);
     assert!(
-        state.stop_reason("s", &Settings::default()).is_none(),
+        state.stop_reason("s", &Settings::default(), 0).is_none(),
         "waiting for the user is a reason to stop"
     );
     assert_eq!(state.answer(question, "B").unwrap(), None);
-    assert!(state.stop_reason("s", &Settings::default()).is_some());
+    assert!(state.stop_reason("s", &Settings::default(), 0).is_some());
     assert!(state.answer(question, "A").is_err());
 }
 
@@ -131,13 +131,13 @@ fn a_commander_keeps_its_role_and_does_not_leave_ready_work() {
     let mut settings = Settings::default();
     settings.slots = 1;
     let mut state = State { commander: Some("boss".to_owned()), ..State::default() };
-    assert!(state.stop_reason("boss", &settings).is_none());
+    assert!(state.stop_reason("boss", &settings, 0).is_none());
     state.add_work("One", vec![]).unwrap();
     state.add_work("Two", vec![]).unwrap();
-    assert!(state.stop_reason("boss", &settings).unwrap().contains("0 of 2 done"));
-    assert!(state.stop_reason("other", &settings).is_none());
+    assert!(state.stop_reason("boss", &settings, 0).unwrap().contains("0 of 2 done"));
+    assert!(state.stop_reason("other", &settings, 0).is_none());
     state.start_work(1, "worker", 1).unwrap();
-    assert!(state.stop_reason("boss", &settings).is_none(), "waiting for a worker is fine");
+    assert!(state.stop_reason("boss", &settings, 0).is_none(), "waiting for a worker is fine");
     assert!(state.briefing("boss", &settings, 0).contains("You lead"));
     assert!(!state.briefing("worker", &settings, 0).contains("You lead"));
 }

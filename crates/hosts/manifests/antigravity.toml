@@ -1,6 +1,7 @@
 name = "antigravity"
 title = "Antigravity"
 gaps = [
+  "Its own memory has no documented switch, so it stays beside Hive's.",
   "The documentation does not say that session-start hooks run again after a compaction.",
   "Hive cannot read usage here yet.",
   "Hive cannot show its own errors at a stop or before a command.",

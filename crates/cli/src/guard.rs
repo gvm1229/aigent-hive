@@ -45,12 +45,12 @@ pub fn refusal(
             Ok(hit.map(|(path, _)| protected(path)))
         }
         Some(Tool::Spawn) if state.commander.as_deref() == Some(&request.session) => {
-            if state.free_slots(settings.slots) == 0 {
+            if state.free_slots(settings.slots(crate::now())) == 0 {
                 return Ok(Some(format!(
                     "Hive stopped this: all {} slots for workers are taken. Wait for one to \
                      finish, or run `hive work release ID` for one that has ended. Only the user \
                      may change the number.",
-                    settings.slots
+                    settings.slots(crate::now())
                 )));
             }
             if state.started().next().is_none() {
