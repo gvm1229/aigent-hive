@@ -11,6 +11,8 @@ mod shared;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use hive_core::Settings;
 use hive_knowledge::{Sensitive, sensitive};
@@ -100,8 +102,15 @@ impl<'a> Sync<'a> {
         let address = self.address().ok_or("no repository is connected")?;
         let lock = self.hive.join("local").join("sync.lock");
         let lock = File::create(&lock).map_err(|e| at(&lock, e))?;
-        if lock.try_lock().is_err() {
-            return Err("another sync is running".to_owned());
+        // Another round takes seconds. A program that starts at this moment may also hold the lock
+        // for an instant on some systems.
+        let mut tries = 0;
+        while lock.try_lock().is_err() {
+            tries += 1;
+            if tries > 40 {
+                return Err("another sync is running".to_owned());
+            }
+            thread::sleep(Duration::from_millis(250));
         }
         let settings = Settings::read(&self.hive)?;
         let mut round = Round::default();
