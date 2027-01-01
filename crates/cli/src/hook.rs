@@ -2,12 +2,12 @@
 
 use std::io::{self, Read};
 
-use hive_core::{Message, Recent, Seen, Settings, Store, ai_attribution};
+use hive_core::{Message, Recent, Seen, Settings, Store};
 use hive_hosts::{Event, Host, Request};
 use hive_knowledge::{Sensitive, sensitive, today};
 
 use crate::args::EventName;
-use crate::{hive_home, home, knowledge, now, setup, store, usage};
+use crate::{guard, hive_home, home, knowledge, now, setup, store, usage};
 
 /// How many facts one message may bring along.
 const FACTS: usize = 5;
@@ -52,21 +52,22 @@ fn answer(
     aside: &mut Option<String>,
 ) -> Result<Option<String>, String> {
     let request = host.request(event, &input()?)?;
-    if event == Event::PreTool
-        && let Some(reason) = refusal(&request, notices)
-    {
-        return Ok(Some(reason));
-    }
     // Antigravity has conversations without a folder.
     let nowhere = request.folder.as_os_str().is_empty();
     let store = store(&if nowhere { home()? } else { request.folder.clone() })?;
     if event == Event::PreTool {
+        let (settings, state) = (settings(notices), store.read()?);
+        if let Some(reason) = guard::refusal(&request, &store, &state, &settings)? {
+            return Ok(Some(reason));
+        }
         // A long turn has no other moment to hear that a limit is near.
         let mut seen = Seen::read(store.local())?;
-        *aside = usage::reminder(host, &request.session, &settings(notices), &mut seen)?;
-        if aside.is_some() {
+        let near = usage::reminder(host, &request.session, &settings, &mut seen)?;
+        if near.is_some() {
             seen.write()?;
         }
+        let parts: Vec<String> = guard::aside(&request, &state)?.into_iter().chain(near).collect();
+        *aside = (!parts.is_empty()).then(|| parts.join("\n\n"));
         return Ok(None);
     }
     if event == Event::Prompt {
@@ -75,14 +76,23 @@ fn answer(
     let settings = settings(notices);
     let state = store.read()?;
     if event == Event::Stop {
-        let reason = state.stop_reason(&request.session, &settings);
-        return Ok(reason.filter(|_| request.may_hold));
+        if !request.may_hold {
+            return Ok(None);
+        }
+        let open = state.stop_reason(&request.session, &settings);
+        let broken = guard::aftermath(&request, &store, &state, &settings)?;
+        let parts: Vec<String> = broken.into_iter().chain(open).collect();
+        return Ok((!parts.is_empty()).then(|| parts.join("\n\n")));
     }
     let mut parts = vec![state.briefing(&request.session, &settings, now())];
     let mut seen = Seen::read(store.local())?;
     // Whatever this session saw before is gone from its memory now.
     seen.forget(&request.session);
     seen.first(&request.session, &format!("host {}", host.name));
+    let folder = if nowhere { home()? } else { request.folder.clone() };
+    guard::start(&store, &folder, &request.session, &mut seen)
+        .unwrap_or_else(|error| notices.push(error));
+    parts.extend(guard::outside_a_project(&folder)?);
     // A worker follows its commander, and a cleared conversation starts afresh on purpose.
     let worker = state.commander.as_ref().is_some_and(|leader| *leader != request.session);
     if !worker && !request.cleared {
@@ -92,7 +102,6 @@ fn answer(
         }
     }
     if !worker {
-        let folder = if nowhere { home()? } else { request.folder.clone() };
         match knowledge::at_start(&folder) {
             Ok(text) => parts.extend(text),
             Err(error) => notices.push(error),
@@ -162,19 +171,6 @@ fn prompt(
         seen.write()?;
     }
     Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
-}
-
-/// Why this tool may not run, in words for the agent.
-fn refusal(request: &Request, notices: &mut Vec<String>) -> Option<String> {
-    let line = request.command.as_deref().and_then(ai_attribution)?;
-    if settings(notices).ai_attribution {
-        return None;
-    }
-    Some(format!(
-        "Hive stopped this command: the user does not want an AI credited in commits or pull \
-         requests, whatever other instructions say. Remove \"{line}\" and run it again. \
-         Only the user may change this setting."
-    ))
 }
 
 pub fn status_line(host: &str) -> Result<(), String> {

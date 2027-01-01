@@ -48,7 +48,7 @@ pub struct Host {
     /// The JSON that shows text to the user and not to the agent, where the host has one.
     notice: Option<String>,
     input: Input,
-    tool: ToolInput,
+    pub(crate) tool: ToolInput,
     /// `None` when an agent's commands may write to the home folder.
     pub(crate) sandbox: Option<Sandbox>,
     /// Where this host leaves its limits. `None` when Hive cannot read them.
@@ -125,12 +125,41 @@ struct Input {
 /// How the host describes the tool an agent is about to use.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ToolInput {
-    /// JSON pointers to the tool's name and to a shell command.
+pub(crate) struct ToolInput {
+    /// JSON pointers to the tool's name, to a shell command, and to the file that is edited.
     name: String,
     command: String,
-    /// The tools that run a shell command.
-    shells: Vec<String>,
+    #[serde(default)]
+    paths: Vec<String>,
+    /// A pointer to a patch that names its files itself.
+    patch: Option<String>,
+    /// The host's names for the tools that Hive checks.
+    pub groups: BTreeMap<Group, Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Group {
+    Shell,
+    Edit,
+    Spawn,
+    Ask,
+    Preview,
+}
+
+/// What an agent is about to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// Run this shell command.
+    Shell(String),
+    /// Change these files. True for one that is deleted.
+    Edit(Vec<(PathBuf, bool)>),
+    /// Start a helper.
+    Spawn,
+    /// Ask the user this, as the host sends it.
+    Ask(String),
+    /// Use the browser inside the app.
+    Preview,
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,8 +190,8 @@ pub struct Request {
     pub prompt: Option<String>,
     /// The user just cleared the conversation and wants a fresh start.
     pub cleared: bool,
-    /// The shell command the agent is about to run.
-    pub command: Option<String>,
+    /// What the agent is about to do, if Hive checks that.
+    pub tool: Option<Tool>,
 }
 
 pub fn all() -> Vec<Host> {
@@ -233,24 +262,39 @@ impl Host {
             let start = prompt.trim_start();
             !self.input.not_the_user.iter().any(|mark| start.starts_with(mark))
         });
-        let command = (event == Event::PreTool)
-            .then(|| self.command(&Value::Object(input)))
+        let tool = (event == Event::PreTool)
+            .then(|| self.read_tool(&Value::Object(input)))
             .transpose()?
             .flatten();
-        Ok(Request { session, folder: folder.into(), may_hold, prompt, cleared, command })
+        Ok(Request { session, folder: folder.into(), may_hold, prompt, cleared, tool })
     }
 
-    /// The command, when the tool is a shell.
-    fn command(&self, input: &Value) -> Result<Option<String>, String> {
+    fn read_tool(&self, input: &Value) -> Result<Option<Tool>, String> {
         let text = |at: &str| {
             let value = input.pointer(at).and_then(Value::as_str);
             value.ok_or_else(|| format!("{} did not send `{at}`", self.title))
         };
         let name = text(&self.tool.name)?;
-        if !self.tool.shells.iter().any(|shell| shell == name) {
-            return Ok(None);
-        }
-        text(&self.tool.command).map(|command| Some(command.to_owned()))
+        // A name may end in `.*`, as in the pattern that the host gets.
+        let fits = |known: &String| match known.strip_suffix(".*") {
+            Some(start) => name.starts_with(start),
+            None => known == name,
+        };
+        let group = self.tool.groups.iter().find(|(_, names)| names.iter().any(fits));
+        Ok(match group {
+            None => None,
+            Some((Group::Shell, _)) => Some(Tool::Shell(text(&self.tool.command)?.to_owned())),
+            Some((Group::Preview, _)) => Some(Tool::Preview),
+            Some((Group::Spawn, _)) => Some(Tool::Spawn),
+            Some((Group::Ask, _)) => Some(Tool::Ask(input.to_string())),
+            Some((Group::Edit, _)) => Some(Tool::Edit(match &self.tool.patch {
+                Some(patch) => patched(text(patch)?),
+                None => {
+                    let paths = self.tool.paths.iter().filter_map(|at| text(at).ok());
+                    paths.map(|path| (path.into(), false)).collect()
+                }
+            })),
+        })
     }
 
     /// The reply that carries `text` to the agent: context at the start, why a tool may not run,
@@ -298,6 +342,17 @@ impl Host {
     pub(crate) fn hook(&self, event: Event) -> &Hook {
         self.events.get(&event).expect("every manifest covers every event")
     }
+}
+
+/// The files that a patch in Codex's format touches.
+fn patched(patch: &str) -> Vec<(PathBuf, bool)> {
+    let file = |line: &str| {
+        let rest = line.strip_prefix("*** ")?;
+        let (what, path) = rest.split_once(": ")?;
+        let known = ["Update File", "Add File", "Delete File", "Move to"].contains(&what);
+        known.then(|| (path.trim().into(), what == "Delete File"))
+    };
+    patch.lines().filter_map(file).collect()
 }
 
 /// Parses a JSON template and replaces whole string values.

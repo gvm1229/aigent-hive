@@ -50,11 +50,18 @@ reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalCo
 [tool]
 name = "/tool_name"
 command = "/tool_input/command"
-shells = ["Bash", "PowerShell"]
+paths = ["/tool_input/file_path", "/tool_input/notebook_path"]
+
+[tool.groups]
+shell = ["Bash", "PowerShell"]
+edit = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+spawn = ["Agent", "Task"]
+ask = ["AskUserQuestion"]
+preview = ["mcp__Claude_Browser__.*"]
 
 [events.pre-tool]
 key = "PreToolUse"
-entry = '{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
+entry = '{"matcher":"$TOOLS","hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
 context = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"$TEXT"}}'
 

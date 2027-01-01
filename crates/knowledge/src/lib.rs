@@ -14,5 +14,5 @@ pub use date::today;
 pub use fact::Fact;
 pub use folder::{Found, search_folders};
 pub use sensitive::{Sensitive, sensitive};
-pub use store::{Added, Knowledge, New};
+pub use store::{Added, Knowledge, New, matching};
 pub use upkeep::Concern;

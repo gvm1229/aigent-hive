@@ -25,6 +25,9 @@ pub enum Command {
     /// Save and find what agents should know again later
     #[command(subcommand)]
     Knowledge(Knowledge),
+    /// Keep files from being changed or deleted by agents
+    #[command(subcommand)]
+    Protect(Protect),
     /// Say where the work stands, so another session or app can go on. Without text, show it
     Note { text: Option<String> },
     /// Show the user's last messages in this project, from any session
@@ -179,6 +182,20 @@ pub enum Question {
 }
 
 #[derive(Subcommand)]
+pub enum Protect {
+    /// Protect a file as it is now
+    Add { file: PathBuf },
+    /// Show the protected files and whether they are as they should be
+    List,
+    /// Lift the protection
+    Remove { file: PathBuf },
+    /// Bring a file back as it was when it was protected
+    Restore { file: PathBuf },
+    /// Protect the file as it is now, because the change was wanted
+    Accept { file: PathBuf },
+}
+
+#[derive(Subcommand)]
 pub enum Backup {
     /// Show every copy, newest first
     List,
@@ -329,6 +346,12 @@ pub enum Settings {
     BackupConfidential {
         #[arg(action = clap::ArgAction::Set)]
         included: bool,
+    },
+    /// Open web pages in your own browser instead of the one in the app: true or false. Only
+    /// Claude's desktop app can be made to do this
+    OwnBrowser {
+        #[arg(action = clap::ArgAction::Set)]
+        own: bool,
     },
     /// Say whether agents may credit an AI in commits and pull requests: true or false
     AiAttribution {

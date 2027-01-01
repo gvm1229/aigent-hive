@@ -272,6 +272,17 @@ impl Entry {
     }
 }
 
+/// The places of the texts that match a query, best first. `least` words must match.
+pub fn matching(query: &str, texts: &[&str], least: usize, most: usize) -> Vec<usize> {
+    let fact = |(index, text): (usize, &&str)| Fact {
+        key: index.to_string(),
+        text: (*text).to_owned(),
+        ..Fact::default()
+    };
+    let found = ranked(texts.iter().enumerate().map(fact).collect(), query, least, most);
+    found.iter().filter_map(|fact| fact.key.parse().ok()).collect()
+}
+
 /// The facts that match best, by the usual measure for text (BM25). `least` words must match.
 pub(crate) fn ranked(facts: Vec<Fact>, query: &str, least: usize, most: usize) -> Vec<Fact> {
     let query = words(query);

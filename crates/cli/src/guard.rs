@@ -1,0 +1,326 @@
+//! What an agent may not do, and what it should look at again before its turn ends.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::{env, fs};
+
+use hive_core::{Seen, Settings, State, Store, ai_attribution};
+use hive_guard::{Danger, Fate, Protected, danger, is_one_of, key_files};
+use hive_hosts::{Request, Tool};
+use hive_knowledge::matching;
+
+use crate::{args, hive_home, home, usage};
+
+/// How many instructions are shown again before a question.
+const INSTRUCTIONS: usize = 5;
+
+/// Why this tool may not run, in words for the agent.
+pub fn refusal(
+    request: &Request,
+    store: &Store,
+    state: &State,
+    settings: &Settings,
+) -> Result<Option<String>, String> {
+    let locked: Vec<PathBuf> = state.protected.iter().map(|file| file.path.clone()).collect();
+    match &request.tool {
+        Some(Tool::Shell(command)) => {
+            if !settings.ai_attribution
+                && let Some(line) = ai_attribution(command)
+            {
+                return Ok(Some(format!(
+                    "Hive stopped this command: the user does not want an AI credited in commits \
+                     or pull requests, whatever other instructions say. Remove \"{line}\" and run \
+                     it again. Only the user may change this setting."
+                )));
+            }
+            let found = danger(command, &request.folder, &kept(store)?, &locked);
+            Ok(found.and_then(|danger| explain(&danger)))
+        }
+        Some(Tool::Edit(files)) => {
+            let kept = kept(store)?;
+            let hit = files.iter().find(|(path, deletes)| {
+                is_one_of(path, &request.folder, &locked)
+                    || (*deletes && is_one_of(path, &request.folder, &kept))
+            });
+            Ok(hit.map(|(path, _)| protected(path)))
+        }
+        Some(Tool::Spawn) if state.commander.as_deref() == Some(&request.session) => {
+            if state.free_slots(settings.slots) == 0 {
+                return Ok(Some(format!(
+                    "Hive stopped this: all {} slots for workers are taken. Wait for one to \
+                     finish, or run `hive work release ID` for one that has ended. Only the user \
+                     may change the number.",
+                    settings.slots
+                )));
+            }
+            if state.started().next().is_none() {
+                return Ok(None);
+            }
+            usage::hold(&request.session, settings, &Seen::read(store.local())?)
+        }
+        Some(Tool::Preview) if settings.own_browser => Ok(Some(
+            "Hive stopped this: the user wants web pages in their own browser and not in the app's. \
+             Use tools that work in that browser if there are any. Otherwise open the address with \
+             the computer's own command and tell the user what to look at."
+                .to_owned(),
+        )),
+        _ => Ok(None),
+    }
+}
+
+/// What the agent should know while a tool runs.
+pub fn aside(request: &Request, state: &State) -> Result<Option<String>, String> {
+    match &request.tool {
+        Some(Tool::Ask(question)) => {
+            let binding = state.binding(Some(&request.session));
+            let texts: Vec<&str> = binding.iter().map(|one| one.text.as_str()).collect();
+            let lines: Vec<String> = matching(question, &texts, 2, INSTRUCTIONS)
+                .into_iter()
+                .map(|index| format!("- c{} {}", binding[index].id, texts[index]))
+                .collect();
+            Ok((!lines.is_empty()).then(|| {
+                format!(
+                    "The user already said this. If it answers your question, do not wait for \
+                     another answer:\n{}",
+                    lines.join("\n")
+                )
+            }))
+        }
+        Some(Tool::Edit(files)) => {
+            let home = home()?;
+            let loose = files.iter().any(|(path, _)| path.parent() == Some(&home));
+            Ok(loose.then(|| format!("This file lands in the home folder. {}", workspace(&home))))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Where results go when the work belongs to no project.
+pub fn outside_a_project(folder: &Path) -> Result<Option<String>, String> {
+    let home = home()?;
+    let loose = ["", "Desktop", "Documents", "Downloads"].iter().any(|name| {
+        let place = home.join(name);
+        folder == place || fs::canonicalize(folder).ok() == fs::canonicalize(&place).ok()
+    });
+    Ok(loose.then(|| format!("This session is in no project. {}", workspace(&home))))
+}
+
+fn workspace(home: &Path) -> String {
+    let today = hive_knowledge::today(crate::now());
+    let place = home.join("hive-workspace").join(format!("{today}-SUBJECT"));
+    format!("Put files you make for the user into {}, unless they name a place.", place.display())
+}
+
+/// Remembers what must still be there when a turn ends.
+pub fn start(store: &Store, folder: &Path, session: &str, seen: &mut Seen) -> Result<(), String> {
+    let root = hive_core::project_root(folder).map_err(|e| e.to_string())?;
+    let files = key_files(&root).into_iter().map(|file| file.to_string_lossy().into_owned());
+    let list = list(store);
+    fs::create_dir_all(store.local()).map_err(|e| e.to_string())?;
+    let text: Vec<String> = files.collect();
+    fs::write(&list, text.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
+    if seen.find(session, "head ").is_none()
+        && let Some(head) = git(folder, &["rev-parse", "HEAD"])
+    {
+        seen.first(session, &format!("head {}", head.trim()));
+    }
+    Ok(())
+}
+
+/// What went wrong in this turn all the same. Each thing is said once in a session.
+pub fn aftermath(
+    request: &Request,
+    store: &Store,
+    state: &State,
+    settings: &Settings,
+) -> Result<Option<String>, String> {
+    let mut seen = Seen::read(store.local())?;
+    let mut parts = Vec::new();
+    for file in &state.protected {
+        let what = match file.fate() {
+            Fate::Same => continue,
+            Fate::Changed => "changed",
+            Fate::Gone => "is gone",
+        };
+        let path = file.path.display();
+        if seen.first(&request.session, &format!("fate {what} {path}")) {
+            let back = if file.has_copy(&copies(store)) {
+                format!("`hive protect restore \"{path}\"` brings it back")
+            } else {
+                "Hive keeps no copy of a file with keys, so ask the user for it".to_owned()
+            };
+            parts.push(format!(
+                "The protected file {path} {what}. Tell the user. {back}. If the user wanted this, \
+                 run `hive protect accept \"{path}\"`."
+            ));
+        }
+    }
+    for path in fs::read_to_string(list(store)).unwrap_or_default().lines() {
+        if !Path::new(path).exists() && seen.first(&request.session, &format!("fate gone {path}")) {
+            parts.push(format!(
+                "{path} is gone. Such files are in no Git history. If you removed it, tell the \
+                 user and bring it back if you still can."
+            ));
+        }
+    }
+    if !settings.ai_attribution
+        && let Some(head) = seen.find(&request.session, "head ").map(str::to_owned)
+    {
+        for (commit, line) in credited(&request.folder, &head) {
+            if seen.first(&request.session, &format!("credit {commit}")) {
+                parts.push(format!(
+                    "Commit {commit} credits an AI (\"{line}\"), which the user does not want. If \
+                     it is the last commit and not pushed, amend it. Otherwise leave it and tell \
+                     the user."
+                ));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    seen.write()?;
+    Ok(Some(parts.join("\n")))
+}
+
+/// Commits of this user since `head` that credit an AI.
+fn credited(folder: &Path, head: &str) -> Vec<(String, String)> {
+    let me = git(folder, &["config", "user.email"]).unwrap_or_default();
+    let range = format!("{head}..HEAD");
+    let log = git(
+        folder,
+        &["log", "--first-parent", "--no-merges", "--format=%h%x09%ae%x09%B%x00", &range],
+    );
+    let log = log.unwrap_or_default();
+    let commits = log.split('\0').filter_map(|entry| {
+        let mut fields = entry.trim_start().splitn(3, '\t');
+        let (commit, author, message) = (fields.next()?, fields.next()?, fields.next()?);
+        if author != me.trim() {
+            return None;
+        }
+        // The check reads commands, so the message is put into one.
+        let line = ai_attribution(&format!("git commit -m x\ngit commit -m '{message}'"))?;
+        Some((commit.to_owned(), line))
+    });
+    commits.collect()
+}
+
+pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
+    let copies = copies(store);
+    let here = env::current_dir().map_err(|e| e.to_string())?;
+    match command {
+        args::Protect::Add { file } | args::Protect::Accept { file } => {
+            let new = Protected::new(&here.join(&file), &copies)?;
+            if !new.has_copy(&copies) {
+                println!("Hive keeps no copy of this one, because it may hold keys or is large.");
+            }
+            store.update(|state| {
+                state.protected.retain(|old| old.path != new.path);
+                state.protected.push(new);
+                Ok(())
+            })?;
+        }
+        args::Protect::List => {
+            for file in store.read()?.protected {
+                let fate = match file.fate() {
+                    Fate::Same => "as it should be",
+                    Fate::Changed => "CHANGED",
+                    Fate::Gone => "GONE",
+                };
+                println!("{}  {fate}", file.path.display());
+            }
+        }
+        args::Protect::Remove { file } => {
+            let old = find(store, &here, &file)?;
+            store.update(|state| {
+                state.protected.retain(|one| one.path != old.path);
+                Ok(())
+            })?;
+            old.forget(&copies)?;
+        }
+        args::Protect::Restore { file } => {
+            let old = find(store, &here, &file)?;
+            if let Some(aside) = old.restore(&copies)? {
+                println!("What was there is now in {}.", aside.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn find(store: &Store, here: &Path, file: &Path) -> Result<Protected, String> {
+    let all = store.read()?.protected.into_iter();
+    let mut same = all.filter(|one| is_one_of(file, here, std::slice::from_ref(&one.path)));
+    same.next().ok_or_else(|| format!("{} is not protected", file.display()))
+}
+
+fn explain(danger: &Danger) -> Option<String> {
+    match danger {
+        Danger::Deletes(file) | Danger::Writes(file) => Some(protected(file)),
+        Danger::LosesChanges(folder) => {
+            let changes = git(folder, &["status", "--porcelain", "--untracked-files=no"])?;
+            let count = changes.lines().count();
+            (count > 0).then(|| {
+                format!(
+                    "Hive stopped this command: it would throw away changes in {count} files that \
+                     are not committed. Commit or stash them first, or restore single files that \
+                     you changed yourself. If they are not yours, ask the user."
+                )
+            })
+        }
+        Danger::LosesUntracked(folder) => {
+            let status = git(folder, &["status", "--porcelain"])?;
+            let count = status.lines().filter(|line| line.starts_with("??")).count();
+            (count > 0).then(|| {
+                format!(
+                    "Hive stopped this command: it would delete {count} files or folders that Git \
+                     does not know, for good. Delete what you made yourself by name."
+                )
+            })
+        }
+    }
+}
+
+fn protected(file: &Path) -> String {
+    format!(
+        "Hive stopped this: {} is protected, and this would change or delete it. Do the rest \
+         without touching it. If it must change, ask the user to do it or to lift the protection.",
+        file.display()
+    )
+}
+
+/// Files that may be edited but never deleted: those with keys, and Hive's own.
+fn kept(store: &Store) -> Result<Vec<PathBuf>, String> {
+    let hive = hive_home()?;
+    let keys = fs::read_to_string(list(store)).unwrap_or_default();
+    let keys = keys.lines().map(PathBuf::from);
+    Ok(keys
+        .chain([
+            hive.join("settings.toml"),
+            hive.join("projects"),
+            hive.join("knowledge"),
+            hive.join("private"),
+        ])
+        .collect())
+}
+
+fn list(store: &Store) -> PathBuf {
+    store.local().join("key-files.txt")
+}
+
+fn copies(store: &Store) -> PathBuf {
+    store.local().join("protected")
+}
+
+/// What Git prints, or nothing when it cannot answer.
+fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}

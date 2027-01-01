@@ -40,9 +40,11 @@ impl Seen {
             .find_map(|line| line.strip_prefix(session)?.strip_prefix(' ')?.strip_prefix(start))
     }
 
-    /// Starts again for a session that lost its memory.
+    /// Starts again for a session that lost its memory. Where its commits began stays true.
     pub fn forget(&mut self, session: &str) {
-        self.lines.retain(|line| line.split(' ').next() != Some(session));
+        let start = format!("{session} head ");
+        self.lines
+            .retain(|line| line.split(' ').next() != Some(session) || line.starts_with(&start));
     }
 
     pub fn write(&mut self) -> Result<(), String> {
