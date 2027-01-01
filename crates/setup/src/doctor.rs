@@ -32,6 +32,7 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     if hosts.is_empty() {
         check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
     }
+    let mut taken = Vec::new();
     for (host, folder) in &hosts {
         let title = &host.title;
         if let Some(file) = host.sandbox_file(folder) {
@@ -53,7 +54,17 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
             &format!("{title}: skills"),
             current.and_then(|ok| ok.then_some(()).ok_or_else(outdated)),
         );
+        if let Ok(names) = skills::taken(&computer.skills_folder(host, folder))
+            && !names.is_empty()
+        {
+            taken.push(Finding::Note(format!(
+                "{title}: you have your own skills named {}, so Hive left its own out. Rename yours \
+                 and run `hive install` to get them",
+                names.join(", ")
+            )));
+        }
     }
+    found.extend(taken);
     if Settings::read(&computer.hive).is_ok_and(|settings| !settings.ai_attribution) {
         found.push(Finding::Note(
             "agents may not credit an AI in commits; `hive settings ai-attribution true` allows it"

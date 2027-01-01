@@ -273,9 +273,9 @@ M measured, D documented by the vendor and not run, I inferred.
 
 #### Phase 8. Skills (about 300 plus text)
 - 8.1 autonomous-workflow, wrap-up, ship, research-best-practices. Skills name capabilities, not host tools.
-- 8.2 Upstream lock: repository, commit, licence, hash. Fetched from upstream, never from legacy. `cargo xtask upstream check|update` opens a PR for review.
+- 8.2 Upstream lock: repository, commit, licence, hash. Fetched from upstream, never from legacy. `cargo xtask upstream check` is part of every check; `update` fetches the newest text, and a person reviews the difference in a pull request.
   Hive's own rules sit in a separate file per skill and win over the upstream text.
-- 8.3 humanize-kor on im-not-ai. 8.4 ai-slop-cleaner on oh-my-claudecode and hallmark. 8.5 design-curate on four sources.
+- 8.3 humanize-kor on im-not-ai. 8.4 ai-slop-cleaner on oh-my-claudecode and hallmark. 8.5 design-curate on three sources: frontend-design, impeccable and hallmark. The fourth of the old skill, web-artifacts-builder, is mostly scripts for one host and stays out.
 
 #### Phase 9. Changing hosts and computers (about 700)
 - 9.1 Handover that is always ready, so nobody has to stop early. While working, the agent keeps a short note (done, next, why) on the work item, or one per project. Hive keeps the user's last five messages per project on this computer only. It never blocks or ends a session because of usage: the user can go on to 100%. At the level it says once that the work can move at any time. The next host shows the note, also for work another session held, and can take it over. Today that is refused. Branch, changed files and last commit are read from Git at that moment, never stored. The text says: do not ask again, do not start over, check what is already done.
