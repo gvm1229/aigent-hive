@@ -1,11 +1,37 @@
 use std::path::{Path, PathBuf};
 
-use hive_guard::{Danger, danger, is_one_of};
+use hive_guard::{Danger, Guarded, calls, danger, is_one_of};
 
+/// As if Git always had something to lose.
 fn on(line: &str) -> Option<Danger> {
+    on_if(line, true)
+}
+
+fn on_if(line: &str, lost: bool) -> Option<Danger> {
     let env = ["/work/app/.env", "/work/app/web/.env.local", "/home/me/.hive/projects"];
-    let env = env.map(PathBuf::from);
-    danger(line, Path::new("/work/app"), &env, &[PathBuf::from("/work/app/data/orders.db")])
+    let kept = env.map(PathBuf::from);
+    let locked = [PathBuf::from("/work/app/data/orders.db")];
+    let guarded = Guarded { home: Path::new("/home/me"), kept: &kept, locked: &locked };
+    danger(line, Path::new("/work/app"), guarded, &|_| lost)
+}
+
+#[test]
+fn a_command_that_loses_nothing_does_not_excuse_the_next() {
+    for line in [
+        "git reset --hard && rm .env",
+        "git checkout -f main; rm -rf web",
+        "git clean -fd && rm .env",
+        "ls > out.txt; echo; rm .env",
+    ] {
+        assert!(matches!(on_if(line, false), Some(Danger::Deletes(_))), "{line}");
+    }
+    assert_eq!(on_if("git reset --hard", false), None);
+}
+
+#[test]
+fn the_calls_of_a_program_are_found() {
+    let found = calls("cd x && hive protect remove a.txt; echo 'hive protect'", "hive");
+    assert_eq!(found, [["protect", "remove", "a.txt"]]);
 }
 
 #[test]
@@ -24,6 +50,24 @@ fn deleting_a_kept_file_is_seen_however_it_is_written() {
         "test -f x || del .env",
         "FOO=1 /bin/rm .env",
         "find . | xargs echo; rm web/../.env",
+        "git clean -fdx",
+        "git clean -fdX",
+        "git rm -f .env",
+        "if [ -d web ]; then rm -rf web; fi",
+        "exec rm .env",
+        "! rm .env",
+        "rm -rf ~/.hive",
+        "rm -rf $HOME/.hive",
+        "Remove-Item -Recurse -Force $env:USERPROFILE/.hive",
+        "Remove-Item \"$PWD/.env\"",
+        "bash -c 'rm .env'",
+        "bash -lc \"cd web; rm .env.local\"",
+        "cmd /c del .env",
+        "powershell -NoProfile -Command \"Remove-Item .env\"",
+        "Remove-Item .env,readme.md",
+        "(cd web && ls); rm .env",
+        "find . -name '.env*' -delete",
+        "find web -exec rm {} +",
     ] {
         assert!(matches!(on(line), Some(Danger::Deletes(_))), "{line}");
     }
@@ -47,6 +91,19 @@ fn ordinary_commands_run() {
         "git checkout -b fix/x",
         "git restore --staged .",
         "git clean -nfd",
+        "git clean -nfdx",
+        "cp data/orders.db /tmp/backup.db",
+        "cp data/orders.db data/orders.db.bak",
+        "cp -r src/ .",
+        "cp ../x/a.txt data/",
+        "find . -name '*.tmp' -delete",
+        "git stash && git reset --hard origin/main",
+        "git add -A && git commit -m wip && git reset --hard HEAD~1",
+        "git checkout -- src/main.rs",
+        "git rm --cached .env",
+        "sed -n 's/i/x/p' data/orders.db",
+        "bash build.sh",
+        "rm",
         "git switch main",
         "",
     ] {
@@ -63,6 +120,16 @@ fn a_locked_file_may_not_be_written_either() {
         "mv data/orders.db /tmp/",
         "sed -i s/a/b/ data/orders.db",
         "cd data && truncate -s 0 orders.db",
+        "sed -Ei s/a/b/ data/orders.db",
+        "sed --in-place s/a/b/ data/orders.db",
+        "perl -pi -e s/a/b/ data/orders.db",
+        "dd if=/dev/zero of=data/orders.db",
+        "echo x >| data/orders.db",
+        "echo x &> data/orders.db",
+        "cp /tmp/orders.db data/",
+        "mv data /tmp/",
+        "git mv data/orders.db x.db",
+        "git checkout HEAD~1 -- data/orders.db",
     ] {
         assert!(matches!(on(line), Some(Danger::Writes(_))), "{line}");
     }
@@ -77,11 +144,14 @@ fn git_commands_that_throw_work_away_are_named() {
         "git checkout -- .",
         "git checkout -f main",
         "git restore .",
+        "git restore -- '*.md'",
+        "git worktree remove --force ../other",
+        "git stash pop && git reset --hard",
         "git switch --discard-changes main",
     ] {
-        assert_eq!(on(line), Some(Danger::LosesChanges("/work/app".into())), "{line}");
+        assert!(matches!(on(line), Some(Danger::LosesChanges(..))), "{line}");
     }
-    assert_eq!(on("git clean -fdx"), Some(Danger::LosesUntracked("/work/app".into())));
+    assert_eq!(on("git clean -fd"), Some(Danger::LosesUntracked("/work/app".into())));
 }
 
 #[test]

@@ -118,7 +118,7 @@ fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), Str
     let (settings, state) = (settings(&mut answer.problems), store.read()?);
     let result = "the agent looks at it before it stops";
     let mut parts = Vec::new();
-    if let Some(text) = guard::aftermath(request, store, &state, &settings)? {
+    if let Some(text) = guard::aftermath(request, store, &settings)? {
         parts.push(text);
         let why = "something is not as you left it";
         answer.notices.push(Notice::new("hades", "Checked what changed", why, result));

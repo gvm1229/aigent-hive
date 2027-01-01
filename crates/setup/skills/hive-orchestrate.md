@@ -12,7 +12,7 @@ Hive keeps the work, the slots and the questions. You decide what to do; the com
 3. Run `hive orchestrate status`. For each ready piece, while a slot is free:
    - Look up the model for the kind of work with `hive model list`. No entry means you choose.
    - Start a worker with the host's own subagents or sessions. Give it the goal, the files, what done looks like and the work id.
-   - Run `hive work start ID --session WORKER`. Hive refuses when all slots are taken.
+   - Run `hive work start ID --session WORKER` right after, before you start the next one. Slots are counted from this. Hive refuses when all are taken.
 4. When a worker reports, check the result yourself. Then run `hive work done ID`, or `hive work release ID` to give the work to another worker.
 5. When only the user can decide, run `hive question ask` with `--holds ID`. Add `--recommend`, and `--reversible` if it is easy to undo. Go on with everything else. Ask all open questions together.
 6. While workers run and nothing is ready, end your turn. Do not poll.

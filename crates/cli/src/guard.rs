@@ -4,15 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
-use hive_core::{Notice, Seen, Settings, State, Store, ai_attribution};
-use hive_guard::{Danger, Fate, Protected, danger, is_one_of, key_files};
+use hive_core::{Notice, Seen, Settings, State, Store};
+use hive_guard::{
+    Danger, Fate, Guarded, Protected, Vault, ai_attribution, calls, credit, danger, is_one_of,
+    key_files,
+};
 use hive_hosts::{Request, Tool};
-use hive_knowledge::matching;
+use hive_knowledge::{Sensitive, matching, sensitive};
 
 use crate::{args, hive_home, home, say, usage};
 
 /// How many instructions are shown again before a question.
 const INSTRUCTIONS: usize = 5;
+const KEY_FILES: &str = "key-files.txt";
 
 /// Why this tool may not run, in words for the agent, and the notice for the user.
 pub fn refusal(
@@ -24,9 +28,9 @@ pub fn refusal(
     let told = |role, ran: &str, why: &str| {
         Notice::new(role, ran, why, "nothing was done, and the agent knows why")
     };
-    let locked: Vec<PathBuf> = state.protected.iter().map(|file| file.path.clone()).collect();
+    let locked = locked()?;
     match &request.tool {
-        Some(Tool::Shell(command)) => {
+        Some(Tool::Shell(command, place)) => {
             if !settings.ai_attribution
                 && let Some(line) = ai_attribution(command)
             {
@@ -38,19 +42,22 @@ pub fn refusal(
                 let why = "it would credit an AI in a commit or pull request";
                 return Ok(Some((text, told("hephaistos", "Stopped a command", why))));
             }
-            let found = danger(command, &request.folder, &kept(store)?, &locked);
-            Ok(found.and_then(|danger| {
+            let (home, kept) = (home()?, kept()?);
+            let guarded = Guarded { home: &home, kept: &kept, locked: &locked };
+            let folder = place.as_ref().unwrap_or(&request.folder);
+            let found = danger(command, folder, guarded, &|danger| losses(danger) > 0);
+            Ok(found.map(|danger| {
                 let why = match &danger {
                     Danger::Deletes(file) | Danger::Writes(file) => {
                         format!("{} is protected", file.display())
                     }
                     _ => "it would throw away work that is not saved".to_owned(),
                 };
-                Some((explain(&danger)?, told("hades", "Stopped a command", &why)))
+                (explain(&danger), told("hades", "Stopped a command", &why))
             }))
         }
         Some(Tool::Edit(files)) => {
-            let kept = kept(store)?;
+            let kept = kept()?;
             let hit = files.iter().find(|(path, deletes)| {
                 is_one_of(path, &request.folder, &locked)
                     || (*deletes && is_one_of(path, &request.folder, &kept))
@@ -111,6 +118,22 @@ pub fn aside(request: &Request, state: &State) -> Result<Option<(String, Option<
                 (text, Some(Notice::new("athena", "Recalled your instructions", why, &ids)))
             }))
         }
+        Some(Tool::Shell(command, _)) => {
+            let lifts = calls(command, "hive").iter().any(|words| {
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                matches!(
+                    words[..],
+                    ["protect", "remove" | "accept", ..] | ["settings", "ai-attribution", "true"]
+                )
+            });
+            Ok(lifts.then(|| {
+                let text = "This lifts something that protects the user. Do it only if they asked \
+                            for it in this conversation, and undo it if they did not.";
+                let why = "the agent ran a command for it";
+                let result = "if you did not ask for this, tell the agent to undo it";
+                (text.to_owned(), Some(Notice::new("hades", "Lifted a protection", why, result)))
+            }))
+        }
         Some(Tool::Edit(files)) => {
             let home = home()?;
             let loose = files.iter().any(|(path, _)| path.parent() == Some(&home));
@@ -145,11 +168,11 @@ pub fn start(store: &Store, folder: &Path, session: &str, seen: &mut Seen) -> Re
     let list = list(store);
     fs::create_dir_all(store.local()).map_err(|e| e.to_string())?;
     let text: Vec<String> = files.collect();
-    fs::write(&list, text.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
+    hive_guard::replace(&list, &text.join("\n"))?;
     if seen.find(session, "head ").is_none()
         && let Some(head) = git(folder, &["rev-parse", "HEAD"])
     {
-        seen.first(session, &format!("head {}", head.trim()));
+        seen.first(session, &format!("head {} {}", head.trim(), crate::now()));
     }
     Ok(())
 }
@@ -158,27 +181,27 @@ pub fn start(store: &Store, folder: &Path, session: &str, seen: &mut Seen) -> Re
 pub fn aftermath(
     request: &Request,
     store: &Store,
-    state: &State,
     settings: &Settings,
 ) -> Result<Option<String>, String> {
+    let vault = vault()?;
     let mut seen = Seen::read(store.local())?;
     let mut parts = Vec::new();
-    for file in &state.protected {
-        let what = match file.fate() {
-            Fate::Same => continue,
-            Fate::Changed => "changed",
-            Fate::Gone => "is gone",
-        };
+    for file in &vault.files {
         let path = file.path.display();
-        if seen.first(&request.session, &format!("fate {what} {path}")) {
-            let back = if file.has_copy(&copies(store)) {
+        let (what, now, wanted) = match file.fate() {
+            Fate::Same => continue,
+            Fate::Changed => ("changed", file.present(), "accept"),
+            Fate::Gone => ("is gone", String::new(), "remove"),
+        };
+        if seen.first(&request.session, &format!("fate {what} {now} {path}")) {
+            let back = if vault.has_copy(file) {
                 format!("`hive protect restore \"{path}\"` brings it back")
             } else {
-                "Hive keeps no copy of a file with keys, so ask the user for it".to_owned()
+                "Hive keeps no copy of it, so ask the user for it".to_owned()
             };
             parts.push(format!(
-                "The protected file {path} {what}. Tell the user. {back}. If the user wanted this, \
-                 run `hive protect accept \"{path}\"`."
+                "The protected file {path} {what}. Tell the user. {back}. Only if they say that \
+                 they wanted this, run `hive protect {wanted} \"{path}\"`."
             ));
         }
     }
@@ -192,8 +215,9 @@ pub fn aftermath(
     }
     if !settings.ai_attribution
         && let Some(head) = seen.find(&request.session, "head ").map(str::to_owned)
+        && let Some((head, since)) = head.split_once(' ')
     {
-        for (commit, line) in credited(&request.folder, &head) {
+        for (commit, line) in credited(&request.folder, head, since.parse().unwrap_or(0)) {
             if seen.first(&request.session, &format!("credit {commit}")) {
                 parts.push(format!(
                     "Commit {commit} credits an AI (\"{line}\"), which the user does not want. If \
@@ -210,45 +234,33 @@ pub fn aftermath(
     Ok(Some(parts.join("\n")))
 }
 
-/// Commits of this user since `head` that credit an AI.
-fn credited(folder: &Path, head: &str) -> Vec<(String, String)> {
+/// The newest commits that this user made since `head` and that moment and that credit an AI.
+fn credited(folder: &Path, head: &str, since: u64) -> Vec<(String, String)> {
     let me = git(folder, &["config", "user.email"]).unwrap_or_default();
     let range = format!("{head}..HEAD");
-    let log = git(
-        folder,
-        &["log", "--first-parent", "--no-merges", "--format=%h%x09%ae%x09%B%x00", &range],
-    );
+    let format = "--format=%h%x09%ct%x09%ae%x09%B%x00";
+    let log = git(folder, &["log", "--first-parent", "-n", "50", format, &range]);
     let log = log.unwrap_or_default();
     let commits = log.split('\0').filter_map(|entry| {
-        let mut fields = entry.trim_start().splitn(3, '\t');
-        let (commit, author, message) = (fields.next()?, fields.next()?, fields.next()?);
-        if author != me.trim() {
+        let mut fields = entry.trim_start().splitn(4, '\t');
+        let (commit, time, author) = (fields.next()?, fields.next()?, fields.next()?);
+        // Other commits come along when a branch is changed.
+        if author != me.trim() || time.parse::<u64>().ok()? < since {
             return None;
         }
-        // The check reads commands, so the message is put into one.
-        let line = ai_attribution(&format!("git commit -m x\ngit commit -m '{message}'"))?;
-        Some((commit.to_owned(), line))
+        Some((commit.to_owned(), credit(fields.next()?)?))
     });
-    commits.collect()
+    commits.take(3).collect()
 }
 
-pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
-    let copies = copies(store);
+pub fn protect(command: args::Protect) -> Result<(), String> {
+    let mut vault = vault()?;
     let here = env::current_dir().map_err(|e| e.to_string())?;
     match command {
-        args::Protect::Add { file } | args::Protect::Accept { file } => {
-            let new = Protected::new(&here.join(&file), &copies)?;
-            if !new.has_copy(&copies) {
-                say!("Hive keeps no copy of this one, because it may hold keys or is large.");
-            }
-            store.update(|state| {
-                state.protected.retain(|old| old.path != new.path);
-                state.protected.push(new);
-                Ok(())
-            })?;
-        }
+        args::Protect::Add { file } => protect_one(&mut vault, &here.join(file), false)?,
+        args::Protect::Accept { file } => protect_one(&mut vault, &here.join(file), true)?,
         args::Protect::List => {
-            for file in store.read()?.protected {
+            for file in &vault.files {
                 let fate = match file.fate() {
                     Fate::Same => "as it should be",
                     Fate::Changed => "CHANGED",
@@ -258,16 +270,17 @@ pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
             }
         }
         args::Protect::Remove { file } => {
-            let old = find(store, &here, &file)?;
-            store.update(|state| {
-                state.protected.retain(|one| one.path != old.path);
-                Ok(())
-            })?;
-            old.forget(&copies)?;
+            let old = find(&vault, &here, &file)?;
+            say!("{} is no longer protected.", old.path.display());
+            if let Some(copy) = vault.remove(&old)? {
+                say!("The last copy is in {}.", copy.display());
+            }
         }
         args::Protect::Restore { file } => {
-            let old = find(store, &here, &file)?;
-            if let Some(aside) = old.restore(&copies)? {
+            let old = find(&vault, &here, &file)?;
+            let aside = vault.restore(&old)?;
+            say!("{} is back.", old.path.display());
+            if let Some(aside) = aside {
                 say!("What was there is now in {}.", aside.display());
             }
         }
@@ -275,40 +288,70 @@ pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
     Ok(())
 }
 
-fn find(store: &Store, here: &Path, file: &Path) -> Result<Protected, String> {
-    let all = store.read()?.protected.into_iter();
-    let mut same = all.filter(|one| is_one_of(file, here, std::slice::from_ref(&one.path)));
-    same.next().ok_or_else(|| format!("{} is not protected", file.display()))
+fn protect_one(vault: &mut Vault, file: &Path, accepts: bool) -> Result<(), String> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let keys = matches!(sensitive(&text), Some(Sensitive::Secret(_)));
+    vault.add(file, accepts, !keys)?;
+    say!("{} is protected as it is now.", file.display());
+    if vault.files.last().is_some_and(|new| vault.has_copy(new)) {
+        say!("Hive keeps a copy on this computer and can bring it back.");
+    } else {
+        say!("Hive keeps no copy of this one, because it may hold keys or is large.");
+    }
+    Ok(())
 }
 
-fn explain(danger: &Danger) -> Option<String> {
+fn find(vault: &Vault, here: &Path, file: &Path) -> Result<Protected, String> {
+    let mut same =
+        vault.files.iter().filter(|one| is_one_of(file, here, std::slice::from_ref(&one.path)));
+    same.next().cloned().ok_or_else(|| format!("{} is not protected", file.display()))
+}
+
+/// How many files would lose something at this moment.
+fn losses(danger: &Danger) -> usize {
+    let status = |folder: &Path, more: &[&str]| {
+        let status = git(folder, &[&["status", "--porcelain"], more].concat());
+        status.unwrap_or_default()
+    };
     match danger {
-        Danger::Deletes(file) | Danger::Writes(file) => Some(protected(file)),
-        Danger::LosesChanges(folder) => {
-            let changes = git(folder, &["status", "--porcelain", "--untracked-files=no"])?;
-            let count = changes.lines().count();
-            (count > 0).then(|| {
-                format!(
-                    "Hive stopped this command: it would throw away changes in {count} files that \
-                     are not committed. Commit or stash them first, or restore single files that \
-                     you changed yourself. If they are not yours, ask the user."
-                )
-            })
+        Danger::LosesChanges(folder, under) => {
+            let under = ["--untracked-files=no", "--"]
+                .into_iter()
+                .chain(under.iter().map(String::as_str))
+                .collect::<Vec<_>>();
+            status(folder, &under).lines().count()
         }
         Danger::LosesUntracked(folder) => {
-            let status = git(folder, &["status", "--porcelain"])?;
-            let count = status.lines().filter(|line| line.starts_with("??")).count();
-            (count > 0).then(|| {
-                format!(
-                    "Hive stopped this command: it would delete {count} files or folders that Git \
-                     does not know, for good. Delete what you made yourself by name."
-                )
-            })
+            status(folder, &[]).lines().filter(|line| line.starts_with("??")).count()
         }
+        Danger::Deletes(_) | Danger::Writes(_) => 1,
+    }
+}
+
+fn explain(danger: &Danger) -> String {
+    let count = losses(danger);
+    match danger {
+        Danger::Deletes(file) | Danger::Writes(file) => protected(file),
+        Danger::LosesChanges(..) => format!(
+            "Hive stopped this command: it would throw away changes that are not committed \
+             (files: {count}). Commit or stash them first, or restore single files that you changed \
+             yourself by name. If they are not yours, ask the user."
+        ),
+        Danger::LosesUntracked(_) => format!(
+            "Hive stopped this command: it would delete what Git does not know, for good (files and \
+             folders: {count}). Delete what you made yourself by name."
+        ),
     }
 }
 
 fn protected(file: &Path) -> String {
+    if hive_home().is_ok_and(|hive| file.starts_with(hive)) {
+        return format!(
+            "Hive stopped this: {} is Hive's own. Change it with the `hive` command, and delete \
+             nothing there; `hive --help` lists what there is.",
+            file.display()
+        );
+    }
     format!(
         "Hive stopped this: {} is protected, and this would change or delete it. Do the rest \
          without touching it. If it must change, ask the user to do it or to lift the protection.",
@@ -316,27 +359,36 @@ fn protected(file: &Path) -> String {
     )
 }
 
-/// Files that may be edited but never deleted: those with keys, and Hive's own.
-fn kept(store: &Store) -> Result<Vec<PathBuf>, String> {
+/// Files that no agent may change: what the user protects, and what only `hive` may write.
+fn locked() -> Result<Vec<PathBuf>, String> {
     let hive = hive_home()?;
-    let keys = fs::read_to_string(list(store)).unwrap_or_default();
-    let keys = keys.lines().map(PathBuf::from);
-    Ok(keys
-        .chain([
-            hive.join("settings.toml"),
-            hive.join("projects"),
-            hive.join("knowledge"),
-            hive.join("private"),
-        ])
+    let files = vault()?.files.into_iter().map(|file| file.path);
+    Ok(files
+        .chain([hive.join("settings.toml"), hive.join("projects"), hive.join("local")])
         .collect())
 }
 
-fn list(store: &Store) -> PathBuf {
-    store.local().join("key-files.txt")
+/// Files that may be edited but never deleted: those with keys in every project that Hive knows,
+/// Hive's own, and the ones where the hosts keep their hooks.
+fn kept() -> Result<Vec<PathBuf>, String> {
+    let (home, hive) = (home()?, hive_home()?);
+    let mut kept = vec![hive.join("knowledge"), hive.join("private")];
+    for host in hive_hosts::all() {
+        kept.push(host.hooks_file(&host.folder(&home, |name| env::var_os(name))));
+    }
+    for project in fs::read_dir(hive.join("local")).into_iter().flatten().flatten() {
+        let keys = fs::read_to_string(project.path().join(KEY_FILES)).unwrap_or_default();
+        kept.extend(keys.lines().map(PathBuf::from));
+    }
+    Ok(kept)
 }
 
-fn copies(store: &Store) -> PathBuf {
-    store.local().join("protected")
+fn list(store: &Store) -> PathBuf {
+    store.local().join(KEY_FILES)
+}
+
+fn vault() -> Result<Vault, String> {
+    Vault::open(&hive_home()?.join("local").join("protected"))
 }
 
 /// What Git prints, or nothing when it cannot answer.

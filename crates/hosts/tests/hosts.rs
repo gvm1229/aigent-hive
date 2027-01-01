@@ -54,7 +54,7 @@ fn what_an_agent_is_about_to_do_is_read_from_every_host() {
         });
         find(host).unwrap().request(Event::PreTool, &message.to_string()).map(|r| r.tool)
     };
-    let shell = Ok(Some(Tool::Shell("git status".into())));
+    let shell = Ok(Some(Tool::Shell("git status".into(), None)));
     assert_eq!(read("claude", "PowerShell", json!({"command": "git status"})), shell);
     assert_eq!(read("codex", "Bash", json!({"command": "git status"})), shell);
     assert_eq!(read("antigravity", "run_command", json!({"CommandLine": "git status"})), shell);

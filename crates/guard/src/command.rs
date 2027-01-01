@@ -1,145 +1,325 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Programs that delete what they are given.
-const DELETE: [&str; 9] =
-    ["rm", "del", "erase", "rd", "rmdir", "unlink", "shred", "remove-item", "ri"];
-/// Programs that write to what they are given.
-const WRITE: [&str; 15] = [
-    "mv",
-    "cp",
-    "tee",
-    "truncate",
-    "dd",
-    "move",
-    "copy",
-    "ren",
-    "set-content",
-    "add-content",
-    "clear-content",
-    "out-file",
-    "move-item",
-    "copy-item",
-    "rename-item",
+use crate::protected::is_env;
+
+/// What a program does to the paths it is given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Delete,
+    Write,
+    /// The last path is written, and the others only read.
+    Copy,
+    /// The others are gone afterwards.
+    Move,
+}
+
+const PROGRAMS: [(&str, Act); 24] = [
+    ("rm", Act::Delete),
+    ("del", Act::Delete),
+    ("erase", Act::Delete),
+    ("rd", Act::Delete),
+    ("rmdir", Act::Delete),
+    ("unlink", Act::Delete),
+    ("shred", Act::Delete),
+    ("remove-item", Act::Delete),
+    ("ri", Act::Delete),
+    ("tee", Act::Write),
+    ("truncate", Act::Write),
+    ("dd", Act::Write),
+    ("set-content", Act::Write),
+    ("add-content", Act::Write),
+    ("clear-content", Act::Write),
+    ("out-file", Act::Write),
+    ("cp", Act::Copy),
+    ("copy", Act::Copy),
+    ("copy-item", Act::Copy),
+    ("mv", Act::Move),
+    ("move", Act::Move),
+    ("move-item", Act::Move),
+    ("ren", Act::Move),
+    ("rename-item", Act::Move),
 ];
 /// Words that only start another program.
-const WRAPPERS: [&str; 6] = ["sudo", "command", "env", "time", "nohup", "&"];
+const WRAPPERS: [&str; 15] = [
+    "sudo", "command", "env", "time", "nohup", "exec", "!", "if", "then", "else", "elif", "while",
+    "until", "do", "xargs",
+];
+const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "cmd", "powershell", "pwsh"];
+/// Stand for the home folder and the present one until a path is made of them.
+const HOME: char = '\u{1}';
+const HERE: char = '\u{2}';
 
 /// What a shell command would destroy.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Danger {
     /// It deletes this file, or a folder with it inside.
     Deletes(PathBuf),
     /// It writes to this file.
     Writes(PathBuf),
-    /// It throws away changes that are not committed.
-    LosesChanges(PathBuf),
+    /// It throws away changes that are not committed, in this folder or only in some paths there.
+    LosesChanges(PathBuf, Vec<String>),
     /// It deletes files that Git does not know.
     LosesUntracked(PathBuf),
 }
 
-/// What a command line run in `folder` would do to these files. `kept` may be changed and not
-/// deleted, `locked` may not be changed either.
-pub fn danger(line: &str, folder: &Path, kept: &[PathBuf], locked: &[PathBuf]) -> Option<Danger> {
+/// The files an agent's commands are checked against.
+#[derive(Clone, Copy, Debug)]
+pub struct Guarded<'a> {
+    pub home: &'a Path,
+    /// May be changed and not deleted.
+    pub kept: &'a [PathBuf],
+    /// May not be changed either.
+    pub locked: &'a [PathBuf],
+}
+
+/// What a command line run in `folder` would destroy. Whether Git has something to lose at this
+/// moment is for `real` to say, and one command that loses nothing does not excuse the next.
+pub fn danger(
+    line: &str,
+    folder: &Path,
+    guarded: Guarded,
+    real: &dyn Fn(&Danger) -> bool,
+) -> Option<Danger> {
+    let Guarded { home, kept, locked } = guarded;
+    let full = |folder: &Path, word: &str| full(folder, word, home);
     let mut folder = folder.to_owned();
+    let mut outside = Vec::new();
+    let mut saved = false;
     for words in commands(line) {
-        let mut words: &[String] = &words;
-        while words.first().is_some_and(|word| {
-            WRAPPERS.contains(&word.as_str()) || (word.contains('=') && !word.starts_with('-'))
-        }) {
-            words = &words[1..];
+        match words[0].as_str() {
+            "(" => outside.push(folder.clone()),
+            ")" => folder = outside.pop().unwrap_or(folder),
+            _ => {}
         }
-        let Some((program, arguments)) = words.split_first() else { continue };
-        let program = name(program);
+        for pair in words.windows(2).filter(|pair| pair[0] == ">" || pair[0] == ">>") {
+            if is_one_of(&full(&folder, &pair[1]), &folder, locked) {
+                return Some(Danger::Writes(full(&folder, &pair[1])));
+            }
+        }
+        let Some((program, arguments)) = program(&words) else { continue };
         if ["cd", "set-location", "pushd"].contains(&program.as_str()) {
             if let Some(next) = arguments.iter().find(|argument| !argument.starts_with('-')) {
                 folder = full(&folder, next);
             }
             continue;
         }
-        if program == "git" {
-            if let Some(danger) = git(&folder, arguments) {
-                return Some(danger);
+        if SHELLS.contains(&program.as_str()) {
+            let line = arguments.iter().position(|word| {
+                let word = word.to_lowercase();
+                word == "/c"
+                    || (word.starts_with("-c") || word.ends_with('c')) && word.starts_with('-')
+            });
+            if let Some(at) = line
+                && let Some(found) = danger(&arguments[at + 1..].join(" "), &folder, guarded, real)
+            {
+                return Some(found);
             }
             continue;
         }
-        let paths = || {
-            let plain = |word: &&String| !word.starts_with('-') && *word != ">" && *word != ">>";
-            arguments.iter().filter(plain).map(|word| full(&folder, word))
-        };
-        if DELETE.contains(&program.as_str()) {
-            let hit = |file: &&PathBuf| {
-                paths().any(|path| {
-                    covers(&path, file) || is_one_of(&path, &folder, std::slice::from_ref(*file))
-                })
-            };
-            if let Some(file) = kept.iter().chain(locked).find(hit) {
-                return Some(Danger::Deletes(file.clone()));
+        if program == "git" {
+            let (found, saves) = git(&folder, arguments, guarded);
+            saved |= saves;
+            let hit = found.into_iter().find(|danger| match danger {
+                Danger::LosesChanges(..) => !saved && real(danger),
+                Danger::LosesUntracked(_) => real(danger),
+                _ => true,
+            });
+            if hit.is_some() {
+                return hit;
             }
+            continue;
+        }
+        if program == "find" {
+            if let Some(file) = found(&folder, arguments, guarded) {
+                return Some(Danger::Deletes(file));
+            }
+            continue;
         }
         let in_place = ["sed", "perl"].contains(&program.as_str())
-            && arguments.iter().any(|argument| argument.starts_with("-i"));
-        if WRITE.contains(&program.as_str()) || in_place {
-            let hit = |file: &&PathBuf| paths().any(|path| covers(&path, file));
-            if let Some(file) = locked.iter().find(hit) {
-                return Some(Danger::Writes(file.clone()));
+            && arguments.iter().any(|word| {
+                let letters = word.trim_start_matches('-');
+                let letters = letters.split(|c: char| !c.is_ascii_alphabetic()).next();
+                word.starts_with("--in-place")
+                    || word.starts_with('-')
+                        && !word.starts_with("--")
+                        && letters.unwrap_or("").contains('i')
+            });
+        let act = PROGRAMS.iter().find(|(name, _)| *name == program).map(|(_, act)| *act);
+        let Some(act) = act.or(in_place.then_some(Act::Write)) else { continue };
+        // PowerShell joins paths with commas.
+        let paths: Vec<PathBuf> = arguments
+            .iter()
+            .filter(|word| !word.starts_with('-') && !word.starts_with('>'))
+            .flat_map(|word| {
+                std::iter::once(word.as_str()).chain(word.split(',').filter(move |p| *p != word))
+            })
+            .map(|word| full(&folder, word.strip_prefix("of=").unwrap_or(word)))
+            .collect();
+        let Some((last, sources)) = paths.split_last() else { continue };
+        let deleted = |path: &PathBuf| {
+            let all = kept.iter().chain(locked);
+            let named = path.file_name().is_some_and(|name| is_env(&name.to_string_lossy()));
+            let known = all.clone().find(|file| covers(path, file) || inside(path, file));
+            known.cloned().or_else(|| (named && path.is_file()).then(|| path.clone()))
+        };
+        let written = |path: &PathBuf| {
+            locked.iter().find(|file| is(path, file) || inside(path, file)).cloned()
+        };
+        // Into a folder, a file keeps its name.
+        let arrives = || {
+            let names = sources.iter().filter_map(|source| source.file_name());
+            names.map(|name| last.join(name)).find_map(|path| written(&path))
+        };
+        let hit = match act {
+            Act::Delete => paths.iter().find_map(deleted).map(Danger::Deletes),
+            Act::Write => paths.iter().find_map(written).map(Danger::Writes),
+            Act::Copy => written(last).or_else(arrives).map(Danger::Writes),
+            Act::Move => {
+                let moved = |path: &PathBuf| locked.iter().find(|file| covers(path, file)).cloned();
+                let gone = sources.iter().find_map(moved);
+                gone.or_else(|| written(last)).or_else(arrives).map(Danger::Writes)
             }
-        }
-        for pair in arguments.windows(2).filter(|pair| pair[0] == ">" || pair[0] == ">>") {
-            let target = full(&folder, &pair[1]);
-            if let Some(file) = locked.iter().find(|file| same(&target, file)) {
-                return Some(Danger::Writes(file.clone()));
-            }
+        };
+        if hit.is_some() {
+            return hit;
         }
     }
     None
 }
 
-fn git(folder: &Path, arguments: &[String]) -> Option<Danger> {
+/// The words after every call of `name` in this line.
+pub fn calls(line: &str, name: &str) -> Vec<Vec<String>> {
+    let all = commands(line);
+    let calls = all.iter().filter_map(|words| program(words));
+    calls.filter(|(program, _)| program == name).map(|(_, rest)| rest.to_vec()).collect()
+}
+
+/// The program that a command runs, and its arguments.
+pub(crate) fn program(mut words: &[String]) -> Option<(String, &[String])> {
+    while words.first().is_some_and(|word| {
+        WRAPPERS.contains(&word.as_str()) || (word.contains('=') && !word.starts_with('-'))
+    }) {
+        words = &words[1..];
+    }
+    let (program, arguments) = words.split_first()?;
+    Some((name(program), arguments))
+}
+
+/// What `find` would delete.
+fn found(folder: &Path, arguments: &[String], guarded: Guarded) -> Option<PathBuf> {
+    let deletes = arguments.iter().any(|word| word == "-delete")
+        || arguments.windows(2).any(|pair| pair[0].starts_with("-exec") && name(&pair[1]) == "rm");
+    let start = arguments.first().filter(|word| !word.starts_with('-'));
+    let start = full(folder, start.map_or(".", String::as_str), guarded.home);
+    let pattern = arguments.windows(2).find(|pair| pair[0] == "-name" || pair[0] == "-iname");
+    let named = |file: &&PathBuf| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        pattern.is_none_or(|pair| fits(&pair[1], &name))
+    };
+    let mut all = guarded.kept.iter().chain(guarded.locked);
+    all.find(|file| deletes && covers(&start, file) && named(file)).cloned()
+}
+
+/// What a Git command may destroy, and whether it puts the present changes in a safe place.
+fn git(folder: &Path, arguments: &[String], guarded: Guarded) -> (Vec<Danger>, bool) {
+    let full = |folder: &Path, word: &str| full(folder, word, guarded.home);
     let mut folder = folder.to_owned();
     // Options before the command, such as `-C folder`, take the next word along.
     let mut words = arguments.iter().map(String::as_str);
     let command = loop {
-        match words.next()? {
-            "-C" => folder = full(&folder, words.next()?),
-            "-c" | "--git-dir" | "--work-tree" => {
+        match words.next() {
+            None => return (Vec::new(), false),
+            Some("-C") => folder = full(&folder, words.next().unwrap_or(".")),
+            Some("-c" | "--git-dir" | "--work-tree") => {
                 words.next();
             }
-            word if word.starts_with('-') => {}
-            word => break word,
+            Some(word) if word.starts_with('-') => {}
+            Some(word) => break word,
         }
     };
     let rest: Vec<&str> = words.collect();
-    let flag = |long: &str, short: char| {
-        rest.iter().any(|word| {
-            *word == long
-                || (word.starts_with('-') && !word.starts_with("--") && word.contains(short))
-        })
+    let short = |letter: char| {
+        rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letter))
     };
-    let everything = rest.iter().any(|word| [".", "./", ":/", "*"].contains(word));
+    let flag = |long: &str, letter: char| rest.contains(&long) || short(letter);
+    let paths: Vec<&str> = rest.iter().copied().filter(|word| !word.starts_with('-')).collect();
+    let under = |file: &&PathBuf| paths.iter().any(|path| covers(&full(&folder, path), file));
+    let locked = || guarded.locked.iter().find(under).cloned();
+    let mut dangers = Vec::new();
     match command {
-        "reset" if rest.contains(&"--hard") => Some(Danger::LosesChanges(folder)),
+        "reset" if rest.contains(&"--hard") => {
+            dangers.push(Danger::LosesChanges(folder, Vec::new()));
+        }
         "checkout" | "switch" if flag("--force", 'f') || rest.contains(&"--discard-changes") => {
-            Some(Danger::LosesChanges(folder))
+            dangers.push(Danger::LosesChanges(folder, Vec::new()));
         }
-        "checkout" if everything => Some(Danger::LosesChanges(folder)),
-        "restore" if everything && (!flag("--staged", 'S') || flag("--worktree", 'W')) => {
-            Some(Danger::LosesChanges(folder))
+        "checkout" | "restore" => {
+            if command == "restore" && flag("--staged", 'S') && !flag("--worktree", 'W') {
+                return (dangers, false);
+            }
+            let named = |file: &&PathBuf| paths.iter().any(|path| is(&full(&folder, path), file));
+            dangers.extend(guarded.locked.iter().find(named).cloned().map(Danger::Writes));
+            // One file by name is a choice. A folder or a pattern takes along what nobody saw.
+            let wide = |path: &&str| {
+                [".", ":/"].contains(path) || path.contains('*') || full(&folder, path).is_dir()
+            };
+            let wide: Vec<String> = paths.iter().copied().filter(wide).map(str::to_owned).collect();
+            if !wide.is_empty() {
+                dangers.push(Danger::LosesChanges(folder, wide));
+            }
         }
+        "rm" if !rest.contains(&"--cached") => {
+            dangers.extend(
+                guarded.kept.iter().find(under).cloned().or_else(locked).map(Danger::Deletes),
+            );
+        }
+        "mv" => dangers.extend(locked().map(Danger::Writes)),
         "clean" if flag("--force", 'f') && !flag("--dry-run", 'n') => {
-            Some(Danger::LosesUntracked(folder))
+            // Files with keys are ignored by Git, and only these letters delete ignored ones.
+            if short('x') || short('X') {
+                let mut all = guarded.kept.iter().chain(guarded.locked);
+                let hit = all.find(|file| match paths.is_empty() {
+                    true => covers(&folder, file),
+                    false => under(file),
+                });
+                dangers.extend(hit.cloned().map(Danger::Deletes));
+            }
+            if !short('X') {
+                dangers.push(Danger::LosesUntracked(folder));
+            }
         }
-        _ => None,
+        "worktree" if paths.first() == Some(&"remove") && flag("--force", 'f') => {
+            if let Some(path) = paths.get(1) {
+                dangers.push(Danger::LosesChanges(full(&folder, path), Vec::new()));
+            }
+        }
+        "stash" => {
+            return (dangers, !["drop", "clear", "pop"].iter().any(|w| paths.first() == Some(w)));
+        }
+        "commit" => return (dangers, true),
+        _ => {}
     }
+    (dangers, false)
 }
 
 /// Splits a line into commands and these into words. Quotes hold a word together, and what is
-/// inside them is never a command.
-fn commands(line: &str) -> Vec<Vec<String>> {
+/// inside them is never a command. A parenthesis is a command of its own.
+pub(crate) fn commands(line: &str) -> Vec<Vec<String>> {
+    let mut line = line.to_owned();
+    for (names, sign) in [
+        (&["${HOME}", "$HOME", "$env:USERPROFILE", "$env:HOME", "%USERPROFILE%"][..], HOME),
+        (&["${PWD}", "$PWD"][..], HERE),
+    ] {
+        for name in names {
+            line = line.replace(name, &sign.to_string());
+        }
+    }
     let mut found = vec![Vec::new()];
     let mut word = String::new();
     let mut quote = None;
     let mut quoted = false;
+    let mut before = ' ';
     let end = |word: &mut String, quoted: &mut bool, found: &mut Vec<Vec<String>>| {
         if !word.is_empty() || *quoted {
             found.last_mut().expect("never empty").push(std::mem::take(word));
@@ -154,8 +334,13 @@ fn commands(line: &str) -> Vec<Vec<String>> {
                 quote = Some(c);
                 quoted = true;
             }
+            // `>|` writes even where the shell would refuse to.
+            (None, '|') if before == '>' => {}
             (None, '|' | ';' | '\n' | '&' | '(' | ')' | '{' | '}') => {
                 end(&mut word, &mut quoted, &mut found);
+                if matches!(c, '(' | ')') {
+                    found.push(vec![c.to_string()]);
+                }
                 found.push(Vec::new());
             }
             (None, '>') => {
@@ -171,6 +356,7 @@ fn commands(line: &str) -> Vec<Vec<String>> {
             (None, c) if c.is_whitespace() => end(&mut word, &mut quoted, &mut found),
             (None, c) => word.push(c),
         }
+        before = c;
     }
     end(&mut word, &mut quoted, &mut found);
     found.retain(|words| !words.is_empty());
@@ -183,10 +369,16 @@ fn name(program: &str) -> String {
 }
 
 /// The path a word means, seen from `folder`. Steps up are taken without looking at the disk.
-fn full(folder: &Path, word: &str) -> PathBuf {
-    let word = drive(word);
+fn full(folder: &Path, word: &str, home: &Path) -> PathBuf {
+    let (start, rest) = match word.chars().next() {
+        Some('~') if word.len() == 1 || word[1..].starts_with(['/', '\\']) => (home, &word[1..]),
+        Some(HOME) => (home, &word[1..]),
+        Some(HERE) => (folder, &word[1..]),
+        _ => (folder, word),
+    };
+    let rest = if rest.len() < word.len() { rest.trim_start_matches(['/', '\\']) } else { rest };
     let mut path = PathBuf::new();
-    for part in folder.join(word).components() {
+    for part in start.join(drive(rest)).components() {
         match part {
             Component::ParentDir => {
                 path.pop();
@@ -219,14 +411,19 @@ fn covers(path: &Path, file: &Path) -> bool {
 
 /// Whether `path`, seen from `folder`, is one of these files or inside one of them.
 pub fn is_one_of(path: &Path, folder: &Path, files: &[PathBuf]) -> bool {
-    let path = plain(&full(folder, &path.to_string_lossy()));
-    files.iter().map(|file| plain(file)).any(|file| {
-        path.strip_prefix(&file).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
+    let path = full(folder, &path.to_string_lossy(), folder);
+    files.iter().any(|file| inside(&path, file))
 }
 
-fn same(path: &Path, file: &Path) -> bool {
-    plain(path) == plain(file)
+/// Whether `path` is `file`, or lies in it when it is a folder.
+fn inside(path: &Path, file: &Path) -> bool {
+    let (path, file) = (plain(path), plain(file));
+    path.strip_prefix(&file).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether `path` is the file, also as a pattern.
+fn is(path: &Path, file: &Path) -> bool {
+    path.components().count() == file.components().count() && covers(path, file)
 }
 
 /// The path behind links and short names of Windows, as far as it exists.

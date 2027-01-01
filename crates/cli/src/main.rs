@@ -117,7 +117,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
         Command::Setup { language, terminal } => questions::run(language.map(chosen), terminal),
-        Command::Protect(command) => guard::protect(&here()?, command),
+        Command::Protect(command) => guard::protect(command),
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => usage::show(),

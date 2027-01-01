@@ -442,8 +442,52 @@ fn a_protected_file_is_refused_noticed_and_brought_back() {
     assert_eq!(computer.call("claude", "stop", false), "", "once is enough");
     computer.ok(&["protect", "restore", "orders.db"], "");
     assert_eq!(fs::read_to_string(&file).unwrap(), "orders");
+    fs::write(&file, "broken again").unwrap();
+    assert!(computer.call("claude", "stop", false).contains("orders.db changed"));
+    computer.ok(&["protect", "restore", "orders.db"], "");
     computer.ok(&["protect", "remove", "orders.db"], "");
     assert!(!refused(before(&computer, "Write", &json!({"file_path": path}))));
+}
+
+#[test]
+fn protection_holds_from_every_project_and_for_the_files_of_hive_and_the_hosts() {
+    let computer = Computer::new();
+    let (home, other) = (computer.home.path(), Computer::new());
+    let file = other.project.path().join("config.yml");
+    fs::write(&file, "a: 1").unwrap();
+    let path = file.to_str().unwrap();
+    computer.ok(&["protect", "add", path], "");
+    computer.ok(&["settings", "slots", "2"], "");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+    assert!(refused(before(&computer, "Edit", &json!({"file_path": path}))));
+    let settings = home.join(".hive/settings.toml");
+    assert!(refused(before(&computer, "Edit", &json!({"file_path": settings}))));
+    let hooks = home.join(".claude/settings.json");
+    assert!(!refused(before(&computer, "Edit", &json!({"file_path": hooks}))));
+    for command in [
+        format!("echo x > '{path}'"),
+        format!("rm -rf '{}'", other.project.path().display()),
+        format!("rm '{}'", hooks.display()),
+        "rm -rf ~/.hive/local".to_owned(),
+    ] {
+        assert!(refused(before(&computer, "Bash", &json!({"command": command}))), "{command}");
+    }
+    let lifts = before(&computer, "Bash", &json!({"command": "hive protect remove config.yml"}));
+    assert!(lifts.unwrap().to_string().contains("This lifts something"));
+}
+
+#[test]
+fn only_the_question_is_compared_with_the_instructions() {
+    let computer = Computer::new();
+    let folder = computer.project.path().file_name().unwrap().to_str().unwrap().to_owned();
+    let rule = format!("Keep {folder} and claude tidy, use blue buttons everywhere");
+    computer.ok(&["commitment", "add", &rule], "");
+    let ask = |question: &str| {
+        before(&computer, "AskUserQuestion", &json!({"questions": [{"question": question}]}))
+    };
+    assert!(ask("Shall I go home?").is_none());
+    assert!(ask("Which colour: blue buttons or red?").unwrap().to_string().contains("c1"));
 }
 
 #[test]
