@@ -27,6 +27,7 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     check("agents can run `hive`", on_path(computer));
     check("nothing is left of an old Hive", no_old_hive(computer));
     check("every fact can be found", no_old_facts(computer));
+    check("no Git repository takes Hive's data along", outside_git(computer));
     let hosts = computer.hosts();
     if hosts.is_empty() {
         check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
@@ -100,6 +101,29 @@ fn on_path(computer: &Computer) -> Result<(), String> {
     found.then_some(()).ok_or_else(|| {
         "`hive` is not on the PATH, so agents cannot run it; run `npm install -g aigent-hive`"
             .to_owned()
+    })
+}
+
+/// A home folder kept in Git would take confidential facts to its remote.
+fn outside_git(computer: &Computer) -> Result<(), String> {
+    let Some(root) = computer.hive.ancestors().skip(1).find(|folder| folder.join(".git").exists())
+    else {
+        return Ok(());
+    };
+    let name = computer.hive.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let lists = [root.join(".gitignore"), root.join(".git").join("info").join("exclude")];
+    let ignored = lists.iter().any(|list| {
+        let text = files::read(list).unwrap_or_default();
+        text.lines().any(|line| {
+            let line = line.trim().trim_start_matches('/').trim_end_matches('/');
+            line == "*" || line.ends_with(&name)
+        })
+    });
+    ignored.then_some(()).ok_or_else(|| {
+        files::at(
+            root,
+            format!("is a Git repository with Hive's data in it; add `{name}/` to its .gitignore"),
+        )
     })
 }
 

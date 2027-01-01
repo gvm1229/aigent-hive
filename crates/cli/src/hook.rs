@@ -4,10 +4,10 @@ use std::io::{self, Read};
 
 use hive_core::{Message, Recent, Seen, Settings, Store};
 use hive_hosts::{Event, Host, Request};
-use hive_knowledge::{Sensitive, sensitive, today};
+use hive_knowledge::{Sensitive, sensitive};
 
 use crate::args::EventName;
-use crate::{guard, hive_home, home, knowledge, now, setup, store, usage};
+use crate::{guard, hive_home, home, knowledge, now, setup, store, today, usage};
 
 /// How many facts one message may bring along.
 const FACTS: usize = 5;
@@ -51,10 +51,12 @@ fn answer(
     notices: &mut Vec<String>,
     aside: &mut Option<String>,
 ) -> Result<Option<String>, String> {
-    let request = host.request(event, &input()?)?;
+    let mut request = host.request(event, &input()?)?;
     // Antigravity has conversations without a folder.
-    let nowhere = request.folder.as_os_str().is_empty();
-    let store = store(&if nowhere { home()? } else { request.folder.clone() })?;
+    if request.folder.as_os_str().is_empty() {
+        request.folder = home()?;
+    }
+    let store = store(&request.folder)?;
     if event == Event::PreTool {
         let (settings, state) = (settings(notices), store.read()?);
         if let Some(reason) = guard::refusal(&request, &store, &state, &settings)? {
@@ -89,7 +91,7 @@ fn answer(
     // Whatever this session saw before is gone from its memory now.
     seen.forget(&request.session);
     seen.first(&request.session, &format!("host {}", host.name));
-    let folder = if nowhere { home()? } else { request.folder.clone() };
+    let folder = request.folder.clone();
     guard::start(&store, &folder, &request.session, &mut seen)
         .unwrap_or_else(|error| notices.push(error));
     parts.extend(guard::outside_a_project(&folder)?);
@@ -166,7 +168,7 @@ fn prompt(
     }
     recent.write(store.local()).unwrap_or_else(|error| notices.push(error));
     let mut seen = Seen::read(store.local())?;
-    let mut facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today(now()))?;
+    let mut facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today())?;
     facts.retain(|fact| seen.first(&request.session, &format!("fact {}", fact.key)));
     let mut parts = Vec::new();
     if !facts.is_empty() {

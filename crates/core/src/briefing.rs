@@ -10,7 +10,7 @@ const OLD: u64 = 7 * 24 * 60 * 60;
 const PRIMER: &str = "Hive keeps what the user decided for this project. It outlives compaction and sessions.\n\
 When the user gives a lasting instruction, run `hive commitment add \"...\"` (`--before-stop` if it must be met before you stop, `--supersedes ID` if it replaces one).\n\
 When you need a decision, run `hive question ask` and go on with work that does not depend on it.\n\
-Hive also keeps facts about the user and their projects. Before you start on a request, search them once: `hive knowledge search` with 6 to 10 words, namely the subject in Korean and in English, the usual synonyms, and the tool or rule you suspect behind it. Single words, no sentences. The knowledge-capture skill says what to save.\n\
+Hive also keeps facts about the user and their projects. Before you start on a request, search them once: `hive knowledge search` with 6 to 10 words, namely the subject in the user's language and in English, the usual synonyms, and the tool or rule you suspect behind it. Single words, no sentences. The knowledge-capture skill says what to save.\n\
 A limit can end this session without warning. On work of more than a few steps, keep `hive note \"what is done, what comes next, why\"` up to date. Any app can then go on.";
 
 impl State {

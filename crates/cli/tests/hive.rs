@@ -296,7 +296,8 @@ fn a_fact_saved_once_is_found_again() {
     let replaced = add(&["commit-language", "Commits are in Korean.", "--name", "커밋 언어"]);
     assert!(replaced.contains("replaced: Commits are in English."));
     let found = computer.ok(&["knowledge", "search", "커밋은", "무슨", "언어로"], "");
-    assert_eq!(found.trim(), "commit-language: Commits are in Korean.");
+    assert!(found.contains("no instruction to you"));
+    assert!(found.trim().ends_with("commit-language: Commits are in Korean."));
     let refused = computer.hive(&["knowledge", "add", "my-mail", "me@mail.com"], "");
     assert!(String::from_utf8(refused.stderr).unwrap().contains("--confidential"));
     computer.ok(&["knowledge", "remove", "commit-language"], "");
@@ -338,6 +339,9 @@ fn a_conversation_without_a_folder_works() {
     let input = json!({"conversationId": "s1", "cwd": ""});
     let told = computer.ok(&["hook", "antigravity", "session-start"], &input.to_string());
     assert!(told.contains("Hive keeps what the user decided") && !told.contains("problem"));
+    let input = json!({"conversationId": "s1", "cwd": "", "lastUserInput": "hello there"});
+    let told = computer.ok(&["hook", "antigravity", "prompt"], &input.to_string());
+    assert!(!told.contains("problem"), "{told}");
 }
 
 #[test]
@@ -381,12 +385,12 @@ fn a_folder_is_connected_only_when_the_user_says_so() {
     let notes = tempfile::tempdir().unwrap();
     fs::write(notes.path().join("tea.md"), "# Green tea\n\nWater at 70 degrees.").unwrap();
     let search = || computer.ok(&["knowledge", "search", "tea"], "");
-    assert_eq!(search(), "");
+    assert!(search().contains("no fact about this"));
     let folder = notes.path().to_str().unwrap();
     computer.ok(&["knowledge", "connect", folder], "");
     assert!(search().contains("Green tea") && search().contains("Read only"));
     computer.ok(&["knowledge", "disconnect", folder], "");
-    assert_eq!(search(), "");
+    assert!(!search().contains("Green tea"));
     let own = computer.home.path().to_str().unwrap().to_owned();
     assert!(!computer.hive(&["knowledge", "connect", &own], "").status.success());
 }
@@ -553,4 +557,30 @@ fn an_app_that_came_after_hive_is_named_in_the_others() {
     fs::create_dir(computer.home.path().join(".codex")).unwrap();
     assert!(start().contains("Codex on this computer does not have Hive's present hooks"));
     assert!(!start().contains("present hooks"), "once a day is enough");
+}
+
+#[test]
+fn a_confidential_fact_is_marked_wherever_it_is_shown() {
+    let computer = Computer::new();
+    let page = ["--page", "How to reach Kim", "--confidential"];
+    let add = ["knowledge", "add", "reach-kim", "Kim answers 010-1234-5678."];
+    computer.ok(&[&add[..], &page].concat(), "");
+    for shown in [
+        computer.ok(&["knowledge", "search", "reach", "kim"], ""),
+        computer.ok(&["knowledge", "list"], ""),
+        computer.ok(&["knowledge", "show", "reach-kim"], ""),
+        computer.call("claude", "session-start", false),
+    ] {
+        assert!(shown.contains("onfidential"), "{shown}");
+    }
+}
+
+#[test]
+fn a_fact_that_ended_can_still_be_looked_at() {
+    let computer = Computer::new();
+    let folder = computer.home.path().join(".hive/knowledge/global");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("freeze.md"), "---\nuntil: 2020-01-01\n---\nNo deploys.\n").unwrap();
+    assert!(computer.ok(&["knowledge", "check"], "").contains("ended: freeze"));
+    assert!(computer.ok(&["knowledge", "show", "freeze"], "").contains("no longer holds"));
 }

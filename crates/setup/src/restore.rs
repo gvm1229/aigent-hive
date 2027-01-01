@@ -50,7 +50,9 @@ pub fn restore(
         None => {
             let hive = computer.hive.strip_prefix(&computer.home);
             let hive = hive.map_err(|_| "HIVE_HOME is outside your home; name a path")?;
-            KEPT.iter().map(|name| hive.join(name)).collect()
+            // What the copy leaves out, such as confidential facts, is not old. It is untouched.
+            let held = KEPT.iter().map(|name| hive.join(name));
+            held.filter(|path| copy.join(path).exists()).collect()
         }
     };
     let before = backup_except(computer, Some(&copy))?;
