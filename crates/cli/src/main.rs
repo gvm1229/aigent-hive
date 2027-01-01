@@ -7,6 +7,7 @@ mod hook;
 mod knowledge;
 mod questions;
 mod setup;
+mod sync;
 mod usage;
 
 use std::ffi::OsString;
@@ -133,6 +134,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Doctor => setup::doctor(),
         Command::Backup { command: Some(command) } => setup::old_backups(command),
         Command::Backup { command: None } => setup::backup(),
+        Command::Sync { command } => sync::run(command),
         Command::Update => setup::update(),
         Command::Clean { project, yes } => setup::clean(&project, yes),
         Command::Daily => setup::daily(),
@@ -366,6 +368,7 @@ fn settings(command: Settings) -> Result<(), String> {
             let place = settings.backup_place.as_deref().unwrap_or(Path::new("default"));
             say!("backup place: {}", place.display());
             say!("confidential facts in backups: {}", settings.backup_confidential);
+            say!("confidential facts in the sync: {}", settings.sync_confidential);
             say!("web pages in your own browser: {}", settings.own_browser);
             let credit = if settings.ai_attribution { "allowed" } else { "refused" };
             say!("AI credit in commits: {credit}");
@@ -434,6 +437,20 @@ fn settings(command: Settings) -> Result<(), String> {
         }
         Settings::OwnBrowser { own } => settings.own_browser = own,
         Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
+        Settings::SyncConfidential { sent } => {
+            settings.sync_confidential = sent;
+            say!(
+                "{}",
+                if sent {
+                    "Confidential facts sync to your private repository. You have them on every \
+                     computer. Whoever gets into that account can read them."
+                } else {
+                    "Confidential facts stay on this computer. They cannot leak from the \
+                     repository. Your other computers do not get them. What was sent before stays \
+                     there until you delete the repository."
+                }
+            );
+        }
         Settings::UpdateCheck { on } => settings.update_check = on,
         Settings::Notices { shown } => settings.notices = shown,
         Settings::Persona { text } => {

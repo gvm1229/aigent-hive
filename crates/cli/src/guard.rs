@@ -391,6 +391,21 @@ fn vault() -> Result<Vault, String> {
     Vault::open(&hive_home()?.join("local").join("protected"))
 }
 
+/// How the files stand in Git right now, for a session that goes on from another one.
+pub fn stands(folder: &Path) -> Option<String> {
+    let line = |arguments: &[&str]| git(folder, arguments).map(|text| text.trim().to_owned());
+    let branch = line(&["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let last = line(&["log", "-1", "--format=%h %s (%cr)"])?;
+    let changed = git(folder, &["status", "--porcelain"])?;
+    let files: Vec<&str> = changed.lines().filter_map(|line| line.get(3..)).collect();
+    let shown = files.iter().take(10).copied().collect::<Vec<_>>().join(", ");
+    let changed = match files.len() {
+        0 => "nothing is changed and uncommitted".to_owned(),
+        count => format!("changed and not committed ({count}): {shown}"),
+    };
+    Some(format!("In Git right now: branch {branch}, last commit {last}, {changed}."))
+}
+
 /// What Git prints, or nothing when it cannot answer.
 fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
     let output = Command::new("git")

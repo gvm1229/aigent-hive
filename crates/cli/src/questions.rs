@@ -103,6 +103,12 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
             "title": say("Put confidential facts, such as your address, into backups?", "주소 같은 기밀 지식도 백업에 넣을까요?"),
             "detail": now("Yes: they survive when this computer breaks, if the backups are on another drive. Whoever can open that place can read them. No: they cannot leak from there, and are lost with this computer.", "예: 백업이 다른 드라이브에 있으면 이 컴퓨터가 고장 나도 남습니다. 대신 그곳을 열 수 있는 사람은 읽을 수 있습니다. 아니요: 백업에서 새지 않지만, 이 컴퓨터와 함께 사라집니다.", &yes_no(settings.backup_confidential))}),
     ];
+    keeping.push(json!({"id": "sync",
+        "title": say("Use Hive on more than one computer?", "컴퓨터 여러 대에서 Hive를 함께 쓸까요?"),
+        "detail": now("Yes: facts, instructions and settings sync through a private Git repository of your own, for example on GitHub. Your agent sets it up. No: everything stays on this computer.", "예: 지식과 지침, 설정을 내 비공개 Git 저장소(예: GitHub)로 맞춥니다. 준비는 에이전트가 합니다. 아니요: 모두 이 컴퓨터에만 둡니다.", &yes_no(crate::sync::connected().unwrap_or(false)))}));
+    keeping.push(json!({"id": "sync-confidential", "suggest": "yes",
+        "title": say("If you sync: also sync confidential facts, such as your address?", "함께 쓴다면 주소 같은 기밀 지식도 맞출까요?"),
+        "detail": now("Yes: you have them on every computer. Whoever gets into that account can read them. No: they cannot leak from there, and your other computers do not get them.", "예: 모든 컴퓨터에서 쓸 수 있습니다. 대신 그 계정에 들어온 사람은 읽을 수 있습니다. 아니요: 거기서 새지 않지만, 다른 컴퓨터에서는 쓸 수 없습니다.", &yes_no(settings.sync_confidential))}));
     safety.push(json!({"id": "update-check", "suggest": "yes",
         "title": say("Look for a new version of Hive once a day?", "하루에 한 번 새 버전이 있는지 확인할까요?"),
         "detail": now("Hive asks npm for the newest version number and sends nothing about you. It never installs by itself.", "npm에 최신 버전 번호만 물어보고, 사용자에 관한 것은 보내지 않습니다. 저절로 설치하지도 않습니다.", &yes_no(settings.update_check))}));
@@ -195,6 +201,8 @@ fn apply(answers: &Answers, settings: &mut Settings, hive: &Path) -> Vec<String>
         said(answers, "backup-confidential").unwrap_or(settings.backup_confidential);
     settings.ai_attribution =
         said(answers, "ai-credit").map_or(settings.ai_attribution, |block| !block);
+    settings.sync_confidential =
+        said(answers, "sync-confidential").unwrap_or(settings.sync_confidential);
     settings.update_check = said(answers, "update-check").unwrap_or(settings.update_check);
     settings.own_browser = said(answers, "own-browser").unwrap_or(settings.own_browser);
     problems
@@ -211,6 +219,9 @@ fn said(answers: &Answers, id: &str) -> Option<bool> {
 /// What the user agreed to and only an agent can do.
 fn for_the_agent(answers: &Answers, hosts: &[Host]) -> Vec<String> {
     let mut after = Vec::new();
+    if said(answers, "sync") == Some(true) && !crate::sync::connected().unwrap_or(false) {
+        after.push("Set up the sync as the user-setup skill says.".to_owned());
+    }
     for host in hosts {
         if let Some(memory) = &host.memory
             && said(answers, &format!("memory-{}", host.name)) == Some(true)

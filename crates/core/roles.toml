@@ -5,7 +5,7 @@ name = "athena"
 title = "Athena"
 does = "plans and checks"
 commands = ["hive commitment", "hive work", "hive question", "hive note"]
-skills = ["autonomous-workflow", "interactive-checklist"]
+skills = ["autonomous-workflow", "interactive-checklist", "outside-review"]
 
 [[role]]
 name = "artemis"
@@ -39,7 +39,7 @@ skills = ["hive-migrate", "user-setup"]
 name = "poseidon"
 title = "Poseidon"
 does = "leads workers and hands work over"
-commands = ["hive orchestrate", "hive recent"]
+commands = ["hive orchestrate", "hive recent", "hive sync"]
 skills = ["hive-orchestrate", "wrap-up"]
 
 [[role]]

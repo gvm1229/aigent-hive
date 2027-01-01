@@ -89,6 +89,12 @@ pub fn run(command: args::Knowledge) -> Result<(), String> {
         args::Knowledge::Remove { key, forget: true, .. } => {
             store()?.forget(&key)?;
             println!("Forgotten. Backups made before today may still hold it.");
+            if crate::sync::connected()? {
+                println!(
+                    "The sync deletes it on your other computers too. The Git history of your \
+                     repository still has it; only a new repository gets rid of that."
+                );
+            }
         }
         args::Knowledge::Remove { key, because, .. } => {
             println!("Removed: {}", store()?.remove(&key, because.as_deref(), &today)?);

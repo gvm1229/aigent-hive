@@ -71,6 +71,7 @@ fn skills() -> Vec<Skill> {
         skill!("interactive-checklist"),
         skill!("knowledge-capture"),
         skill!("knowledge-upkeep"),
+        skill!("outside-review"),
         skill!("research-best-practices"),
         skill!("ship-commits"),
         skill!("user-setup"),
