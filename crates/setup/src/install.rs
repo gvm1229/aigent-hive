@@ -1,4 +1,4 @@
-use crate::backup::Backup;
+use crate::backup::backup;
 use crate::{Computer, files, skills};
 
 /// Adds Hive's hooks and skills to every host here. Running it again changes nothing.
@@ -13,6 +13,7 @@ pub fn install(computer: &Computer) -> Result<(), String> {
     if hosts.is_empty() {
         return Err("found none of Claude Code, Codex and Antigravity".to_owned());
     }
+    backup(computer)?;
     let change = |host: &hive_hosts::Host, text: &str| {
         hive_hosts::install(host, text, program, computer.windows)
     };
@@ -25,6 +26,7 @@ pub fn install(computer: &Computer) -> Result<(), String> {
 
 /// Takes Hive's hooks and skills out of every host. The user's data stays.
 pub fn uninstall(computer: &Computer) -> Result<(), String> {
+    backup(computer)?;
     hooks(computer, &hive_hosts::uninstall)?;
     for (host, folder) in computer.hosts() {
         skills::remove(&computer.skills_folder(&host, &folder))?;
@@ -45,12 +47,7 @@ fn hooks(computer: &Computer, change: &Change) -> Result<(), String> {
             changes.push((file, new));
         }
     }
-    if changes.is_empty() {
-        return Ok(());
-    }
-    let backup = Backup::new(computer)?;
     for (file, new) in changes {
-        backup.copy(&file)?;
         files::write(&file, &new)?;
     }
     Ok(())

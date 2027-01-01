@@ -10,7 +10,7 @@ mod skills;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub use backup::backup;
+pub use backup::{backup, backup_due};
 pub use doctor::{Finding, doctor};
 pub use import::Import;
 pub use install::{install, uninstall};

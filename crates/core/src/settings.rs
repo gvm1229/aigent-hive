@@ -27,6 +27,9 @@ pub struct Settings {
     /// How many pieces of work may be started at the same time.
     #[serde(default = "default_slots")]
     pub slots: usize,
+    /// Older backups go when all together take more than this.
+    #[serde(default = "default_backup_limit", skip_serializing_if = "is_default_backup_limit")]
+    pub backup_limit_mb: u64,
     /// The user's model for a kind of work, then for a host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
@@ -36,6 +39,14 @@ fn default_slots() -> usize {
     3
 }
 
+fn default_backup_limit() -> u64 {
+    200
+}
+
+fn is_default_backup_limit(limit: &u64) -> bool {
+    *limit == default_backup_limit()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -43,6 +54,7 @@ impl Default for Settings {
             language: None,
             persona: None,
             slots: default_slots(),
+            backup_limit_mb: default_backup_limit(),
             models: BTreeMap::new(),
         }
     }

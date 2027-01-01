@@ -1,6 +1,7 @@
 //! Commands that set Hive up, shown in words.
 
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::{env, fs};
 
 use hive_setup::{Computer, Finding, Import};
@@ -33,9 +34,35 @@ pub fn doctor() -> Result<(), String> {
     if problems == 0 { Ok(()) } else { Err(format!("{problems} to fix")) }
 }
 
-pub fn backup() -> Result<(), String> {
-    println!("{}", hive_setup::backup(&computer()?)?.display());
+pub fn backup(daily: bool) -> Result<(), String> {
+    let computer = computer()?;
+    if daily && !hive_setup::backup_due(&computer)? {
+        return Ok(());
+    }
+    match hive_setup::backup(&computer)? {
+        Some(folder) => println!("{}", folder.display()),
+        None => println!("There is nothing to copy yet."),
+    }
     Ok(())
+}
+
+/// Starts the daily backup on its own, because copying can take longer than a hook may.
+pub fn start_daily_backup() -> Result<(), String> {
+    let computer = computer()?;
+    if !hive_setup::backup_due(&computer)? {
+        return Ok(());
+    }
+    let mut command = Command::new(&computer.program);
+    command.args(["backup", "--daily"]);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn import(file: &Path, yes: bool) -> Result<(), String> {

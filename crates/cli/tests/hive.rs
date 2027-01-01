@@ -161,3 +161,21 @@ fn high_usage_is_a_notice_and_never_a_stop() {
     assert_eq!(computer.call("claude", "stop", false), "");
     assert!(computer.ok(&["usage"], "").contains("Codex: unknown"));
 }
+
+#[test]
+fn a_session_start_makes_the_daily_backup_without_waiting_for_it() {
+    let computer = Computer::new();
+    computer.ok(&["commitment", "add", "Keep me"], "");
+    computer.call("claude", "session-start", false);
+    let folder = computer.home.path().join("hive-backups");
+    let made = || {
+        let names = fs::read_dir(&folder).into_iter().flatten().flatten();
+        let mut names = names.map(|e| e.file_name().into_string().unwrap());
+        names.any(|name| name != "copy-unfinished")
+    };
+    let started = std::time::Instant::now();
+    while !made() {
+        assert!(started.elapsed().as_secs() < 20, "no backup appeared");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

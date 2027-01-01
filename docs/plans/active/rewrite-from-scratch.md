@@ -74,6 +74,7 @@ The default is out. A feature is built only if it is on this list. Anything else
 | Keep | Shape in the new code |
 | --- | --- |
 | Install, doctor, backup, import | One command to a green `hive doctor`. Storage cleanup folds into doctor |
+| Automatic backup | Added by the maintainer on 2027-01-01. Once a day and before install, uninstall, import and update. At most 10 copies and 200 MB (a setting); the newest always stays. Things that import moved away are the only copy, so Hive never removes them |
 | Setup: language, persona, features | One settings schema |
 | Projections for three hosts | Generated from one source by host manifests (section 9) |
 | Skills | Each of the 34 is re-judged by the same rule. Host-native equivalents win |

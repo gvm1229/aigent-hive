@@ -7,7 +7,7 @@ use hive_core::Settings;
 use hive_hosts::{Event, Host, Window};
 
 use crate::args::EventName;
-use crate::{hive_home, home, now, store};
+use crate::{hive_home, home, now, setup, store};
 
 pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
@@ -36,6 +36,12 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     };
     if let Some(text) = text {
         println!("{}", host.reply(event, &text));
+    }
+    if event == Event::SessionStart
+        && let Err(error) = setup::start_daily_backup()
+    {
+        // The session's text is out and must count. Doctor shows when backups stop.
+        eprintln!("hive: backup: {error}");
     }
     Ok(())
 }
