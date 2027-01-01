@@ -30,6 +30,23 @@ fn work_becomes_ready_when_what_it_needs_is_finished() {
 }
 
 #[test]
+fn another_session_sees_where_the_work_stands() {
+    let hour = 3600;
+    let mut state = State::default();
+    let id = state.add_work("Build", vec![]).unwrap();
+    state.start_work(id, "a", 3).unwrap();
+    state.note_work(id, "the parser is done, tests are next").unwrap();
+    state.write_note("login works, logout is next", 10 * hour).unwrap();
+    let told = state.briefing("b", &Settings::default(), 12 * hour);
+    for part in ["2 hours ago: login works", "the parser is done", "session a", "work release"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!state.briefing("a", &Settings::default(), 0).contains("other sessions started"));
+    assert!(!state.briefing("b", &Settings::default(), 400 * hour).contains("login works"));
+    assert!(state.write_note(" ", 0).is_err());
+}
+
+#[test]
 fn work_has_one_owner_who_may_not_leave_it() {
     let mut state = State::default();
     let id = state.add_work("Build", vec![]).unwrap();
@@ -70,7 +87,7 @@ fn a_reversible_question_goes_on_with_the_recommendation() {
     assert_eq!(question.outcome, Outcome::Assumed("A".to_owned()));
     let id = question.id;
     assert_eq!(ready(&state), [work]);
-    assert!(state.briefing("s", &Settings::default()).contains("Going on with: A"));
+    assert!(state.briefing("s", &Settings::default(), 0).contains("Going on with: A"));
     assert_eq!(state.answer(id, "B").unwrap(), Some("A".to_owned()));
     assert!(state.unanswered().is_empty());
 }
@@ -91,7 +108,7 @@ fn a_long_list_is_cut_and_says_so() {
     for number in 0..12 {
         state.add_work(&format!("Item {number}"), vec![]).unwrap();
     }
-    let briefing = state.briefing("s", &Settings::default());
+    let briefing = state.briefing("s", &Settings::default(), 0);
     assert!(briefing.contains("Item 9") && !briefing.contains("Item 10"));
     assert!(briefing.contains("2 more: `hive work list`"));
 }
@@ -121,6 +138,6 @@ fn a_commander_keeps_its_role_and_does_not_leave_ready_work() {
     assert!(state.stop_reason("other", &settings).is_none());
     state.start_work(1, "worker", 1).unwrap();
     assert!(state.stop_reason("boss", &settings).is_none(), "waiting for a worker is fine");
-    assert!(state.briefing("boss", &settings).contains("You lead"));
-    assert!(!state.briefing("worker", &settings).contains("You lead"));
+    assert!(state.briefing("boss", &settings, 0).contains("You lead"));
+    assert!(!state.briefing("worker", &settings, 0).contains("You lead"));
 }

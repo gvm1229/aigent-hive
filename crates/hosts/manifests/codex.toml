@@ -66,6 +66,7 @@ shells = ["Bash"]
 key = "PreToolUse"
 entry = '{"matcher":"Bash","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
+context = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"$TEXT"}}'
 
 [events.stop]
 key = "Stop"

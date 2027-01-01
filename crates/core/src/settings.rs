@@ -36,12 +36,46 @@ pub struct Settings {
     /// Whether backups hold the confidential facts.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub backup_confidential: bool,
+    /// When usage is high enough to say or do something.
+    #[serde(default, skip_serializing_if = "Usage::is_default")]
+    pub usage: Usage,
     /// Whether an agent may credit an AI in commits and pull requests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_attribution: bool,
     /// The user's model for a kind of work, then for a host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Shares of a limit, in percent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    /// From here on a session is told.
+    pub notice: u8,
+    /// From here on no extra worker starts.
+    pub hold: u8,
+    /// Other levels for a notice: by host, then by limit, such as `7 days`. An empty name of a
+    /// limit stands for all of that host.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hosts: BTreeMap<String, BTreeMap<String, u8>>,
+}
+
+impl Default for Usage {
+    fn default() -> Self {
+        Self { notice: 80, hold: 90, hosts: BTreeMap::new() }
+    }
+}
+
+impl Usage {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn notice(&self, host: &str, window: &str) -> u8 {
+        let host = self.hosts.get(host);
+        host.and_then(|host| host.get(window).or(host.get(""))).copied().unwrap_or(self.notice)
+    }
 }
 
 fn yes() -> bool {
@@ -68,6 +102,7 @@ impl Default for Settings {
             persona: None,
             slots: default_slots(),
             backup_limit_mb: default_backup_limit(),
+            usage: Usage::default(),
             backup_place: None,
             backup_confidential: true,
             ai_attribution: false,

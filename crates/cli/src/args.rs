@@ -25,6 +25,8 @@ pub enum Command {
     /// Save and find what agents should know again later
     #[command(subcommand)]
     Knowledge(Knowledge),
+    /// Say where the work stands, so another session or app can go on. Without text, show it
+    Note { text: Option<String> },
     /// Show the user's last messages in this project, from any session
     Recent {
         /// Delete them
@@ -125,6 +127,12 @@ pub enum Work {
         id: u32,
         #[arg(long)]
         session: String,
+    },
+    /// Say where a piece of work stands
+    Note {
+        #[arg(value_parser = work_id)]
+        id: u32,
+        text: String,
     },
     /// Give started work back
     Release {
@@ -268,6 +276,22 @@ pub enum Settings {
     BackupLimit {
         #[arg(value_name = "MB")]
         mb: u64,
+    },
+    /// Set the percent of a limit from which a session is told. 80 is recommended
+    UsageNotice {
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=100))]
+        percent: u8,
+        /// Only in this host, for example: codex
+        #[arg(long)]
+        host: Option<String>,
+        /// Only for this limit of the host, for example: 7 days
+        #[arg(long, requires = "host")]
+        limit: Option<String>,
+    },
+    /// Set the percent of a limit from which no extra worker starts. 90 is recommended
+    UsageHold {
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=100))]
+        percent: u8,
     },
     /// Put backups on another drive or folder. `default` is `hive-backups` in your home folder
     BackupPlace { folder: PathBuf },

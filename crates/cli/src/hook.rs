@@ -1,14 +1,13 @@
 //! Answers the calls that hosts make, and shows what they report.
 
-use std::env;
 use std::io::{self, Read};
 
-use hive_core::{Message, Recent, Settings, Store, ai_attribution};
-use hive_hosts::{Event, Host, Request, Window};
-use hive_knowledge::{Sensitive, Shown, sensitive, today};
+use hive_core::{Message, Recent, Seen, Settings, Store, ai_attribution};
+use hive_hosts::{Event, Host, Request};
+use hive_knowledge::{Sensitive, sensitive, today};
 
 use crate::args::EventName;
-use crate::{hive_home, home, knowledge, now, setup, store};
+use crate::{hive_home, home, knowledge, now, setup, store, usage};
 
 /// How many facts one message may bring along.
 const FACTS: usize = 5;
@@ -24,28 +23,52 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let mut notices = Vec::new();
     setup::hook_ran(&host, event).unwrap_or_else(|error| notices.push(error));
     // What goes wrong inside Hive is told to the user in this answer. Nobody reads a log.
-    let text = answer(&host, event, &mut notices).unwrap_or_else(|error| {
+    let mut aside = None;
+    let text = answer(&host, event, &mut notices, &mut aside).unwrap_or_else(|error| {
         notices.push(error);
         None
     });
     let notice = format!("Hive had a problem: {}. Run `hive doctor`.", notices.join("; "));
     let notice = (!notices.is_empty() && !setup::told(&host, event, &notice)).then_some(notice);
+    if text.is_none()
+        && notice.is_none()
+        && let Some(answer) = aside.and_then(|aside: String| host.aside(event, &aside))
+    {
+        println!("{answer}");
+        return Ok(());
+    }
     if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
         println!("{answer}");
     }
     Ok(())
 }
 
-/// What the agent is told. Extras that fail become notices, so the rest still arrives.
-fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option<String>, String> {
+/// What the agent is told. Before a tool that is why it may not run, and `aside` is what the
+/// agent should know while it does. Extras that fail become notices, so the rest still arrives.
+fn answer(
+    host: &Host,
+    event: Event,
+    notices: &mut Vec<String>,
+    aside: &mut Option<String>,
+) -> Result<Option<String>, String> {
     let request = host.request(event, &input()?)?;
-    if event == Event::PreTool {
-        // This runs before every command, so it reads as little as it can.
-        return Ok(refusal(&request, notices));
+    if event == Event::PreTool
+        && let Some(reason) = refusal(&request, notices)
+    {
+        return Ok(Some(reason));
     }
     // Antigravity has conversations without a folder.
     let nowhere = request.folder.as_os_str().is_empty();
     let store = store(&if nowhere { home()? } else { request.folder.clone() })?;
+    if event == Event::PreTool {
+        // A long turn has no other moment to hear that a limit is near.
+        let mut seen = Seen::read(store.local())?;
+        *aside = usage::reminder(host, &request.session, &settings(notices), &mut seen)?;
+        if aside.is_some() {
+            seen.write()?;
+        }
+        return Ok(None);
+    }
     if event == Event::Prompt {
         return prompt(&store, host, request, notices);
     }
@@ -55,11 +78,11 @@ fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option
         let reason = state.stop_reason(&request.session, &settings);
         return Ok(reason.filter(|_| request.may_hold));
     }
-    let mut parts = vec![state.briefing(&request.session, &settings)];
+    let mut parts = vec![state.briefing(&request.session, &settings, now())];
+    let mut seen = Seen::read(store.local())?;
     // Whatever this session saw before is gone from its memory now.
-    Shown::read(store.local())
-        .and_then(|mut shown| shown.forget(&request.session))
-        .unwrap_or_else(|error| notices.push(error));
+    seen.forget(&request.session);
+    seen.first(&request.session, &format!("host {}", host.name));
     // A worker follows its commander, and a cleared conversation starts afresh on purpose.
     let worker = state.commander.as_ref().is_some_and(|leader| *leader != request.session);
     if !worker && !request.cleared {
@@ -68,10 +91,11 @@ fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option
             Err(error) => notices.push(error),
         }
     }
-    match windows(host) {
-        Ok(windows) => parts.extend(hive_usage::notice(host, &windows)),
+    match usage::reminder(host, &request.session, &settings, &mut seen) {
+        Ok(text) => parts.extend(text),
         Err(error) => notices.push(format!("usage: {error}")),
     }
+    seen.write().unwrap_or_else(|error| notices.push(error));
     match setup::unheard() {
         Ok(hosts) if hosts.is_empty() => {}
         Ok(hosts) => parts.push(format!(
@@ -116,9 +140,21 @@ fn prompt(
         return Ok(None);
     }
     recent.write(store.local()).unwrap_or_else(|error| notices.push(error));
-    let facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today(now()))?;
-    let facts = Shown::read(store.local())?.new_for(&request.session, facts)?;
-    Ok((!facts.is_empty()).then(|| knowledge::told(&facts)))
+    let mut seen = Seen::read(store.local())?;
+    let mut facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today(now()))?;
+    facts.retain(|fact| seen.first(&request.session, &format!("fact {}", fact.key)));
+    let mut parts = Vec::new();
+    if !facts.is_empty() {
+        parts.push(knowledge::told(&facts));
+    }
+    match usage::reminder(host, &request.session, &settings(notices), &mut seen) {
+        Ok(text) => parts.extend(text),
+        Err(error) => notices.push(format!("usage: {error}")),
+    }
+    if !parts.is_empty() {
+        seen.write()?;
+    }
+    Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
 }
 
 /// Why this tool may not run, in words for the agent.
@@ -138,21 +174,6 @@ pub fn status_line(host: &str) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
     println!("{}", hive_usage::record(&hive_home()?, &host, &input()?)?);
     Ok(())
-}
-
-pub fn usage() -> Result<(), String> {
-    for host in hive_hosts::all() {
-        let windows = windows(&host)?;
-        let text =
-            if windows.is_empty() { "unknown".to_owned() } else { hive_usage::line(&windows) };
-        println!("{}: {text}", host.title);
-    }
-    Ok(())
-}
-
-fn windows(host: &Host) -> Result<Vec<Window>, String> {
-    let folder = host.folder(&home()?, |name| env::var_os(name));
-    hive_usage::read(&hive_home()?, host, &folder, now())
 }
 
 fn input() -> Result<String, String> {

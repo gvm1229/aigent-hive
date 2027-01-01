@@ -4,15 +4,18 @@ use crate::{Commitment, Language, Outcome, Question, Settings, State, Trigger, W
 
 /// Longer lists end with a pointer to the command that shows the rest.
 const SHOWN: usize = 10;
+/// Seconds after which a note about the work says nothing any more.
+const OLD: u64 = 7 * 24 * 60 * 60;
 
 const PRIMER: &str = "Hive keeps what the user decided for this project. It outlives compaction and sessions.\n\
 When the user gives a lasting instruction, run `hive commitment add \"...\"` (`--before-stop` if it must be met before you stop, `--supersedes ID` if it replaces one).\n\
 When you need a decision, run `hive question ask` and go on with work that does not depend on it.\n\
-Hive also keeps facts about the user and their projects. Before you start on a request, search them once: `hive knowledge search` with 6 to 10 words, namely the subject in Korean and in English, the usual synonyms, and the tool or rule you suspect behind it. Single words, no sentences. The knowledge-capture skill says what to save.";
+Hive also keeps facts about the user and their projects. Before you start on a request, search them once: `hive knowledge search` with 6 to 10 words, namely the subject in Korean and in English, the usual synonyms, and the tool or rule you suspect behind it. Single words, no sentences. The knowledge-capture skill says what to save.\n\
+A limit can end this session without warning. On work of more than a few steps, keep `hive note \"what is done, what comes next, why\"` up to date. Any app can then go on.";
 
 impl State {
     /// What a session is told when it starts or loses its context.
-    pub fn briefing(&self, session: &str, settings: &Settings) -> String {
+    pub fn briefing(&self, session: &str, settings: &Settings, now: u64) -> String {
         let mut parts = vec![format!("{PRIMER}\nThis session's id for `--session`: {session}")];
         match settings.language {
             Some(Language::En) => parts.push("Talk to the user in English.".to_owned()),
@@ -30,8 +33,24 @@ impl State {
         }
         let commitments = self.binding(Some(session)).into_iter().map(|c| commitment(c, session));
         parts.extend(section("Instructions in force, strongest first", commitments, "commitment"));
+        let fresh = self.note.as_ref().filter(|note| now.saturating_sub(note.at) < OLD);
+        parts.extend(fresh.map(|note| {
+            let hours = now.saturating_sub(note.at) / 3600;
+            format!("Where the work stood {hours} hours ago: {}", note.text)
+        }));
         let mine = self.owned(session).map(work);
         parts.extend(section("Work you started", mine, "work"));
+        // A worker has its own task. Anyone else may have to go on where a session ended.
+        if self.commander.is_none() {
+            let others = self.started().filter(|(_, owner)| *owner != session);
+            let others = others.map(|(w, owner)| format!("{} (session {owner})", work(w)));
+            parts.extend(section(
+                "Work that other sessions started. If the user wants to go on with it here and that \
+                 session has ended, run `hive work release ID` and `hive work start ID`",
+                others,
+                "work",
+            ));
+        }
         parts.extend(section("Work ready to start", self.ready().map(work), "work"));
         let questions = self.unanswered().into_iter().map(question);
         parts.extend(section("Questions the user has not answered", questions, "question"));
@@ -118,7 +137,8 @@ fn commitment(item: &Commitment, session: &str) -> String {
 }
 
 fn work(item: &Work) -> String {
-    format!("- w{} {}", item.id, item.title)
+    let note = item.note.as_ref().map(|note| format!(" [{note}]")).unwrap_or_default();
+    format!("- w{} {}{note}", item.id, item.title)
 }
 
 fn question(item: &Question) -> String {

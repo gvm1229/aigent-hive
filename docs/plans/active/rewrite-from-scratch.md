@@ -85,7 +85,7 @@ The default is out. A feature is built only if it is on this list. Anything else
 | Session workspace | Kept. Reports, does not block |
 | Usage monitor | A sensor, notices at levels the user sets, and one limit: above the level no extra worker starts. The session's own work is never stopped |
 | Model table | Kept. Defaults live in this repository, are checked every day against the providers' lists and reach users without a Hive release. The user's choice wins; the maintainer can hold a family back for one version |
-| Knowledge as Markdown with prompt injection | Kept, with the rules against stale memory. Text search with words the agent chooses; a test on real facts showed that meaning search does not help |
+| Knowledge as Markdown with prompt injection | Kept, and since 2027-01-02 a second brain: sources, links, topic pages, weekly upkeep with the user's consent, history, connected folders. With the rules against stale memory. Text search with words the agent chooses; a test on real facts showed that meaning search does not help |
 | Discord notices and answers | Ported after core |
 | Korean language core | A message catalog |
 | Interactive checklist | Added by the maintainer on 2027-01-01. A skill and `hive checklist`: questions as a page with buttons, every click saved to JSON, no answer means postponed |
@@ -229,6 +229,12 @@ M measured, D documented by the vendor and not run, I inferred.
 - 3.4 Show related facts on each prompt: at most 5, a length limit and a score floor.
 - 3.5 Capture skill.
 - 3.6 Host memory: setup asks. Recommend moving what is there into Hive once, then off, where a switch exists (Claude, Codex). Where none is documented (Antigravity), both stay, and the agent is reminded to move new host memories into Hive. The agent changes the setting on a yes. Each old memory is compared with Hive's facts on the same subject: the newer one wins by date and the older is retired, a memory that points at something gone is dropped, and what the dates cannot settle goes to the user on one checklist page. Nothing is lost: retired text goes to the backup.
+- 3.8 Where a fact comes from: who said it and when, or the file or link that shows it. The source itself is not copied.
+- 3.9 Links between facts, written `[[key]]`. A search also names the linked facts. No picture of them.
+- 3.10 Topic pages: when several facts share a subject, one page sums them up and links them. A new session sees the list of page titles, so it knows what there is to know.
+- 3.11 Upkeep once a week: Hive finds facts that ended, say nearly the same, have broken links or no source. The agent proposes changes on a checklist page, and only what the user allows is done. Contradictions are shown side by side and never merged on their own.
+- 3.12 History of changed and removed facts with reason and date, never shown to agents. Forgetting for good clears it there too.
+- 3.13 Other folders of Markdown that the user connects, read only. Setup asks, skipping is fine, and it can change at any time. Hive never changes, copies or syncs them, and shows title, first lines and place.
 - 3.7 The search test. Done on 2027-01-02, see [search-test.md](../../research/search-test.md): words that an agent chooses find 35 of 40 reworded or cross-language questions, small models for meaning search find 18 and do not help when added. So no meaning search. Agents are told to search with their own words, and facts get names in both languages.
 
 #### Phase 4. Guard checks on the gate (about 900, 4.1 on its own)

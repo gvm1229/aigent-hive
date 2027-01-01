@@ -13,7 +13,7 @@ fn only_unmet_work_holds_a_stop() {
     assert!(state.stop_reason("s", &Settings::default()).unwrap().contains("Run the tests"));
     state.meet(id, Some("s")).unwrap();
     assert!(state.stop_reason("s", &Settings::default()).is_none());
-    assert!(state.briefing("s", &Settings::default()).contains("Answer briefly"));
+    assert!(state.briefing("s", &Settings::default(), 0).contains("Answer briefly"));
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn one_session_cannot_end_an_instruction_for_the_others() {
     state.meet(check, Some("a")).unwrap();
     assert!(state.stop_reason("a", &Settings::default()).is_none());
     assert!(state.stop_reason("b", &Settings::default()).is_some());
-    assert!(state.briefing("a", &Settings::default()).contains("Run the tests"));
+    assert!(state.briefing("a", &Settings::default(), 0).contains("Run the tests"));
     state.close(check, Status::Withdrawn).unwrap();
     assert!(state.stop_reason("b", &Settings::default()).is_none());
 

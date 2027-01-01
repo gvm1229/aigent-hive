@@ -4,13 +4,14 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use hive_hosts::{Host, Source, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// From this share on, a session is told.
-const NOTICE: f64 = 80.0;
+/// Seconds for which limits read from logs are good enough. Hooks ask for them often.
+const FRESH: u64 = 60;
 /// Session logs can be large. The newest limits are near the end.
 const TAIL: u64 = 2 * 1024 * 1024;
 /// How many of the newest logs to look into. A new session has no limits in it yet.
@@ -30,6 +31,11 @@ pub fn record(hive: &Path, host: &Host, input: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     let text = line(&windows);
+    save(hive, host, windows)?;
+    Ok(text)
+}
+
+fn save(hive: &Path, host: &Host, windows: Vec<Window>) -> Result<(), String> {
     let folder = hive.join("usage");
     let file = file(hive, host);
     let at = |error: io::Error| format!("{}: {error}", file.display());
@@ -38,34 +44,38 @@ pub fn record(hive: &Path, host: &Host, input: &str) -> Result<String, String> {
     let next = folder.join(format!("{}.{}.next", host.name, std::process::id()));
     let json = serde_json::to_vec(&Seen { windows }).map_err(|e| e.to_string())?;
     fs::write(&next, json).map_err(at)?;
-    fs::rename(&next, &file).map_err(at)?;
-    Ok(text)
+    fs::rename(&next, &file).map_err(at)
+}
+
+/// The limits saved last. None were saved yet means none.
+fn saved(hive: &Path, host: &Host) -> Result<Vec<Window>, String> {
+    match fs::read(file(hive, host)) {
+        Ok(bytes) => Ok(serde_json::from_slice::<Seen>(&bytes).map_err(|e| e.to_string())?.windows),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// The limits last seen for a host whose window has not reset since. Empty means unknown.
 pub fn read(hive: &Path, host: &Host, folder: &Path, now: u64) -> Result<Vec<Window>, String> {
     let windows = match &host.usage_source {
         None => Vec::new(),
-        Some(Source::StatusLine { .. }) => match fs::read(file(hive, host)) {
-            Ok(bytes) => serde_json::from_slice::<Seen>(&bytes).map_err(|e| e.to_string())?.windows,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.to_string()),
-        },
-        Some(Source::SessionLogs { logs }) => from_logs(host, &folder.join(logs))?,
+        Some(Source::StatusLine { .. }) => saved(hive, host)?,
+        Some(Source::SessionLogs { logs }) => {
+            let time = fs::metadata(file(hive, host)).and_then(|m| m.modified()).ok();
+            let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+            let fresh =
+                time.is_some_and(|time| (0..FRESH).contains(&now.wrapping_sub(time.as_secs())));
+            if fresh {
+                saved(hive, host)?
+            } else {
+                let found = from_logs(host, &folder.join(logs))?;
+                save(hive, host, found.clone())?;
+                found
+            }
+        }
     };
     Ok(windows.into_iter().filter(|w| w.resets_at > now).collect())
-}
-
-/// A sentence for the agent when a window is nearly used up.
-pub fn notice(host: &Host, windows: &[Window]) -> Option<String> {
-    let high: Vec<Window> = windows.iter().filter(|w| w.used >= NOTICE).cloned().collect();
-    (!high.is_empty()).then(|| {
-        format!(
-            "{} usage is high: {}. Tell the user. Keep working unless they say otherwise.",
-            host.title,
-            line(&high)
-        )
-    })
 }
 
 pub fn line(windows: &[Window]) -> String {
