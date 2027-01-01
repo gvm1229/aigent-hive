@@ -32,7 +32,8 @@ The user clicks, and may type a reason. Every click is saved to a JSON file that
 4. When the command ends, or the user says they are done, read `NAME.answers.json`:
    - `choice` is `yes`, `no` or `postponed`. Postponed means the user has not decided. Never treat it as a yes or a no, and never act on it.
    - `note` is the user's reason. It can limit or change a yes, so read every note before you act.
+   - A `note` on a postponed question asks for your opinion. Answer it: what you think of the note, what you recommend and why. Then let the user decide.
    - `finished` is true when the user pressed the finish button. Until then, answers may still change.
-5. Say in a few lines what you will do, what you will not do, and what is postponed.
+5. Say in a few lines what you will do, what you will not do, and what is postponed. Give the opinions the user asked for.
 
 To ask again or go on later, run the same command on the same file. Earlier answers are kept.

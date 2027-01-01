@@ -73,12 +73,12 @@ const words = {
   en: { yes: "Yes", no: "No", note: "Reason (optional)", saved: "Saved", saving: "Saving…",
     lost: "Not saved: Hive stopped. Ask your agent to open this checklist again and repeat your last change there.",
     count: (a, t) => `${a} of ${t} answered`, left: "Show unanswered only", suggest: "Suggested",
-    rule: "Questions you leave open count as postponed, not as yes or no. Press a chosen button again to clear it.",
+    rule: "Questions you leave open count as postponed, not as yes or no. To get your agent's opinion first, write a note and choose nothing. Press a chosen button again to clear it.",
     finish: "Finish", ended: "Finished. Your agent can read the answers now. You can close this page.", file: "Saved in" },
   ko: { yes: "예", no: "아니요", note: "이유 (선택)", saved: "저장됨", saving: "저장 중…",
     lost: "저장되지 않음: Hive가 멈췄습니다. 에이전트에게 체크리스트를 다시 열어 달라고 한 뒤, 마지막으로 바꾼 것만 다시 입력하세요.",
     count: (a, t) => `${t}개 중 ${a}개 답함`, left: "답하지 않은 것만 보기", suggest: "추천",
-    rule: "답하지 않은 항목은 예나 아니요가 아니라 보류로 처리됩니다. 고른 버튼을 다시 누르면 선택이 취소됩니다.",
+    rule: "답하지 않은 항목은 예나 아니요가 아니라 보류로 처리됩니다. 에이전트의 의견을 먼저 듣고 싶으면 아무것도 고르지 말고 이유 칸에 적으세요. 고른 버튼을 다시 누르면 선택이 취소됩니다.",
     finish: "답변 끝내기", ended: "끝났습니다. 에이전트가 답변을 읽을 수 있습니다. 이 페이지는 닫아도 됩니다.", file: "저장 위치" },
 };
 const $ = (id) => document.getElementById(id);
