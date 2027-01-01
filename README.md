@@ -1,11 +1,49 @@
 # Aigent Hive
 
-A small harness for Claude Code, Codex and Antigravity. It keeps agents from ignoring rules, losing context and stalling on choices.
+**English** | [한국어](https://github.com/gvm1229/aigent-hive/blob/develop/README.ko.md)
 
-Hive is being rebuilt from scratch. Nothing here is ready to install yet. The published `aigent-hive` npm versions come from the old code.
+A small harness for Claude Code, Codex and Antigravity. It keeps agents from forgetting your instructions, losing track of work and stalling on choices.
 
-- What is being built and why: [the plan](docs/plans/active/rewrite-from-scratch.md)
-- Progress: the [milestones](https://github.com/gvm1229/aigent-hive/milestones)
-- Old code: the `legacy` branch. It is frozen and takes no pull requests.
+> Hive was rebuilt from scratch for 0.17.0. Only numbered tests of it exist. npm's default version, 0.16.1, is still the old code.
 
-Licensed under [Apache-2.0](LICENSE).
+## What it does
+
+- **Keeps your instructions.** They are stored per project and shown again in every new session, in all three apps.
+- **Keeps track of work.** Agents see what is ready, what waits and what is done. Hive computes it, so nobody has to remember.
+- **Holds an early stop.** An agent that wants to stop with open work is reminded once.
+- **Collects questions.** Agents queue a question and go on with the rest.
+- **Leads several sessions** with a limit you set, and shows how much of a subscription is used.
+
+## Try the test version
+
+You need Node.js 18 or newer and at least one of the three apps.
+
+```sh
+npm install -g aigent-hive@test
+hive install
+```
+
+`hive install` adds hooks and skills to the apps it finds, and ends with a check. In Codex, approve Hive's hooks once with `/hooks`; until then Codex ignores them. Run `hive install` again after an update or a change of Node version.
+
+Coming from an older Hive? Ask your agent to use the `hive-migrate` skill. Old files are moved to a backup and not deleted.
+
+To leave: `hive uninstall`, then `npm uninstall -g aigent-hive`. Your data stays in `~/.hive`.
+
+## Limits
+
+- Cloud sessions do not run Hive.
+- Claude's usage is known only from terminal sessions. Antigravity's is not known yet.
+- `hive doctor` shows what does not work in each app on your computer.
+
+## Privacy
+
+Hive runs on your computer and sends nothing anywhere: no telemetry, no crash reports. It never asks for an API key and never reads a sign-in token. Instructions and work are plain files in `~/.hive`.
+
+## More
+
+- [What Hive is for, and what it never does](https://github.com/gvm1229/aigent-hive/blob/develop/docs/principles.md)
+- [The plan](https://github.com/gvm1229/aigent-hive/blob/develop/docs/plans/active/rewrite-from-scratch.md) and the [milestones](https://github.com/gvm1229/aigent-hive/milestones)
+- [How a version ships](https://github.com/gvm1229/aigent-hive/blob/develop/docs/release.md)
+- Old code: the `legacy` branch, frozen
+
+Licensed under [Apache-2.0](LICENSE). Your own files stay yours.

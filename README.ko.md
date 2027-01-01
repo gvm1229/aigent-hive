@@ -1,0 +1,48 @@
+# Aigent Hive
+
+[English](https://github.com/gvm1229/aigent-hive/blob/develop/README.md) | **한국어**
+
+Claude Code, Codex, Antigravity에서 함께 쓰는 작은 도구입니다. 에이전트가 지시를 잊거나, 하던 일을 놓치거나, 선택 앞에서 멈추는 일을 줄여 줍니다.
+
+> Hive는 0.17.0에서 처음부터 다시 만들었습니다. 새 버전은 아직 번호 테스트만 있습니다. npm에서 그냥 설치하면 나오는 0.16.1은 옛 코드입니다.
+
+## 하는 일
+
+- **지시를 기억합니다.** 지시를 프로젝트별로 저장하고, 세 앱의 새 세션마다 다시 보여 줍니다.
+- **작업을 정리합니다.** 시작할 수 있는 일, 기다리는 일, 끝난 일을 Hive가 계산해 에이전트에게 알려 줍니다.
+- **너무 이른 종료를 붙잡습니다.** 끝나지 않은 일이 있는데 멈추려는 에이전트에게 한 번 알려 줍니다.
+- **질문을 모읍니다.** 에이전트는 질문을 쌓아 두고 나머지 일을 계속합니다.
+- **여러 세션을 이끕니다.** 동시에 할 작업 수를 정할 수 있고, 구독 사용량도 보여 줍니다.
+
+## 테스트 버전 써 보기
+
+Node.js 18 이상과 세 앱 중 하나가 필요합니다.
+
+```sh
+npm install -g aigent-hive@test
+hive install
+```
+
+`hive install`은 설치된 앱에 훅과 스킬을 넣고 마지막에 점검합니다. Codex에서는 `/hooks`로 Hive 훅을 한 번 승인해야 합니다. 승인하기 전에는 Codex가 훅을 무시합니다. Hive를 업데이트하거나 Node 버전을 바꾼 뒤에는 `hive install`을 다시 실행하세요.
+
+옛 Hive를 쓰고 있었다면 에이전트에게 `hive-migrate` 스킬을 써 달라고 하세요. 옛 파일은 지우지 않고 백업 폴더로 옮깁니다.
+
+그만 쓰려면 `hive uninstall`을 실행한 뒤 `npm uninstall -g aigent-hive`를 실행하세요. 데이터는 `~/.hive`에 남습니다.
+
+## 한계
+
+- 클라우드 세션에서는 작동하지 않습니다.
+- Claude 사용량은 터미널 세션에서만 알 수 있습니다. Antigravity 사용량은 아직 알 수 없습니다.
+- 내 컴퓨터의 앱별 한계는 `hive doctor`가 알려 줍니다.
+
+## 개인정보
+
+Hive는 내 컴퓨터에서만 실행되고 아무것도 밖으로 보내지 않습니다. 사용 기록도, 오류 보고도 보내지 않습니다. API 키를 묻지 않고 로그인 토큰을 읽지 않습니다. 지시와 작업은 `~/.hive`에 일반 파일로 저장됩니다.
+
+## 더 보기
+
+- [Hive의 목적과 절대 하지 않는 일](https://github.com/gvm1229/aigent-hive/blob/develop/docs/principles.md) (영어)
+- [계획](https://github.com/gvm1229/aigent-hive/blob/develop/docs/plans/active/rewrite-from-scratch.md)(영어)과 [진행 상황](https://github.com/gvm1229/aigent-hive/milestones)
+- 옛 코드: `legacy` 브랜치(동결)
+
+[Apache-2.0](LICENSE) 라이선스입니다. 내가 만든 파일은 그대로 내 것입니다.
