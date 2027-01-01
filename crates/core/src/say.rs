@@ -53,24 +53,19 @@ fn translated(text: &str, first: bool) -> String {
         let word = all.get(name).filter(|_| first).map_or(name, String::as_str);
         return format!("{word}  {gap}{}", translated(about.trim_start(), false));
     }
+    // A label such as `slots: ` says more than what stands after it, so those come first.
+    let (labels, rest): (Vec<_>, Vec<_>) = patterns.iter().partition(|(en, _)| is_label(en));
+    if let Some(said) = labels.iter().find_map(|(en, ko)| by_pattern(en, ko, text)) {
+        return said;
+    }
     // A name before a message that is known as a whole.
     if let Some((name, rest)) = text.split_once(": ")
         && let Some(known) = all.get(rest)
     {
         return format!("{name}: {known}");
     }
-    for (en, ko) in patterns {
-        let letters: usize =
-            en.split('{').map(|part| part.split_once('}').map_or(part, |p| p.1).len()).sum();
-        let joined = |part: &&str| JOINTS.iter().any(|joint| part.contains(joint));
-        let parts = fit(en, text).filter(|parts| letters >= SHORT || !parts.iter().any(joined));
-        if let Some(parts) = parts {
-            let mut said = ko.clone();
-            for (index, part) in parts.iter().enumerate() {
-                said = said.replace(&format!("{{{}}}", index + 1), &translated(part, false));
-            }
-            return said;
-        }
+    if let Some(said) = rest.iter().find_map(|(en, ko)| by_pattern(en, ko, text)) {
+        return said;
     }
     for joint in JOINTS {
         if let Some((left, right)) = text.split_once(joint) {
@@ -78,6 +73,24 @@ fn translated(text: &str, first: bool) -> String {
         }
     }
     text.to_owned()
+}
+
+/// Whether a pattern is a text with one part that changes at its end.
+fn is_label(en: &str) -> bool {
+    !en.starts_with('{') && en.ends_with(": {1}")
+}
+
+/// `text` by this pattern, with its parts translated as well. `None` when it does not fit.
+fn by_pattern(en: &str, ko: &str, text: &str) -> Option<String> {
+    let literals = en.split('{').map(|part| part.split_once('}').map_or(part, |p| p.1).len());
+    let trusted = is_label(en) || literals.sum::<usize>() >= SHORT;
+    let joined = |part: &&str| JOINTS.iter().any(|joint| part.contains(joint));
+    let parts = fit(en, text).filter(|parts| trusted || !parts.iter().any(joined))?;
+    let mut said = ko.to_owned();
+    for (index, part) in parts.iter().enumerate() {
+        said = said.replace(&format!("{{{}}}", index + 1), &translated(part, false));
+    }
+    Some(said)
 }
 
 /// What stands in `text` where the pattern has `{1}`, `{2}` and so on, in this order.

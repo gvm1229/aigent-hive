@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use hive_core::{Settings, Store, project_names, project_root};
 use hive_knowledge::Knowledge;
 use hive_setup::{
-    Computer, Finding, Import, backup, backup_due, backups, check, check_due, clean, convert,
-    doctor, install, leftovers, news, restore, uninstall, update,
+    Computer, Finding, Import, backup, backup_due, backups, behind, check, check_due, clean,
+    convert, doctor, install, leftovers, news, restore, uninstall, update,
 };
 use tempfile::TempDir;
 
@@ -591,5 +591,48 @@ fn an_import_never_moves_what_the_new_hive_keeps() {
             let text = format!("schema = 1\nremove = ['{}']\n", path.display());
             assert!(Import::parse(&text).unwrap().plan(computer).is_err(), "{name}");
         }
+    });
+}
+
+#[test]
+fn a_hosts_file_with_a_key_in_it_is_not_copied() {
+    for (text, copied) in [
+        (r#"{"env": {"MY_AUTH_TOKEN": "abc"}}"#, false),
+        (r#"{"env": {"PLAIN": "ghp_a1b2a1b2a1b2a1b2a1b2a1b2"}}"#, false),
+        (r#"{"env": {"EDITOR": "vim"}}"#, true),
+    ] {
+        on_computer(&[".claude"], |computer| {
+            write(&computer.home.join(".claude/settings.json"), text);
+            let folder = backup(computer).unwrap();
+            let has = folder.is_some_and(|f| f.join(".claude/settings.json").exists());
+            assert_eq!(has, copied, "{text}");
+            install(computer).unwrap();
+            let notes = doctor(computer).into_iter().filter_map(|one| match one {
+                Finding::Note(text) => Some(text),
+                _ => None,
+            });
+            let said = notes.into_iter().any(|note| note.contains("backups leave that file out"));
+            assert_eq!(said, !copied, "{text}");
+        });
+    }
+}
+
+#[test]
+fn an_import_never_moves_what_signs_the_user_in() {
+    on_computer(&[], |computer| {
+        for path in [".codex/auth.json", ".claude/projects", ".claude/settings.json"] {
+            let text = format!("schema = 1\nremove = ['{}']\n", computer.home.join(path).display());
+            assert!(Import::parse(&text).unwrap().plan(computer).is_err(), "{path}");
+        }
+    });
+}
+
+#[test]
+fn a_hook_program_from_before_an_update_is_noticed() {
+    on_computer(&[".claude"], |computer| {
+        install(computer).unwrap();
+        assert!(!behind(computer));
+        write(&computer.hive.join("bin/version.txt"), "0.17.0-test.1");
+        assert!(behind(computer));
     });
 }

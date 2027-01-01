@@ -46,6 +46,8 @@ pub struct Host {
     /// What this host cannot do, in words for the user.
     pub gaps: Vec<String>,
     pub(crate) config: Config,
+    /// What the user has to do once after Hive was installed here.
+    pub after_install: Option<String>,
     /// How this host is kept from crediting itself in commits, in words for the agent.
     pub credit_off: Option<String>,
     /// Code of Hive's that this host can run inside itself.

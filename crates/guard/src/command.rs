@@ -57,6 +57,8 @@ pub enum Danger {
     Deletes(PathBuf),
     /// It writes to this file.
     Writes(PathBuf),
+    /// It names this file, which no agent may see.
+    Reads(PathBuf),
     /// It throws away changes that are not committed, in this folder or only in some paths there.
     LosesChanges(PathBuf, Vec<String>),
     /// It deletes files that Git does not know.
@@ -71,6 +73,8 @@ pub struct Guarded<'a> {
     pub kept: &'a [PathBuf],
     /// May not be changed either.
     pub locked: &'a [PathBuf],
+    /// May not even be read.
+    pub hidden: &'a [PathBuf],
 }
 
 /// What a command line run in `folder` would destroy. Whether Git has something to lose at this
@@ -81,7 +85,7 @@ pub fn danger(
     guarded: Guarded,
     real: &dyn Fn(&Danger) -> bool,
 ) -> Option<Danger> {
-    let Guarded { home, kept, locked } = guarded;
+    let Guarded { home, kept, locked, hidden } = guarded;
     let full = |folder: &Path, word: &str| full(folder, word, home);
     let mut folder = folder.to_owned();
     let mut outside = Vec::new();
@@ -98,6 +102,10 @@ pub fn danger(
             }
         }
         let Some((program, arguments)) = program(&words) else { continue };
+        let named = |file: &&PathBuf| words.iter().any(|word| is(&full(&folder, word), file));
+        if let Some(file) = hidden.iter().find(named) {
+            return Some(Danger::Reads(file.clone()));
+        }
         if ["cd", "set-location", "pushd"].contains(&program.as_str()) {
             if let Some(next) = arguments.iter().find(|argument| !argument.starts_with('-')) {
                 folder = full(&folder, next);

@@ -10,7 +10,9 @@ use crate::output;
 
 const HEAD: &str = "Aigent Hive is licensed under Apache-2.0, see LICENSE. The program also contains \
 the following software, each under its own licence, and the standard library of Rust (MIT or \
-Apache-2.0, https://www.rust-lang.org).\n";
+Apache-2.0, https://www.rust-lang.org). It also carries texts from im-not-ai, \
+oh-my-claudecode, hallmark (MIT), anthropics/skills and impeccable (Apache-2.0), and writes their \
+licences beside each skill that uses them.\n";
 
 /// Names, versions and licence texts of every crate in the program, on any platform.
 pub fn third_party(root: &Path) -> Result<String, String> {

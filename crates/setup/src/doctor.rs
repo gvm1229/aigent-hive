@@ -27,13 +27,6 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     };
     check("settings can be read", Settings::read(&computer.hive).map(|_| ()));
     check("agents can run `hive`", on_path(computer));
-    check(
-        "the hooks run this version",
-        update::same(computer).and_then(|same| {
-            let old = "the hooks use another version of Hive; run `hive install`";
-            same.then_some(()).ok_or_else(|| old.to_owned())
-        }),
-    );
     check("nothing is left of an old Hive", no_old_hive(computer));
     check("every fact can be found", no_old_facts(computer));
     check("no Git repository takes Hive's data along", outside_git(computer));
@@ -41,7 +34,16 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     if hosts.is_empty() {
         check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
     }
-    let mut taken = Vec::new();
+    if !hosts.is_empty() {
+        check(
+            "the hooks run this version",
+            update::same(computer).and_then(|same| {
+                let old = "the hooks use another version of Hive; run `hive install`";
+                same.then_some(()).ok_or_else(|| old.to_owned())
+            }),
+        );
+    }
+    let (mut taken, mut own) = (Vec::new(), Vec::new());
     for (host, folder) in &hosts {
         let title = &host.title;
         if let Some(file) = host.sandbox_file(folder) {
@@ -58,6 +60,19 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
                 .map_err(|e| files::at(&file, e))
         });
         check(&format!("{title}: hooks"), hooks);
+        let text = files::read(&file).unwrap_or_default();
+        if hive_hosts::has_other_status_line(host, &text) {
+            own.push(Finding::Note(format!(
+                "{title}: you have a status line of your own, so Hive does not learn the usage from \
+                 terminal sessions"
+            )));
+        }
+        if backup::holds_keys(&file) {
+            own.push(Finding::Note(format!(
+                "{title}: a key or password stands in {}, so backups leave that file out",
+                file.display()
+            )));
+        }
         let current = skills::current(&computer.skills_folder(host, folder))
             .and_then(|same| Ok(same && module::current(computer, host, folder)?));
         let outdated = || format!("{title}: skills are missing or old; run `hive install`");
@@ -76,6 +91,7 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
         }
     }
     found.extend(taken);
+    found.extend(own);
     if Settings::read(&computer.hive).is_ok_and(|settings| !settings.ai_attribution) {
         found.push(Finding::Note(
             "agents may not credit an AI in commits; `hive settings ai-attribution true` allows it"

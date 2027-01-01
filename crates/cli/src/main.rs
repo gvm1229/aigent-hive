@@ -68,6 +68,11 @@ fn main() -> ExitCode {
             | Command::Hook { .. }
     );
     let done = run(command);
+    // An agent reads this as well, and it may be the first to run the new program.
+    if !quiet && setup::behind() {
+        let text = "note: the hooks use an older version of Hive; run `hive install`";
+        eprintln!("{}", local(text, &io::stderr()));
+    }
     // A person at a terminal has no session that would tell them.
     if !quiet
         && io::stderr().is_terminal()

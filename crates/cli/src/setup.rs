@@ -10,21 +10,51 @@ use hive_setup::{Computer, Finding, Import};
 use crate::{hive_home, home, now, say};
 
 pub fn install() -> Result<(), String> {
-    hive_setup::install(&computer()?)?;
-    let first = !hive_core::Settings::path(&hive_home()?).exists();
-    let done = doctor();
-    if first {
-        say!(
-            "\nNext: `hive setup` asks how you want to work. 다음으로 `hive setup`을 실행하면 \
-             원하는 작업 방식을 고를 수 있습니다."
-        );
+    let computer = computer()?;
+    hive_setup::install(&computer)?;
+    let found = hive_setup::doctor(&computer);
+    let good = found.iter().filter(|one| matches!(one, Finding::Good(_))).count();
+    say!("Hive is installed. Checks passed: {good}.");
+    let mut problems = 0;
+    for finding in &found {
+        if let Finding::Problem(text) = finding {
+            problems += 1;
+            line("PROBLEM", text);
+        }
     }
-    done
+    say!("\nNext:");
+    for host in computer.installed() {
+        if let Some(step) = &host.after_install {
+            say!("- {}: {step}", host.title);
+        }
+    }
+    if !Settings::path(&computer.hive).exists() {
+        // Nobody chose a language yet.
+        println!("- `hive setup`: choose how you want to work (원하는 작업 방식 고르기)");
+    }
+    say!("- `hive doctor`: what does not work in each app on this computer");
+    if problems == 0 { Ok(()) } else { Err(format!("{problems} to fix")) }
+}
+
+/// One line of a check. The word before it takes the same room in every language.
+fn line(word: &str, text: &str) {
+    let out = std::io::stdout();
+    let word = crate::local(word, &out);
+    let wide: usize = word.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    println!("{word}{}{}", " ".repeat(9_usize.saturating_sub(wide)), crate::local(text, &out));
+}
+
+/// Whether the hooks still run an older program than this one.
+pub fn behind() -> bool {
+    computer().is_ok_and(|computer| hive_setup::behind(&computer))
 }
 
 pub fn uninstall() -> Result<(), String> {
     hive_setup::uninstall(&computer()?)?;
-    say!("Hive is out of every host. Your data is still in {}.", hive_home()?.display());
+    say!(
+        "Hive is out of every host. Your data is still in {}, and its copies in hive-backups.",
+        hive_home()?.display()
+    );
     Ok(())
 }
 
@@ -32,11 +62,11 @@ pub fn doctor() -> Result<(), String> {
     let mut problems = 0;
     for finding in hive_setup::doctor(&computer()?) {
         match finding {
-            Finding::Good(text) => say!("ok       {text}"),
-            Finding::Note(text) => say!("note     {text}"),
+            Finding::Good(text) => line("ok", &text),
+            Finding::Note(text) => line("note", &text),
             Finding::Problem(text) => {
                 problems += 1;
-                say!("PROBLEM  {text}");
+                line("PROBLEM", &text);
             }
         }
     }

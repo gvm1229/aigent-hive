@@ -64,7 +64,7 @@ fn files_with_keys_are_found_in_a_project() {
     ] {
         let file = root.path().join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "").unwrap();
+        fs::write(file, "KEY=1").unwrap();
     }
     let large = root.path().join(".cache");
     fs::create_dir(&large).unwrap();
@@ -92,6 +92,6 @@ fn a_file_is_known_behind_a_link() {
     vault.add(&real.join("a.db"), false, true).unwrap();
     let files = [vault.files.remove(0).path];
     assert!(hive_guard::is_one_of(&link.join("a.db"), home.path(), &files));
-    let guarded = hive_guard::Guarded { home: home.path(), kept: &files, locked: &[] };
+    let guarded = hive_guard::Guarded { home: home.path(), kept: &files, locked: &[], hidden: &[] };
     assert!(hive_guard::danger("rm link/*.db", home.path(), guarded, &|_| true).is_some());
 }
