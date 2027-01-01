@@ -11,9 +11,28 @@ fn only_unmet_work_holds_a_stop() {
     assert!(state.stop_reason("s", &Settings::default()).is_none());
     let id = state.commit("Run the tests", Scope::Project, Trigger::BeforeStop, None).unwrap();
     assert!(state.stop_reason("s", &Settings::default()).unwrap().contains("Run the tests"));
-    state.close(id, Status::Done).unwrap();
+    state.meet(id, Some("s")).unwrap();
     assert!(state.stop_reason("s", &Settings::default()).is_none());
     assert!(state.briefing("s", &Settings::default()).contains("Answer briefly"));
+}
+
+#[test]
+fn one_session_cannot_end_an_instruction_for_the_others() {
+    let mut state = State::default();
+    let standing = state.commit("Answer briefly", Scope::Project, Trigger::Always, None).unwrap();
+    let check = state.commit("Run the tests", Scope::Project, Trigger::BeforeStop, None).unwrap();
+    assert!(state.meet(standing, Some("a")).is_err());
+    assert!(state.meet(check, None).is_err());
+    state.meet(check, Some("a")).unwrap();
+    assert!(state.stop_reason("a", &Settings::default()).is_none());
+    assert!(state.stop_reason("b", &Settings::default()).is_some());
+    assert!(state.briefing("a", &Settings::default()).contains("Run the tests"));
+    state.close(check, Status::Withdrawn).unwrap();
+    assert!(state.stop_reason("b", &Settings::default()).is_none());
+
+    let own = state.commit("Mine", session("a"), Trigger::BeforeStop, None).unwrap();
+    state.meet(own, None).unwrap();
+    assert!(state.stop_reason("a", &Settings::default()).is_none());
 }
 
 #[test]

@@ -59,7 +59,9 @@ fn commitment(store: &Store, command: Commitment) -> Result<(), String> {
                 println!("c{}{mark} {}", item.id, item.text);
             }
         }
-        Commitment::Done { id } => store.update(|state| state.close(id, Status::Done))?,
+        Commitment::Done { id, session } => {
+            store.update(|state| state.meet(id, session.as_deref()))?;
+        }
         Commitment::Withdraw { id } => store.update(|state| state.close(id, Status::Withdrawn))?,
     }
     Ok(())
