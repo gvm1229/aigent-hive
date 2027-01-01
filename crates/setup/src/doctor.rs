@@ -59,6 +59,10 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
                 .to_owned(),
         ));
     }
+    if let Ok(bytes) = backup::used(computer) {
+        let mb = bytes.div_ceil(1024 * 1024);
+        found.push(Finding::Good(format!("Hive keeps {mb} MB in {}", computer.hive.display())));
+    }
     found.push(match backup::summary(computer) {
         Ok(None) => Finding::Note("no backup yet; Hive makes one a day".to_owned()),
         Ok(Some((count, bytes, newest))) => {

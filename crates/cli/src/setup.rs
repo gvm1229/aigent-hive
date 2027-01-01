@@ -46,6 +46,32 @@ pub fn backup(daily: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
+    use crate::args::Backup;
+    let computer = computer()?;
+    match command {
+        Backup::List => {
+            for copy in hive_setup::backups(&computer)? {
+                let hours = computer.now.saturating_sub(copy.time) / 3600;
+                let ago = if hours < 48 {
+                    format!("{hours} hours ago")
+                } else {
+                    format!("{} days ago", hours / 24)
+                };
+                println!("{}  {ago}, {} files", copy.name, copy.files);
+            }
+        }
+        Backup::Restore { copy, path } => {
+            let (changed, before) = hive_setup::restore(&computer, &copy, path.as_deref())?;
+            println!("{changed} files changed.");
+            if let Some(before) = before {
+                println!("The state from just before is in {}.", before.display());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Starts the daily backup on its own, because copying can take longer than a hook may.
 pub fn start_daily_backup() -> Result<(), String> {
     let computer = computer()?;

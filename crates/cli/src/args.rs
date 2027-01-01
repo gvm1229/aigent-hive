@@ -55,6 +55,8 @@ pub enum Command {
         /// Do nothing when the newest copy is less than a day old
         #[arg(long, hide = true)]
         daily: bool,
+        #[command(subcommand)]
+        command: Option<Backup>,
     },
     /// Move from an old Hive with a file your agent wrote
     Import {
@@ -169,6 +171,19 @@ pub enum Question {
 }
 
 #[derive(Subcommand)]
+pub enum Backup {
+    /// Show every copy, newest first
+    List,
+    /// Bring Hive's data back as it was. The present state is copied first
+    Restore {
+        /// The copy, for example: copy-1798848000
+        copy: String,
+        /// Only this file or folder, as it is in the copy, for example: .hive/settings.toml
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum Knowledge {
     /// Save a fact. One with the same key is replaced
     Add {
@@ -243,6 +258,13 @@ pub enum Settings {
     BackupLimit {
         #[arg(value_name = "MB")]
         mb: u64,
+    },
+    /// Put backups on another drive or folder. `default` is `hive-backups` in your home folder
+    BackupPlace { folder: PathBuf },
+    /// Say whether backups hold the confidential facts: true or false
+    BackupConfidential {
+        #[arg(action = clap::ArgAction::Set)]
+        included: bool,
     },
     /// Say whether agents may credit an AI in commits and pull requests: true or false
     AiAttribution {

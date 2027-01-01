@@ -17,14 +17,14 @@ pub fn read(path: &Path) -> Result<String, String> {
 }
 
 /// Replaces a file in one step. A linked file keeps its link.
-pub fn write(path: &Path, text: &str) -> Result<(), String> {
+pub fn write(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
     let path =
         if path.exists() { fs::canonicalize(path).map_err(|e| at(path, e))? } else { path.into() };
     make(path.parent().unwrap_or(Path::new("")))?;
     let mut next = path.clone().into_os_string();
     next.push(".hive-next");
     let next = PathBuf::from(next);
-    fs::write(&next, text).map_err(|e| at(&next, e))?;
+    fs::write(&next, text.as_ref()).map_err(|e| at(&next, e))?;
     fs::rename(&next, &path).map_err(|e| at(&path, e))
 }
 
