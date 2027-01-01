@@ -359,3 +359,4 @@
 "Discord does not accept the token of the bot" = "Discord가 봇 토큰을 받아들이지 않습니다"
 "the bot may not read or react in that channel" = "봇에게 그 채널을 읽거나 반응을 달 권한이 없습니다"
 "Discord does not know the webhook or the message any more" = "Discord에 그 웹훅이나 메시지가 더는 없습니다"
+"{1}: has a block left by an old Hive; ask your agent to use the hive-migrate skill" = "{1}: 옛 Hive가 넣은 지침이 남아 있습니다. 에이전트에게 hive-migrate 스킬을 쓰라고 하세요"
