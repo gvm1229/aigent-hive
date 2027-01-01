@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Programs that delete what they are given.
@@ -228,8 +229,19 @@ fn same(path: &Path, file: &Path) -> bool {
     plain(path) == plain(file)
 }
 
+/// The path behind links and short names of Windows, as far as it exists.
+fn real(path: &Path) -> PathBuf {
+    for known in path.ancestors() {
+        if let (Ok(found), Ok(rest)) = (fs::canonicalize(known), path.strip_prefix(known)) {
+            return found.join(rest);
+        }
+    }
+    path.to_owned()
+}
+
 /// One spelling for every way to write a path.
 fn plain(path: &Path) -> String {
+    let path = real(path);
     let text = path.to_string_lossy().replace('\\', "/");
     let text = text.strip_prefix("//?/").unwrap_or(&text).trim_end_matches('/');
     if cfg!(any(windows, target_os = "macos")) { text.to_lowercase() } else { text.to_owned() }

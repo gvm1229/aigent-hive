@@ -58,3 +58,17 @@ fn files_with_keys_are_found_in_a_project() {
         .collect();
     assert_eq!(names, [".env", "a/b/.env", "web/.env.local"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_is_known_behind_a_link() {
+    let home = tempfile::tempdir().unwrap();
+    let (real, link) = (home.path().join("real"), home.path().join("link"));
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    fs::write(real.join("a.db"), "1").unwrap();
+    let file = Protected::new(&real.join("a.db"), &home.path().join("copies")).unwrap();
+    let files = [file.path];
+    assert!(hive_guard::is_one_of(&link.join("a.db"), home.path(), &files));
+    assert!(hive_guard::danger("rm link/*.db", home.path(), &files, &[]).is_some());
+}
