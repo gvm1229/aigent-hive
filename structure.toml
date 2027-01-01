@@ -31,6 +31,10 @@ may_use = []
 lines = 5000
 may_use = []
 
+[crates.hive-knowledge]
+lines = 1500
+may_use = []
+
 [crates.hive-hosts]
 lines = 3000
 may_use = []
@@ -45,7 +49,7 @@ may_use = ["hive-hosts"]
 
 [crates.hive]
 lines = 3000
-may_use = ["hive-checklist", "hive-core", "hive-hosts", "hive-setup", "hive-usage"]
+may_use = ["hive-checklist", "hive-core", "hive-hosts", "hive-knowledge", "hive-setup", "hive-usage"]
 
 [crates.xtask]
 lines = 1500

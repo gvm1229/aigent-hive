@@ -4,6 +4,7 @@
 mod attribution;
 mod briefing;
 mod commitment;
+mod identity;
 mod project;
 mod question;
 mod recent;
@@ -14,6 +15,7 @@ mod work;
 
 pub use attribution::ai_attribution;
 pub use commitment::{Commitment, Scope, Status, Trigger};
+pub use identity::project_names;
 pub use project::project_root;
 pub use question::{Ask, Outcome, Question};
 pub use recent::{Message, Recent};

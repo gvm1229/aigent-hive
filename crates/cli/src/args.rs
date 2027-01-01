@@ -22,6 +22,9 @@ pub enum Command {
     /// Your model for each kind of work
     #[command(subcommand)]
     Model(Model),
+    /// Save and find what agents should know again later
+    #[command(subcommand)]
+    Knowledge(Knowledge),
     /// Show the user's last messages in this project, from any session
     Recent,
     /// Show how much of each subscription is used
@@ -159,6 +162,40 @@ pub enum Question {
         id: u32,
         answer: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum Knowledge {
+    /// Save a fact. One with the same key is replaced
+    Add {
+        /// Names the subject, for example: commit-language
+        key: String,
+        text: String,
+        /// Another word for the subject, such as the same in Korean or English. At most three
+        #[arg(long = "name", value_name = "WORDS")]
+        names: Vec<String>,
+        /// The last day on which it holds, for example: 2027-01-31
+        #[arg(long, value_name = "DAY")]
+        until: Option<String>,
+        /// It holds in every project
+        #[arg(long)]
+        global: bool,
+        /// It is about a person, such as an address. Kept apart from the rest
+        #[arg(long)]
+        confidential: bool,
+        /// It looks personal and is not
+        #[arg(long, conflicts_with = "confidential")]
+        not_personal: bool,
+    },
+    /// Find facts
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+    },
+    /// Show every fact of this project and the global ones
+    List,
+    /// Delete a fact
+    Remove { key: String },
 }
 
 #[derive(Subcommand)]

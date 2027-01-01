@@ -169,6 +169,7 @@ dependencies = [
  "hive-checklist",
  "hive-core",
  "hive-hosts",
+ "hive-knowledge",
  "hive-setup",
  "hive-usage",
  "serde_json",
@@ -201,6 +202,13 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "hive-knowledge"
+version = "0.17.0-test.40"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

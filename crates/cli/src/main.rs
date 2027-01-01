@@ -3,6 +3,7 @@
 mod args;
 mod checklist;
 mod hook;
+mod knowledge;
 mod setup;
 
 use std::ffi::OsString;
@@ -32,6 +33,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Question(command) => question(&here()?, command),
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
+        Command::Knowledge(command) => knowledge::run(command),
         Command::Recent => recent(&here()?),
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),

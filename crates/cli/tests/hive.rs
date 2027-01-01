@@ -252,3 +252,18 @@ fn another_host_takes_over_what_the_user_was_doing() {
     let copy = computer.ok(&["backup"], "");
     assert!(Path::new(copy.trim()).is_dir() && !Path::new(copy.trim()).join("local").exists());
 }
+
+#[test]
+fn a_fact_saved_once_is_found_again() {
+    let computer = Computer::new();
+    let add = |args: &[&str]| computer.ok(&[&["knowledge", "add"], args].concat(), "");
+    add(&["commit-language", "Commits are in English.", "--name", "커밋 언어"]);
+    let replaced = add(&["commit-language", "Commits are in Korean.", "--name", "커밋 언어"]);
+    assert!(replaced.contains("replaced: Commits are in English."));
+    let found = computer.ok(&["knowledge", "search", "커밋은", "무슨", "언어로"], "");
+    assert_eq!(found.trim(), "commit-language: Commits are in Korean.");
+    let refused = computer.hive(&["knowledge", "add", "my-mail", "me@mail.com"], "");
+    assert!(String::from_utf8(refused.stderr).unwrap().contains("--confidential"));
+    computer.ok(&["knowledge", "remove", "commit-language"], "");
+    assert_eq!(computer.ok(&["knowledge", "list"], ""), "");
+}

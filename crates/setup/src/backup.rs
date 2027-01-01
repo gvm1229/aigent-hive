@@ -11,7 +11,7 @@ use hive_core::Settings;
 use crate::{Computer, files};
 
 /// What a copy holds from Hive's own folder.
-const KEPT: [&str; 4] = ["settings.toml", "projects", "knowledge", "checklists"];
+const KEPT: [&str; 5] = ["settings.toml", "projects", "knowledge", "private", "checklists"];
 const MOST_COPIES: usize = 10;
 const DAY: u64 = 24 * 60 * 60;
 /// Every copy starts under this name, so only one runs at a time and a broken one never counts.

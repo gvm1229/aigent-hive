@@ -12,6 +12,7 @@ publish = false
 hive-checklist = { path = "crates/checklist" }
 hive-core = { path = "crates/core" }
 hive-hosts = { path = "crates/hosts" }
+hive-knowledge = { path = "crates/knowledge" }
 hive-setup = { path = "crates/setup" }
 hive-usage = { path = "crates/usage" }
 clap = { version = "4", features = ["derive"] }
