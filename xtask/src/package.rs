@@ -5,6 +5,10 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::licences::third_party;
+
+const NOTICES: &str = "THIRD-PARTY.txt";
+
 /// npm's name, then the `os` and `cpu` npm matches against.
 const PLATFORMS: [(&str, &str, &str); 5] = [
     ("darwin-arm64", "darwin", "arm64"),
@@ -36,6 +40,7 @@ pub fn package(root: &Path, version: &str, programs: &Path, out: &Path) -> Resul
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
     }
+    let licences = third_party(root)?;
     let mut optional = Map::new();
     for (platform, os, cpu) in PLATFORMS {
         let file = if os == "win32" { "hive.exe" } else { "hive" };
@@ -44,10 +49,20 @@ pub fn package(root: &Path, version: &str, programs: &Path, out: &Path) -> Resul
         make(&folder.join("bin"))?;
         copy(&programs.join(platform).join(file), &program)?;
         executable(&program)?;
+        fs::write(folder.join(NOTICES), &licences).map_err(|e| e.to_string())?;
         let name = format!("@aigent-hive/{platform}");
         optional.insert(name.clone(), json!(version));
         let text = "The Aigent Hive program for one platform. Install `aigent-hive` instead.";
-        finish(root, &folder, manifest(&name, version, text, json!({"os": [os], "cpu": [cpu]})))?;
+        finish(
+            root,
+            &folder,
+            manifest(
+                &name,
+                version,
+                text,
+                json!({"os": [os], "cpu": [cpu], "files": ["bin", NOTICES]}),
+            ),
+        )?;
     }
     let folder = out.join("aigent-hive");
     make(&folder.join("bin"))?;

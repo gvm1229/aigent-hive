@@ -30,6 +30,11 @@ fn the_main_package_pins_every_platform_package() {
             "1.2.3-test.4"
         );
         assert_eq!(manifest["version"], "1.2.3-test.4");
+        assert!(manifest["files"].to_string().contains("THIRD-PARTY.txt"));
+        let notices = fs::read_to_string(out.join(platform).join("THIRD-PARTY.txt")).unwrap();
+        for part in ["serde_json ", "clap ", "Permission is hereby granted", "Apache License"] {
+            assert!(notices.contains(part), "{part}");
+        }
     }
     assert!(package(root, "1.2.3-test.4", &programs, &out).is_err(), "never mixes two builds");
 }
