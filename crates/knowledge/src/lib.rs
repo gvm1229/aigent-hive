@@ -10,4 +10,4 @@ mod words;
 pub use date::today;
 pub use fact::Fact;
 pub use sensitive::{Sensitive, sensitive};
-pub use store::{Added, Knowledge, New, Reach};
+pub use store::{Added, Knowledge, New};

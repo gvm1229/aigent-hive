@@ -217,6 +217,7 @@ version = "0.17.0-test.40"
 dependencies = [
  "hive-core",
  "hive-hosts",
+ "hive-knowledge",
  "serde",
  "tempfile",
  "toml",

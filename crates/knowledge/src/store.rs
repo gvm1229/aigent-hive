@@ -7,13 +7,6 @@ use crate::date::is_date;
 use crate::words::{same, words};
 use crate::{Fact, Sensitive, sensitive};
 
-/// Where a fact holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
-    Project,
-    Everywhere,
-}
-
 /// The facts of one project and those that hold everywhere.
 ///
 /// Confidential facts live in a folder of their own, so nothing that copies the other one can
@@ -75,10 +68,6 @@ impl Knowledge {
     pub fn add(&self, new: New, today: &str) -> Result<Added, String> {
         check(&new, today)?;
         let similar = self.similar(&new, today)?;
-        let root = if new.confidential { &self.private } else { &self.shared };
-        let reach = if new.everywhere { Reach::Everywhere } else { Reach::Project };
-        let folder = root.join(self.folder(reach));
-        let file = folder.join(format!("{}.md", new.key));
         let old = self.places(&new.key);
         let replaced = old.first().map(|path| read(path)).transpose()?.map(|fact| fact.text);
         let fact = Fact {
@@ -88,14 +77,29 @@ impl Knowledge {
             until: new.until,
             text: new.text.trim().to_owned(),
         };
-        fs::create_dir_all(&folder).map_err(|e| at(&folder, e))?;
-        let next = folder.join(format!("{}.{}.next", fact.key, std::process::id()));
-        fs::write(&next, fact.print()).map_err(|e| at(&next, e))?;
-        fs::rename(&next, &file).map_err(|e| at(&file, e))?;
+        let file = self.put(&fact, new.everywhere, new.confidential)?;
         for path in old.iter().filter(|path| **path != file) {
             fs::remove_file(path).map_err(|e| at(path, e))?;
         }
         Ok(Added { replaced: replaced.filter(|text| *text != fact.text), similar })
+    }
+
+    /// Writes a fact as it is, without the checks of `add`.
+    pub fn put(
+        &self,
+        fact: &Fact,
+        everywhere: bool,
+        confidential: bool,
+    ) -> Result<PathBuf, String> {
+        let root = if confidential { &self.private } else { &self.shared };
+        let project = self.projects.first().map_or(GLOBAL, String::as_str);
+        let folder = root.join(if everywhere { GLOBAL } else { project });
+        let file = folder.join(format!("{}.md", fact.key));
+        fs::create_dir_all(&folder).map_err(|e| at(&folder, e))?;
+        let next = folder.join(format!("{}.{}.next", fact.key, std::process::id()));
+        fs::write(&next, fact.print()).map_err(|e| at(&next, e))?;
+        fs::rename(&next, &file).map_err(|e| at(&file, e))?;
+        Ok(file)
     }
 
     /// Deletes a fact and returns its text.
@@ -136,13 +140,6 @@ impl Knowledge {
     fn folders(&self) -> Vec<PathBuf> {
         let names = self.projects.iter().map(String::as_str).chain([GLOBAL]);
         names.flat_map(|name| [self.private.join(name), self.shared.join(name)]).collect()
-    }
-
-    fn folder(&self, reach: Reach) -> &str {
-        match reach {
-            Reach::Everywhere => GLOBAL,
-            Reach::Project => self.projects.first().map_or(GLOBAL, String::as_str),
-        }
     }
 }
 

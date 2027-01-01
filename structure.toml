@@ -41,7 +41,7 @@ may_use = []
 
 [crates.hive-setup]
 lines = 3000
-may_use = ["hive-core", "hive-hosts"]
+may_use = ["hive-core", "hive-hosts", "hive-knowledge"]
 
 [crates.hive-usage]
 lines = 1000

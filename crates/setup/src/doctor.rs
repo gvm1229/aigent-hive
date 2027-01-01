@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, backup, files, ran, skills};
+use crate::{Computer, backup, convert, files, ran, skills};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     check("settings can be read", Settings::read(&computer.hive).map(|_| ()));
     check("agents can run `hive`", on_path(computer));
     check("nothing is left of an old Hive", no_old_hive(computer));
+    check("every fact can be found", no_old_facts(computer));
     let hosts = computer.hosts();
     if hosts.is_empty() {
         check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
@@ -88,6 +89,15 @@ fn on_path(computer: &Computer) -> Result<(), String> {
         "`hive` is not on the PATH, so agents cannot run it; run `npm install -g aigent-hive`"
             .to_owned()
     })
+}
+
+fn no_old_facts(computer: &Computer) -> Result<(), String> {
+    match convert::old_facts(computer) {
+        None => Ok(()),
+        Some(folder) => {
+            Err(files::at(&folder, "facts of an old Hive; run `hive knowledge convert`"))
+        }
+    }
 }
 
 /// Versions up to 0.17.0-test.39 kept their settings in a folder that this one does not use.

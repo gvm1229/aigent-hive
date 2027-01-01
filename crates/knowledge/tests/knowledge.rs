@@ -60,6 +60,19 @@ fn facts_written_by_hand_or_under_an_old_project_name_are_read() {
 }
 
 #[test]
+fn a_fact_without_any_extra_comes_back_as_it_was() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let fact = hive_knowledge::Fact {
+        key: "bare".into(),
+        text: "One line.\n---\nAnd more.".into(),
+        ..hive_knowledge::Fact::default()
+    };
+    store.put(&fact, false, false).unwrap();
+    assert_eq!(store.facts(DAY).unwrap(), [fact]);
+}
+
+#[test]
 fn personal_data_goes_to_its_own_place_and_secrets_nowhere() {
     let home = tempfile::tempdir().unwrap();
     let store = at(home.path());

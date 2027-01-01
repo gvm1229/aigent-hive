@@ -5,12 +5,15 @@ use std::path::Path;
 
 use hive_knowledge::{Fact, Knowledge, New, today};
 
-use crate::{args, hive_home, now};
+use crate::{args, hive_home, now, setup};
 
 /// How many facts a search shows.
 const FOUND: usize = 10;
 
 pub fn run(command: args::Knowledge) -> Result<(), String> {
+    if let args::Knowledge::Convert { projects } = command {
+        return setup::convert(projects.as_deref());
+    }
     let store = open(&env::current_dir().map_err(|e| e.to_string())?)?;
     let today = today(now());
     match command {
@@ -38,6 +41,7 @@ pub fn run(command: args::Knowledge) -> Result<(), String> {
             show(&store.search(&words.join(" "), FOUND, &today)?);
         }
         args::Knowledge::List => show(&store.facts(&today)?),
+        args::Knowledge::Convert { .. } => {}
         args::Knowledge::Remove { key } => println!("Removed: {}", store.remove(&key)?),
     }
     Ok(())

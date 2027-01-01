@@ -69,6 +69,26 @@ pub fn hook_ran(host: &hive_hosts::Host, event: hive_hosts::Event) -> Result<(),
     hive_setup::hook_ran(&computer()?, host, event)
 }
 
+/// Converts the facts of an old Hive and says what became of them.
+pub fn convert(projects: Option<&Path>) -> Result<(), String> {
+    let read = |file| fs::read_to_string(file).map_err(|e| format!("{}: {e}", Path::display(file)));
+    let projects = projects.map(read).transpose()?.unwrap_or_default();
+    let Some(done) = hive_setup::convert(&computer()?, &projects)? else {
+        println!("There are no old facts.");
+        return Ok(());
+    };
+    println!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
+    println!("Left out {} that no longer held.", done.retired);
+    if !done.secret.is_empty() {
+        println!("Left out because they look like a password or key: {}", done.secret.join(", "));
+    }
+    for (project, count) in &done.homeless {
+        println!("{count} facts belong to a project that is not known here, kept as {project}.");
+    }
+    println!("The old files are in {}.", done.backup.display());
+    Ok(())
+}
+
 pub fn import(file: &Path, yes: bool) -> Result<(), String> {
     let at = |error: String| format!("{}: {error}", file.display());
     let text = fs::read_to_string(file).map_err(|e| at(e.to_string()))?;

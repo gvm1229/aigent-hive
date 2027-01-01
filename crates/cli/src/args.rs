@@ -196,6 +196,12 @@ pub enum Knowledge {
     List,
     /// Delete a fact
     Remove { key: String },
+    /// Turn the facts of an old Hive into new ones. The old files go to a backup
+    Convert {
+        /// The old `collections.yml`, which says where the projects were
+        #[arg(long, value_name = "FILE")]
+        projects: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

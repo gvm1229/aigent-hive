@@ -20,7 +20,8 @@ impl Fact {
     pub(crate) fn parse(key: &str, file: &str) -> Self {
         let file = file.trim_start_matches('\u{feff}').replace("\r\n", "\n");
         let mut fact = Self { key: key.to_owned(), ..Self::default() };
-        let parts = file.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
+        // The head may be empty, so the line break before it belongs to the search.
+        let parts = file.strip_prefix("---").and_then(|rest| rest.split_once("\n---\n"));
         let Some((head, text)) = parts else {
             file.trim().clone_into(&mut fact.text);
             return fact;
@@ -46,7 +47,9 @@ impl Fact {
         if !self.names.is_empty() {
             let _ = writeln!(text, "names: {}", self.names.join(", "));
         }
-        let _ = writeln!(text, "added: {}", self.added);
+        if !self.added.is_empty() {
+            let _ = writeln!(text, "added: {}", self.added);
+        }
         if let Some(until) = &self.until {
             let _ = writeln!(text, "until: {until}");
         }
