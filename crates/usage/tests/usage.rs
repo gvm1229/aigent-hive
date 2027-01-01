@@ -53,6 +53,19 @@ fn codex_limits_come_from_the_newest_log_that_has_them() {
 }
 
 #[test]
+fn a_codex_limit_is_named_by_its_length_and_not_by_its_place() {
+    let codex = find("codex").unwrap();
+    let name = |minutes: u64| {
+        let limit = json!({"used_percent": 1, "window_minutes": minutes, "resets_at": 2000});
+        codex.usage(&json!({"payload": {"rate_limits": {"primary": limit}}})).remove(0).name
+    };
+    assert_eq!(name(10080), "7 days");
+    assert_eq!(name(300), "5 hours");
+    assert_eq!(name(1440), "24 hours");
+    assert_eq!(name(90), "90 minutes");
+}
+
+#[test]
 fn a_host_without_a_source_is_unknown_and_never_an_error() {
     let folder = tempfile::tempdir().unwrap();
     for host in hive_hosts::all() {
