@@ -7,7 +7,8 @@ const SHOWN: usize = 10;
 
 const PRIMER: &str = "Hive keeps what the user decided for this project. It outlives compaction and sessions.\n\
 When the user gives a lasting instruction, run `hive commitment add \"...\"` (`--before-stop` if it must be met before you stop, `--supersedes ID` if it replaces one).\n\
-When you need a decision, run `hive question ask` and go on with work that does not depend on it.";
+When you need a decision, run `hive question ask` and go on with work that does not depend on it.\n\
+Before you ask about a preference or an earlier decision, run `hive knowledge search WORDS`. The knowledge-capture skill says what to save.";
 
 impl State {
     /// What a session is told when it starts or loses its context.

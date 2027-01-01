@@ -63,10 +63,10 @@ pub fn convert(computer: &Computer, projects: &str) -> Result<Option<Converted>,
                 done.secret.push(fact.key);
                 continue;
             }
-            let confidential = found.is_some() || text.contains("\nvisibility: confidential\n");
-            store.put(&fact, everywhere, confidential)?;
+            fact.confidential = found.is_some() || text.contains("\nvisibility: confidential\n");
+            store.put(&fact, everywhere)?;
             done.kept += 1;
-            done.confidential += usize::from(confidential);
+            done.confidential += usize::from(fact.confidential);
             if !everywhere && !places.contains_key(&id) {
                 *done.homeless.entry(id.chars().take(24).collect()).or_default() += 1;
             }
@@ -132,6 +132,7 @@ fn parse(text: &str) -> Option<Fact> {
         added: day("recorded_at:").or_else(|| day("verified_at:")).unwrap_or_default(),
         until: day("expires_at:"),
         text: body.trim().to_owned(),
+        confidential: false,
     })
 }
 

@@ -54,7 +54,8 @@ impl Knowledge {
         let mut order = Vec::new();
         for folder in self.folders() {
             for path in files(&folder)? {
-                let fact = read(&path)?;
+                let mut fact = read(&path)?;
+                fact.confidential = folder.starts_with(&self.private);
                 if fact.holds(today) && !found.contains_key(&fact.key) {
                     order.push(fact.key.clone());
                     found.insert(fact.key.clone(), fact);
@@ -76,8 +77,9 @@ impl Knowledge {
             added: today.to_owned(),
             until: new.until,
             text: new.text.trim().to_owned(),
+            confidential: new.confidential,
         };
-        let file = self.put(&fact, new.everywhere, new.confidential)?;
+        let file = self.put(&fact, new.everywhere)?;
         for path in old.iter().filter(|path| **path != file) {
             fs::remove_file(path).map_err(|e| at(path, e))?;
         }
@@ -85,13 +87,8 @@ impl Knowledge {
     }
 
     /// Writes a fact as it is, without the checks of `add`.
-    pub fn put(
-        &self,
-        fact: &Fact,
-        everywhere: bool,
-        confidential: bool,
-    ) -> Result<PathBuf, String> {
-        let root = if confidential { &self.private } else { &self.shared };
+    pub fn put(&self, fact: &Fact, everywhere: bool) -> Result<PathBuf, String> {
+        let root = if fact.confidential { &self.private } else { &self.shared };
         let project = self.projects.first().map_or(GLOBAL, String::as_str);
         let folder = root.join(if everywhere { GLOBAL } else { project });
         let file = folder.join(format!("{}.md", fact.key));

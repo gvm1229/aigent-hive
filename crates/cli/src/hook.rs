@@ -5,10 +5,13 @@ use std::io::{self, Read};
 
 use hive_core::{Message, Recent, Settings, Store, ai_attribution};
 use hive_hosts::{Event, Host, Request, Window};
-use hive_knowledge::{Sensitive, sensitive};
+use hive_knowledge::{Sensitive, Shown, sensitive, today};
 
 use crate::args::EventName;
-use crate::{hive_home, home, now, setup, store};
+use crate::{hive_home, home, knowledge, now, setup, store};
+
+/// How many facts one message may bring along.
+const FACTS: usize = 5;
 
 pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
@@ -26,7 +29,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         None
     });
     let notice = format!("Hive had a problem: {}. Run `hive doctor`.", notices.join("; "));
-    let notice = (!notices.is_empty() && !setup::told(event, &notice)).then_some(notice);
+    let notice = (!notices.is_empty() && !setup::told(&host, event, &notice)).then_some(notice);
     if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
         println!("{answer}");
     }
@@ -44,7 +47,7 @@ fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option
     let nowhere = request.folder.as_os_str().is_empty();
     let store = store(&if nowhere { home()? } else { request.folder.clone() })?;
     if event == Event::Prompt {
-        return remember(&store, host, request).map(|()| None);
+        return prompt(&store, host, request, notices);
     }
     let settings = settings(notices);
     let state = store.read()?;
@@ -53,6 +56,10 @@ fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option
         return Ok(reason.filter(|_| request.may_hold));
     }
     let mut parts = vec![state.briefing(&request.session, &settings)];
+    // Whatever this session saw before is gone from its memory now.
+    Shown::read(store.local())
+        .and_then(|mut shown| shown.forget(&request.session))
+        .unwrap_or_else(|error| notices.push(error));
     // A worker follows its commander, and a cleared conversation starts afresh on purpose.
     let worker = state.commander.as_ref().is_some_and(|leader| *leader != request.session);
     if !worker && !request.cleared {
@@ -86,16 +93,32 @@ fn settings(notices: &mut Vec<String>) -> Settings {
     })
 }
 
-/// Keeps what the user wrote, for a session that has to take over.
-fn remember(store: &Store, host: &Host, request: Request) -> Result<(), String> {
-    let Some(text) = request.prompt else { return Ok(()) };
+/// Keeps what the user wrote, for a session that has to take over, and finds facts about it.
+fn prompt(
+    store: &Store,
+    host: &Host,
+    request: Request,
+    notices: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(text) = request.prompt else { return Ok(None) };
     if matches!(sensitive(&text), Some(Sensitive::Secret(_))) {
-        return Ok(());
+        return Ok(None);
     }
-    let message = Message { host: host.title.clone(), session: request.session, at: now(), text };
+    let message = Message {
+        host: host.title.clone(),
+        session: request.session.clone(),
+        at: now(),
+        text: text.clone(),
+    };
     // Five messages are not worth a repair. A file that cannot be read starts again.
     let mut recent = Recent::read(store.local()).unwrap_or_default();
-    if recent.add(message) { recent.write(store.local()) } else { Ok(()) }
+    if !recent.add(message) {
+        return Ok(None);
+    }
+    recent.write(store.local()).unwrap_or_else(|error| notices.push(error));
+    let facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today(now()))?;
+    let facts = Shown::read(store.local())?.new_for(&request.session, facts)?;
+    Ok((!facts.is_empty()).then(|| knowledge::told(&facts)))
 }
 
 /// Why this tool may not run, in words for the agent.

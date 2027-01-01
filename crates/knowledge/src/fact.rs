@@ -13,6 +13,8 @@ pub struct Fact {
     /// The last day on which it holds.
     pub until: Option<String>,
     pub text: String,
+    /// It is about a person. The folder says so, not the file.
+    pub confidential: bool,
 }
 
 impl Fact {

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use hive_knowledge::{Knowledge, New, Sensitive, sensitive, today};
+use hive_knowledge::{Knowledge, New, Sensitive, Shown, sensitive, today};
 
 const DAY: &str = "2027-01-02";
 
@@ -68,7 +68,7 @@ fn a_fact_without_any_extra_comes_back_as_it_was() {
         text: "One line.\n---\nAnd more.".into(),
         ..hive_knowledge::Fact::default()
     };
-    store.put(&fact, false, false).unwrap();
+    store.put(&fact, false).unwrap();
     assert_eq!(store.facts(DAY).unwrap(), [fact]);
 }
 
@@ -81,7 +81,8 @@ fn personal_data_goes_to_its_own_place_and_secrets_nowhere() {
     store.add(New { confidential: true, ..phone() }, DAY).unwrap();
     assert!(home.path().join("private/app-1/my-phone.md").is_file());
     assert!(!home.path().join("knowledge").exists());
-    assert_eq!(keys(&store.facts(DAY).unwrap()), ["my-phone"]);
+    let facts = store.facts(DAY).unwrap();
+    assert!(facts[0].key == "my-phone" && facts[0].confidential);
     let key = format!("The key is sk-{}", "a1".repeat(20));
     let secret = New { confidential: true, ..new("api-key", &key) };
     assert!(store.add(secret, DAY).unwrap_err().contains("never stores"));
@@ -135,6 +136,20 @@ fn nothing_is_shown_unasked_for_one_chance_word() {
     assert_eq!(shown("Fix the login page"), 1, "two facts that say the same take one place");
     assert_eq!(shown("login"), 1);
     assert_eq!(shown(""), 0);
+}
+
+#[test]
+fn a_session_sees_each_fact_once_until_it_loses_its_memory() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    store.add(new("font", "Use Pretendard."), DAY).unwrap();
+    let shown = |session: &str| {
+        let mut shown = Shown::read(home.path()).unwrap();
+        shown.new_for(session, store.facts(DAY).unwrap()).unwrap().len()
+    };
+    assert_eq!([shown("a"), shown("a"), shown("b")], [1, 0, 1]);
+    Shown::read(home.path()).unwrap().forget("a").unwrap();
+    assert_eq!([shown("a"), shown("b")], [1, 0]);
 }
 
 #[test]

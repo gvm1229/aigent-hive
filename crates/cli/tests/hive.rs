@@ -304,3 +304,23 @@ fn a_conversation_without_a_folder_works() {
     let told = computer.ok(&["hook", "antigravity", "session-start"], &input.to_string());
     assert!(told.contains("Hive keeps what the user decided") && !told.contains("problem"));
 }
+
+#[test]
+fn a_message_brings_the_facts_that_matter_once() {
+    let computer = Computer::new();
+    let add = |args: &[&str]| computer.ok(&[&["knowledge", "add"], args].concat(), "");
+    add(&["login-cookie", "The login page keeps the old cookie.", "--name", "로그인 쿠키"]);
+    add(&["home-phone", "My phone is 010-1234-5678 at home.", "--confidential"]);
+    let say = |text: &str| {
+        let cwd = computer.project.path();
+        let input = json!({"session_id": "s1", "cwd": cwd, "prompt": text});
+        computer.ok(&["hook", "claude", "prompt"], &input.to_string())
+    };
+    let told: Value = serde_json::from_str(&say("로그인 쿠키를 고쳐 줘")).unwrap();
+    let context = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(context.contains("- login-cookie: The login page") && !context.contains("phone"));
+    assert_eq!(say("로그인 쿠키는 어떻게 됐어"), "", "this session has seen it");
+    assert!(say("put my home phone on the form").contains("confidential"));
+    computer.call("claude", "session-start", false);
+    assert!(say("로그인 쿠키 다시").contains("login-cookie"), "its memory was lost");
+}
