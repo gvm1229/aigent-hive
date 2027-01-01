@@ -461,6 +461,20 @@ fn backups_go_where_the_user_wants_without_what_they_leave_out() {
 }
 
 #[test]
+fn doctor_finds_what_an_old_hive_left_outside_its_own_folder() {
+    on_computer(&[".claude"], |computer| {
+        install(computer).unwrap();
+        assert!(problems(computer).is_empty());
+        let rules = computer.home.join(".claude/CLAUDE.md");
+        write(&rules, "mine\n<!-- AIGENT-HIVE:USER:START -->\nold rules\n");
+        assert!(problems(computer).join("\n").contains("hive-migrate"));
+        write(&rules, "mine\n");
+        write(&computer.hive.join("marketplaces/x.json"), "{}");
+        assert!(problems(computer).join("\n").contains("marketplaces"));
+    });
+}
+
+#[test]
 fn the_hooks_call_a_program_that_stays_where_it_is() {
     on_computer(&[".claude"], |computer| {
         install(computer).unwrap();

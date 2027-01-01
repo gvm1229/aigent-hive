@@ -1,8 +1,10 @@
 use std::env;
 
+use std::fs;
+
 use hive_core::Settings;
 
-use crate::{Computer, backup, convert, files, module, ran, skills, update};
+use crate::{Computer, backup, clean, convert, files, module, ran, skills, update};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -158,12 +160,22 @@ fn no_old_facts(computer: &Computer) -> Result<(), String> {
 
 /// Versions up to 0.17.0-test.39 kept their settings in a folder that this one does not use.
 fn no_old_hive(computer: &Computer) -> Result<(), String> {
-    let old = computer.hive.join("config");
-    if old.exists() {
-        return Err(files::at(
-            &old,
-            "left by an old Hive; ask your agent to use the hive-migrate skill",
-        ));
+    let text = "left by an old Hive; ask your agent to use the hive-migrate skill";
+    for name in ["config", "install", "marketplaces"] {
+        let old = computer.hive.join(name);
+        if old.exists() {
+            return Err(files::at(&old, text));
+        }
+    }
+    // An old block tells agents to follow rules that no longer exist.
+    let hosts = computer.hosts().into_iter().map(|(_, folder)| folder);
+    for folder in hosts.chain([computer.home.clone(), computer.home.join(".gemini")]) {
+        for name in clean::SHARED {
+            let file = folder.join(name);
+            if fs::read_to_string(&file).is_ok_and(|rules| rules.contains(clean::MARK)) {
+                return Err(files::at(&file, format!("has a block {text}")));
+            }
+        }
     }
     Ok(())
 }

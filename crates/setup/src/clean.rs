@@ -11,7 +11,9 @@ use crate::backup::Moved;
 use crate::{Computer, Converted, convert, files};
 
 /// Files of the user's in which an old Hive kept a block.
-const SHARED: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+pub(crate) const SHARED: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+/// Every mark of an old Hive starts like this. The one in the home folder says more after it.
+pub(crate) const MARK: &str = "<!-- AIGENT-HIVE:";
 const START: &str = "AIGENT-HIVE:START";
 const END: &str = "AIGENT-HIVE:END";
 

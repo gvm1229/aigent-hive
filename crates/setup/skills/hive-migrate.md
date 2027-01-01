@@ -12,6 +12,7 @@ You read the old install and write one file. `hive import` does every step that 
    - `~/.hive/knowledge/`: Markdown to keep.
    - Every other entry in `~/.hive`, except `projects` and `settings.toml`, which are new.
    - Hive's blocks in the user's rule files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` in the home folder and in `~/.claude`, `~/.codex`, `~/.gemini`. A block starts and ends with a marker line that names Hive.
+   - The plugin of 0.16: `aigent-hive@aigent-hive` in `enabledPlugins` of `~/.claude/settings.json`, and the same in Codex's `config.toml`. The app removes it itself, see step 4.
    - Skills, plugins and agents that Hive wrote in `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`. If you cannot tell whether Hive wrote something, leave it out and tell the user.
 2. Write `hive-import.toml` in the current folder. Leave out what does not apply. Use full paths.
 
@@ -34,7 +35,7 @@ You read the old install and write one file. `hive import` does every step that 
 
    On Windows, put paths in single quotes: `'C:\Users\me\.hive\config'`.
 3. Run `hive import hive-import.toml`. It checks the file and lists the steps without doing them. Show the list to the user and ask whether to go on.
-4. After a yes, run `hive import hive-import.toml --yes`, then `hive install`.
+4. After a yes, first let the apps remove the old plugin where there is one: `claude plugin uninstall aigent-hive@aigent-hive`, then `claude plugin marketplace remove aigent-hive`; in Codex the matching commands of `codex plugin`. Then run `hive import hive-import.toml --yes` and `hive install`.
 5. Run `hive doctor` and fix what it reports. If it names facts of an old Hive, run `hive knowledge convert`. With `--projects` and the old `collections.yml` (in `~/.hive/config`, or in a backup under `~/hive-backups`) each fact also finds its project.
 6. Give the moved facts other names, or a question in the other language will not find them. In each project folder and once anywhere: `hive knowledge list --unnamed` shows them, and `hive knowledge name KEY "NAME IN THE USER'S LANGUAGE" "ENGLISH NAME" "ANOTHER WORDING"` sets them: what the user would call the subject, 1 to 5 words each. With many facts, give batches to helpers.
 7. Ask in which projects they used the old Hive. For each one run `hive clean FOLDER`, show the list, and after a yes run it again with `--yes`. Files that somebody changed stay; look at them with the user. Nothing is committed.
