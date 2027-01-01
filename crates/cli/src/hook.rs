@@ -139,6 +139,7 @@ fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), Str
         answer.notices.push(Notice::new("athena", "Kept the agent at work", why, result));
     }
     answer.reply = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    usage::start_refresh()?;
     sync::start()
 }
 
@@ -245,6 +246,7 @@ fn session_start(
         Err(error) => problems.push(error),
     }
     sync::start().unwrap_or_else(|error| problems.push(format!("sync: {error}")));
+    usage::start_refresh().unwrap_or_else(|error| problems.push(format!("usage: {error}")));
     setup::start_daily().unwrap_or_else(|e| problems.push(format!("daily work: {e}")));
     answer.reply = Some(parts.join("\n\n"));
     Ok(())

@@ -253,7 +253,7 @@ M measured, D documented by the vendor and not run, I inferred.
 - 5.3 Advice computed by code. Above the user's hold level a new extra worker is refused. The session's own work is never stopped.
 - Never for usage: reading a sign-in token or calling an undocumented address.
 - 5.4 Claude desktop through 2.4, Antigravity through `agy usage`, its documented read-only command, the only `agy` command Hive may run. Whether the app shows the same numbers needs a check.
-- 5.6 Model table that stays current without a Hive release. Defaults live in one file in this repository. A daily GitHub Action compares it with the providers' official model lists and updates it. Hive fetches it with the daily version check. The user's own choice always wins. The maintainer can hold a family back: "GPT stays at 6.1, skip 6.2" holds until a version after 6.2 appears, then updates resume.
+- 5.6 Model table that stays current without a Hive release. Defaults live in one file in this repository. A daily GitHub Action compares it with the providers' official model lists and updates it. It writes to the branch `chore/models`, since no Action may open or merge a pull request. GitHub runs schedules only from `main`, so the job starts with the stable release. Hive fetches it with the daily version check. The user's own choice always wins. The maintainer can hold a family back: "GPT stays at 6.1, skip 6.2" holds until a version after 6.2 appears, then updates resume.
 - 5.5 Each notice names what is left on the other hosts.
 
 #### Phase 6. Setup without typing (about 350)

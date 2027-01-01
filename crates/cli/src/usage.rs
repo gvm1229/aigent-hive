@@ -1,6 +1,7 @@
 //! What an agent and the user hear about how much of a subscription is used.
 
 use std::env;
+use std::process::{Command, Stdio};
 
 use hive_core::{Notice, Seen, Settings};
 use hive_hosts::{Host, Window};
@@ -10,6 +11,11 @@ use crate::{hive_home, home, now, say};
 /// Shows every host's limits.
 pub fn show() -> Result<(), String> {
     for host in hive_hosts::all() {
+        if here(&host)?
+            && let Err(error) = hive_usage::ask(&hive_home()?, &host, &run)
+        {
+            say!("{}: {error}", host.title);
+        }
         let windows = windows(&host)?;
         let text =
             if windows.is_empty() { "unknown".to_owned() } else { hive_usage::line(&windows) };
@@ -90,6 +96,42 @@ fn resets(window: &Window) -> String {
         120..2880 => format!("resets in {} hours", minutes / 60),
         _ => format!("resets in {} days", minutes / 1440),
     }
+}
+
+/// Asks the commands of hosts whose limits are old. Hive starts this on its own, since it takes
+/// longer than a hook may.
+pub fn refresh() -> Result<(), String> {
+    let hive = hive_home()?;
+    for host in hive_hosts::all() {
+        if here(&host)? && hive_usage::stale(&hive, &host, now()) {
+            hive_usage::ask(&hive, &host, &run)?;
+        }
+    }
+    Ok(())
+}
+
+/// Starts `refresh` if there is something to ask.
+pub fn start_refresh() -> Result<(), String> {
+    let hive = hive_home()?;
+    for host in hive_hosts::all() {
+        if here(&host)? && hive_usage::stale(&hive, &host, now()) {
+            return crate::setup::start_alone(&["refresh-usage"]);
+        }
+    }
+    Ok(())
+}
+
+fn here(host: &Host) -> Result<bool, String> {
+    Ok(host.folder(&home()?, |name| env::var_os(name)).is_dir())
+}
+
+fn run(program: &str, arguments: &[String]) -> Result<String, String> {
+    let output = Command::new(program).args(arguments).stdin(Stdio::null()).output();
+    let output = output.map_err(|e| format!("{program}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("{program}: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn windows(host: &Host) -> Result<Vec<Window>, String> {

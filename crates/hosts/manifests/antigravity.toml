@@ -3,7 +3,7 @@ title = "Antigravity"
 gaps = [
   "Its own memory has no documented switch, so it stays beside Hive's.",
   "The documentation does not say that session-start hooks run again after a compaction.",
-  "Hive cannot read usage here yet.",
+  "Usage comes from `agy usage` at most every half hour, so it can lag behind, and needs the command line of Antigravity.",
   "Hive cannot show its own errors at a stop or before a command.",
   "Hive cannot show notices here. It asks the agent to show them.",
   "Hive cannot remind the agent of your instructions when it is about to ask you something.",
@@ -21,6 +21,16 @@ session = "conversationId"
 folder = "cwd"
 already_continued = "continuationActive"
 prompt = "lastUserInput"
+
+# Its documentation calls this command read-only. Its output is not documented, so the fields are
+# found by name.
+[usage_source.command]
+program = "agy"
+arguments = ["usage", "--json"]
+
+[usage_buckets]
+remaining = ["remaining_fraction", "remainingFraction"]
+resets_at = ["reset_time", "resetTime"]
 
 [events.session-start]
 key = "SessionStart"

@@ -1,0 +1,16 @@
+{
+  "antigravity": {
+    "hard": "gemini-4-carbon",
+    "routine": "gemini-4-neon"
+  },
+  "claude": {
+    "hard": "claude-opus-5-6",
+    "quick": "claude-haiku-5-5",
+    "routine": "claude-sonnet-5-6"
+  },
+  "codex": {
+    "hard": "gpt-6.3-astra",
+    "quick": "gpt-6-luna",
+    "routine": "gpt-6.2-sol"
+  }
+}

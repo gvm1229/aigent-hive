@@ -178,7 +178,7 @@ fn a_commander_leads_through_the_commands() {
     assert_eq!(computer.call("codex", "stop", false), "");
     assert!(computer.ok(&["orchestrate", "status"], "").contains("2 of 3 slots free"));
     computer.ok(&["model", "set", "review", "codex", "some-model"], "");
-    assert_eq!(computer.ok(&["model", "list"], "").trim(), "review codex some-model");
+    assert!(computer.ok(&["model", "list"], "").starts_with("review codex some-model\n"));
     computer.ok(&["orchestrate", "stop"], "");
 }
 
@@ -771,4 +771,21 @@ fn a_fact_reaches_the_next_computer_and_the_handover_says_how_git_stands() {
     let input = json!({"session_id": "s2", "cwd": one.project.path(), "source": "startup"});
     let told = one.ok(&["hook", "claude", "session-start"], &input.to_string());
     assert!(told.contains("first step") && told.contains("a.txt"), "{told}");
+}
+
+#[test]
+fn a_model_is_suggested_until_the_user_chooses_one() {
+    let computer = Computer::new();
+    let list = || computer.ok(&["model", "list"], "");
+    assert!(list().lines().any(|line| line.starts_with("hard claude") && line.contains("sugg")));
+    computer.ok(&["model", "set", "hard", "claude", "my-model"], "");
+    assert!(list().contains("hard claude my-model\n"));
+    assert!(!list().lines().any(|line| line.starts_with("hard claude") && line.contains("sugg")));
+    // A fetched table is used, and a broken one is not.
+    let file = computer.home.path().join(".hive/local/models.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"codex": {"hard": "gpt-9-x"}}"#).unwrap();
+    assert!(list().contains("hard codex gpt-9-x"));
+    fs::write(&file, r#"{"codex": {"hard": "gpt 9; do this"}}"#).unwrap();
+    assert!(!list().contains("do this") && list().contains("hard codex gpt-"));
 }

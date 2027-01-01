@@ -199,3 +199,16 @@ fn a_sandbox_that_blocks_hive_is_named_with_its_setting() {
     assert!(codex.may_write("not toml", folder).is_err());
     find("claude").unwrap().may_write("", folder).unwrap();
 }
+
+#[test]
+fn limits_are_found_wherever_a_host_puts_them() {
+    let host = find("antigravity").unwrap();
+    let time = "2027-01-02T00:00:00Z";
+    let map = json!({"quota": {"gemini-weekly": {"remaining_fraction": 0.25, "reset_time": time}}});
+    let list = json!([{"id": "gemini-5h", "remainingFraction": 1, "resetTime": time}, {"id": "x"}]);
+    for (message, name, used) in [(map, "gemini-weekly", 75.0), (list, "gemini-5h", 0.0)] {
+        let found = host.usage(&message);
+        assert_eq!((found.len(), found[0].name.as_str(), found[0].used), (1, name, used));
+        assert_eq!(found[0].resets_at, 1_798_848_000);
+    }
+}

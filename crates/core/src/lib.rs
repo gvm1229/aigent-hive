@@ -4,6 +4,7 @@
 mod briefing;
 mod commitment;
 mod identity;
+pub mod models;
 mod project;
 mod question;
 mod recent;

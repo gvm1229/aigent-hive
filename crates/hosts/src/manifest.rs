@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::Module;
-use crate::usage::WindowPaths;
+use crate::usage::{Buckets, WindowPaths};
 
 const MANIFESTS: [&str; 3] = [
     include_str!("../manifests/claude.toml"),
@@ -62,6 +62,8 @@ pub struct Host {
     pub usage_source: Option<Source>,
     #[serde(default)]
     pub(crate) usage_windows: Vec<WindowPaths>,
+    /// For a host that names its limits itself.
+    pub(crate) usage_buckets: Option<Buckets>,
     pub(crate) events: BTreeMap<Event, Hook>,
 }
 
@@ -112,6 +114,8 @@ pub enum Source {
     StatusLine { key: String, entry: String },
     /// The host writes them to `*.jsonl` files under this folder.
     SessionLogs { logs: String },
+    /// The host's own read-only command prints them.
+    Command { program: String, arguments: Vec<String> },
 }
 
 /// Where the host looks for the user's own skills.

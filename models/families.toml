@@ -1,0 +1,64 @@
+# Which model Hive suggests for a kind of work in each host, when the user chose none.
+#
+# `cargo xtask models` reads the newest version of each family from the provider's own list and
+# writes table.json. A job does this every day on the branch `chore/models`, where Hive reads it, so a
+# new model needs no new version of Hive.
+#
+# To hold a family back, add to it, for example:
+#   stay = "6.1"
+#   skip = ["6.2"]
+# It stays at 6.1 until the provider lists a version that is neither, such as 6.3.
+
+[pages]
+anthropic = "https://platform.claude.com/docs/en/about-claude/models/overview.md"
+openai = "https://developers.openai.com/api/docs/models"
+google = "https://aistudio.google.com/docs/models.md.txt"
+
+# `id` is the name with {} for the version.
+[[family]]
+host = "claude"
+kind = "hard"
+page = "anthropic"
+id = "claude-opus-{}"
+
+[[family]]
+host = "claude"
+kind = "routine"
+page = "anthropic"
+id = "claude-sonnet-{}"
+
+[[family]]
+host = "claude"
+kind = "quick"
+page = "anthropic"
+id = "claude-haiku-{}"
+
+[[family]]
+host = "codex"
+kind = "hard"
+page = "openai"
+id = "gpt-{}-astra"
+
+[[family]]
+host = "codex"
+kind = "routine"
+page = "openai"
+id = "gpt-{}-sol"
+
+[[family]]
+host = "codex"
+kind = "quick"
+page = "openai"
+id = "gpt-{}-luna"
+
+[[family]]
+host = "antigravity"
+kind = "hard"
+page = "google"
+id = "gemini-{}-carbon"
+
+[[family]]
+host = "antigravity"
+kind = "routine"
+page = "google"
+id = "gemini-{}-neon"

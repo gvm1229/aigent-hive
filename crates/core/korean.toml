@@ -158,7 +158,6 @@
 "Cloud tasks do not run local hooks." = "클라우드 작업은 이 컴퓨터의 훅을 실행하지 않습니다."
 "Its own memory has no documented switch, so it stays beside Hive's." = "앱 자체 기억을 끄는 방법이 문서에 없어 Hive 지식과 함께 남습니다."
 "The documentation does not say that session-start hooks run again after a compaction." = "대화 압축 뒤에 세션 시작 훅이 다시 실행되는지 문서에 나와 있지 않습니다."
-"Hive cannot read usage here yet." = "아직 여기서는 사용량을 읽을 수 없습니다."
 "Hive cannot show its own errors at a stop or before a command." = "응답이 끝날 때와 명령 실행 전에는 Hive의 오류를 보여 줄 수 없습니다."
 "Hive cannot show notices here. It asks the agent to show them." = "여기서는 Hive가 직접 알림을 보여 줄 수 없어 에이전트에게 부탁합니다."
 "Hive is out of every host. Your data is still in {1}." = "모든 앱에서 Hive를 제거했습니다. 자료는 {1}에 그대로 있습니다."
@@ -334,3 +333,4 @@
 "could not make sure that {1} is private: {2}" = "{1}이(가) 비공개인지 확인하지 못했습니다: {2}"
 "nothing was sent: {1} looks like it holds {2}" = "아무것도 보내지 않았습니다. {1}에 {2}이(가) 들어 있는 것 같습니다"
 "confidential facts in the sync: {1}" = "기밀 지식 맞추기: {1}"
+"Usage comes from `agy usage` at most every half hour, so it can lag behind, and needs the command line of Antigravity." = "사용량은 `agy usage`로 최대 30분마다 읽으므로 조금 늦을 수 있고, Antigravity 명령줄 도구가 필요합니다."
