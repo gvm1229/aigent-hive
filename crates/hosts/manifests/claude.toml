@@ -1,5 +1,6 @@
 name = "claude"
 title = "Claude Code"
+notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
   "Usage is only known from terminal sessions, through the status line.",

@@ -5,6 +5,7 @@ mod doctor;
 mod files;
 mod import;
 mod install;
+mod ran;
 mod skills;
 
 use std::ffi::OsString;
@@ -14,6 +15,7 @@ pub use backup::{backup, backup_due};
 pub use doctor::{Finding, doctor};
 pub use import::Import;
 pub use install::{install, uninstall};
+pub use ran::hook_ran;
 
 /// The computer to work on. Nothing in this crate looks at the real one by itself.
 pub struct Computer<'a> {
