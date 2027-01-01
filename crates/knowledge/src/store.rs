@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::date::is_date;
-use crate::words::{same, words};
+use crate::words::{all_words, same, words};
 use crate::{Fact, Sensitive, sensitive};
 
 /// The facts of one project and those that hold everywhere.
@@ -99,6 +99,15 @@ impl Knowledge {
         Ok(file)
     }
 
+    /// Gives a fact other names and leaves the rest of it alone.
+    pub fn name(&self, key: &str, names: Vec<String>) -> Result<(), String> {
+        check_names(&names)?;
+        let places = self.places(key);
+        let path = places.first().ok_or_else(|| format!("there is no fact {key}"))?;
+        let fact = Fact { names, ..read(path)? };
+        fs::write(path, fact.print()).map_err(|e| at(path, e))
+    }
+
     /// Deletes a fact and returns its text.
     pub fn remove(&self, key: &str) -> Result<String, String> {
         let places = self.places(key);
@@ -151,9 +160,7 @@ fn check(new: &New, today: &str) -> Result<(), String> {
     if new.text.trim().is_empty() {
         return Err("a fact needs text".to_owned());
     }
-    if new.names.len() > 3 {
-        return Err("use at most three other names".to_owned());
-    }
+    check_names(&new.names)?;
     if let Some(until) = &new.until
         && (!is_date(until) || until.as_str() < today)
     {
@@ -172,37 +179,78 @@ fn check(new: &New, today: &str) -> Result<(), String> {
     }
 }
 
+fn check_names(names: &[String]) -> Result<(), String> {
+    if names.len() > 3 {
+        return Err("use at most three other names".to_owned());
+    }
+    match names.iter().find(|name| name.contains([',', '\n']) || name.trim().is_empty()) {
+        Some(name) => Err(format!("`{name}` is no name; use a few words without a comma")),
+        None => Ok(()),
+    }
+}
+
+/// A fact with its words: those that name the subject, and those of the text.
+struct Entry {
+    fact: Fact,
+    subject: Vec<String>,
+    text: Vec<String>,
+}
+
+impl Entry {
+    fn new(fact: Fact) -> Self {
+        let subject = all_words(&format!("{} {}", fact.key, fact.names.join(" ")));
+        let text = all_words(&fact.text);
+        Self { fact, subject, text }
+    }
+
+    /// How often a word comes up. One that names the subject counts twice.
+    fn count(&self, word: &str) -> f64 {
+        let count = |words: &[String]| words.iter().filter(|w| same(w, word)).count();
+        as_float(2 * count(&self.subject) + count(&self.text))
+    }
+
+    fn length(&self) -> f64 {
+        as_float(self.subject.len() + self.text.len())
+    }
+}
+
+/// The facts that match best, by the usual measure for text (BM25). `least` words must match.
 fn ranked(facts: Vec<Fact>, query: &str, least: usize, most: usize) -> Vec<Fact> {
     let query = words(query);
     let least = least.min(query.len()).max(1);
-    let text = |fact: &Fact| words(&format!("{} {} {}", fact.key, fact.names.join(" "), fact.text));
-    let facts: Vec<(Vec<String>, Fact)> = facts.into_iter().map(|f| (text(&f), f)).collect();
-    let has = |words: &[String], word: &String| words.iter().any(|w| same(w, word));
+    let entries: Vec<Entry> = facts.into_iter().map(Entry::new).collect();
+    let total = as_float(entries.len());
+    let average = entries.iter().map(Entry::length).sum::<f64>() / total.max(1.0);
+    // For each entry, how often each word of the query is in it.
+    let counts: Vec<Vec<f64>> =
+        entries.iter().map(|entry| query.iter().map(|word| entry.count(word)).collect()).collect();
     // A word that few facts have says more than one that is everywhere.
-    let weight = |word: &String| {
-        let count = facts.iter().filter(|(words, _)| has(words, word)).count();
-        (1.0 + as_float(facts.len()) / as_float(count.max(1))).ln()
-    };
-    let weights: Vec<f64> = query.iter().map(weight).collect();
-    let mut scored: Vec<(f64, &Vec<String>, &Fact)> = Vec::new();
-    for (words, fact) in &facts {
-        let hits = || query.iter().zip(&weights).filter(|(word, _)| has(words, word));
-        if hits().count() >= least {
-            scored.push((hits().map(|(_, weight)| weight).sum(), words, fact));
+    let weights: Vec<f64> = (0..query.len())
+        .map(|word| as_float(counts.iter().filter(|count| count[word] > 0.0).count()))
+        .map(|having| (1.0 + total / having.max(1.0)).ln())
+        .collect();
+    let mut scored: Vec<(f64, &Entry)> = Vec::new();
+    for (entry, counts) in entries.iter().zip(&counts) {
+        if counts.iter().filter(|count| **count > 0.0).count() < least {
+            continue;
         }
+        // The second mention adds less than the first, and a long text matches by chance.
+        let brake = 1.2 * (0.5 + 0.5 * entry.length() / average);
+        let score = counts.iter().zip(&weights).map(|(n, weight)| weight * n * 2.2 / (n + brake));
+        scored.push((score.sum(), entry));
     }
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.2.added.cmp(&a.2.added)));
-    let mut best: Vec<(&Vec<String>, &Fact)> = Vec::new();
-    for (_, words, fact) in scored {
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.fact.added.cmp(&a.1.fact.added)));
+    let mut best: Vec<&Entry> = Vec::new();
+    for (_, entry) in scored {
         if best.len() == most {
             break;
         }
         // Two facts that say the same take one place.
-        if !best.iter().any(|(other, _)| alike(words, other) >= 0.8) {
-            best.push((words, fact));
+        if !best.iter().any(|other| alike(&entry.text, &other.text) >= 0.8) {
+            best.push(entry);
         }
     }
-    best.into_iter().map(|(_, fact)| fact.clone()).collect()
+    best.into_iter().map(|entry| entry.fact.clone()).collect()
 }
 
 /// The share of words that two texts have in common, from 0 to 1.

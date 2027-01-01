@@ -141,6 +141,17 @@ const COMMON: [&str; 84] = [
 /// The distinct words of `text`, in the order they come.
 pub(crate) fn words(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
+    for word in all_words(text) {
+        if !found.contains(&word) {
+            found.push(word);
+        }
+    }
+    found
+}
+
+/// Every word of `text` that says something.
+pub(crate) fn all_words(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut kind = Kind::Other;
     for c in text.chars().chain([' ']) {
@@ -191,7 +202,7 @@ fn keep(word: &str, kind: Kind, found: &mut Vec<String>) {
         Kind::Latin => word,
         Kind::Korean => stem(word),
     };
-    if word.chars().count() >= 2 && !COMMON.contains(&word) && !found.iter().any(|w| w == word) {
+    if word.chars().count() >= 2 && !COMMON.contains(&word) {
         found.push(word.to_owned());
     }
 }

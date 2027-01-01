@@ -206,13 +206,23 @@ pub enum Knowledge {
         #[arg(long, conflicts_with = "confidential")]
         not_personal: bool,
     },
-    /// Find facts
+    /// Find facts. Give 6 to 10 words: the subject in both languages, synonyms, the tool
     Search {
         #[arg(required = true)]
         words: Vec<String>,
     },
     /// Show every fact of this project and the global ones
-    List,
+    List {
+        /// Only those without other names, which a search in the other language misses
+        #[arg(long)]
+        unnamed: bool,
+    },
+    /// Give a fact other names, at most three
+    Name {
+        key: String,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
     /// Delete a fact
     Remove { key: String },
     /// Turn the facts of an old Hive into new ones. The old files go to a backup
