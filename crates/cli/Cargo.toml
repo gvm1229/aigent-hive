@@ -11,6 +11,7 @@ clap.workspace = true
 sys-locale.workspace = true
 hive-checklist.workspace = true
 hive-core.workspace = true
+hive-discord.workspace = true
 hive-guard.workspace = true
 hive-hosts.workspace = true
 hive-knowledge.workspace = true

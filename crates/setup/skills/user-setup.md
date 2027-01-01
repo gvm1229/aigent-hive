@@ -21,6 +21,7 @@ When it ends, do what it lists under "For the agent". Nothing else needs you.
 | Backups elsewhere or smaller | `hive settings backup-place FOLDER`, `hive settings backup-limit 100` |
 | Their own notes searched too | `hive knowledge connect FOLDER` |
 | A file kept safe | `hive protect add FILE` |
+| Questions and notices in Discord | ask them to run `hive discord connect` in their own terminal. It asks for keys that you must not see |
 | The same Hive on another computer | see below |
 
 `hive settings --help` shows the rest. Only change what the user asked for.

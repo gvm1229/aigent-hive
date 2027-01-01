@@ -789,3 +789,44 @@ fn a_model_is_suggested_until_the_user_chooses_one() {
     fs::write(&file, r#"{"codex": {"hard": "gpt 9; do this"}}"#).unwrap();
     assert!(!list().contains("do this") && list().contains("hard codex gpt-"));
 }
+
+#[test]
+fn keys_for_discord_are_taken_from_a_person_only_and_private_texts_stay() {
+    let computer = Computer::new();
+    assert!(computer.ok(&["discord", "status"], "").contains("not connected"));
+    let refused = computer.hive(&["discord", "connect"], "https://discord.com/api/webhooks/1/a\n");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no agent should see"));
+    assert!(!computer.home.path().join(".hive/local/discord.json").exists());
+
+    // Connected to an address that cannot be reached with what Hive may send.
+    let file = computer.home.path().join(".hive/local/discord.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"webhook": "http://127.0.0.1:9/hook"}"#).unwrap();
+    let wedding = "The wedding of Kim is planned for the spring in Busan.";
+    computer.ok(&["knowledge", "add", "kim-wedding", wedding, "--confidential"], "");
+    for private in ["Call 010-1234-5678", "Is the wedding of Kim in Busan in the spring?"] {
+        let output = computer.hive(&["discord", "send", private], "");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("was not sent"), "{private}");
+    }
+    let asked = computer.ok(&["question", "ask", "Blue or red?", "--option", "Blue"], "");
+    assert!(asked.contains("q1") && asked.contains("did not reach Discord"), "{asked}");
+    assert!(computer.ok(&["question", "list"], "").contains("Blue or red?"));
+    let wait = computer.hive(&["question", "wait"], "");
+    assert!(String::from_utf8_lossy(&wait.stderr).contains("need a bot"));
+}
+
+#[test]
+fn an_answer_from_discord_reaches_the_next_message_once() {
+    let computer = Computer::new();
+    computer.ok(&["question", "ask", "Blue or red?", "--option", "Blue"], "");
+    computer.ok(&["question", "answer", "q1", "Blue"], "");
+    let local = fs::read_dir(computer.home.path().join(".hive/projects")).unwrap().next();
+    let name = local.unwrap().unwrap().file_name();
+    let folder = computer.home.path().join(".hive/local").join(name);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("discord.json"), r#"{"answered": [1]}"#).unwrap();
+    assert!(computer.call("claude", "prompt", false).contains("answered in Discord"));
+    let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": "and now"});
+    let again = computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    assert!(!again.contains("answered in Discord"), "{again}");
+}

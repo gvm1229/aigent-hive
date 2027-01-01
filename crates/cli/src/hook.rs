@@ -10,7 +10,7 @@ use hive_knowledge::{Sensitive, sensitive};
 use serde_json::{Value, json};
 
 use crate::args::EventName;
-use crate::{guard, hive_home, home, knowledge, now, setup, store, sync, today, usage};
+use crate::{discord, guard, hive_home, home, knowledge, now, setup, store, sync, today, usage};
 
 /// How many facts one message may bring along.
 const FACTS: usize = 5;
@@ -247,6 +247,18 @@ fn session_start(
     }
     sync::start().unwrap_or_else(|error| problems.push(format!("sync: {error}")));
     usage::start_refresh().unwrap_or_else(|error| problems.push(format!("usage: {error}")));
+    match discord::news(store, &state, |name| seen.first(&request.session, name)) {
+        Ok(Some(text)) => {
+            parts.push(text);
+            seen.write().unwrap_or_else(|error| problems.push(error));
+        }
+        Ok(None) => {}
+        Err(error) => problems.push(error),
+    }
+    if discord::waits(store) {
+        setup::start_alone_in(&request.folder, &["question", "look"])
+            .unwrap_or_else(|error| problems.push(format!("Discord: {error}")));
+    }
     setup::start_daily().unwrap_or_else(|e| problems.push(format!("daily work: {e}")));
     answer.reply = Some(parts.join("\n\n"));
     Ok(())
@@ -324,6 +336,10 @@ fn prompt(answer: &mut Answer, store: &Store, host: &Host, request: Request) -> 
         let keys: Vec<&str> = facts.iter().map(|fact| fact.key.as_str()).collect();
         let why = "your message is about them";
         answer.notices.push(Notice::new("apollon", "Found facts", why, &keys.join(", ")));
+    }
+    match discord::news(store, &store.read()?, |name| seen.first(&request.session, name)) {
+        Ok(text) => parts.extend(text),
+        Err(error) => answer.problems.push(error),
     }
     let settings = settings(&mut answer.problems);
     match usage::reminder(host, &request.session, &settings, &mut seen) {

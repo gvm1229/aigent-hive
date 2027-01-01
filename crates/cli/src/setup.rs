@@ -183,8 +183,12 @@ pub fn start_daily() -> Result<(), String> {
 
 /// Starts this program once more, without a window and without waiting for it.
 pub fn start_alone(arguments: &[&str]) -> Result<(), String> {
+    start_alone_in(&env::current_dir().map_err(|e| e.to_string())?, arguments)
+}
+
+pub fn start_alone_in(folder: &Path, arguments: &[&str]) -> Result<(), String> {
     let mut command = Command::new(env::current_exe().map_err(|e| e.to_string())?);
-    command.args(arguments);
+    command.args(arguments).current_dir(folder);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {

@@ -295,6 +295,7 @@ dependencies = [
  "clap",
  "hive-checklist",
  "hive-core",
+ "hive-discord",
  "hive-guard",
  "hive-hosts",
  "hive-knowledge",
@@ -323,6 +324,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "hive-discord"
+version = "0.17.0-test.40"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

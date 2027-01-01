@@ -2,6 +2,7 @@
 
 mod args;
 mod checklist;
+mod discord;
 mod guard;
 mod hook;
 mod knowledge;
@@ -136,6 +137,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Doctor => setup::doctor(),
         Command::Backup { command: Some(command) } => setup::old_backups(command),
         Command::Backup { command: None } => setup::backup(),
+        Command::Discord(command) => discord::run(command),
         Command::Sync { command } => sync::run(command),
         Command::Update => setup::update(),
         Command::Clean { project, yes } => setup::clean(&project, yes),
@@ -318,13 +320,27 @@ fn question(store: &Store, command: Question) -> Result<(), String> {
     match command {
         Question::Ask { text, options, recommend: recommended, reversible, holds } => {
             let ask = Ask { text, options, recommended, holds, reversible };
-            println!("{}", store.update(|state| state.ask(ask).map(describe))?);
+            let question = store.update(|state| state.ask(ask).cloned())?;
+            println!("{}", describe(&question));
+            let here = env::current_dir().map_err(|e| e.to_string())?;
+            let project = hive_core::project_root(&here).map_err(|e| e.to_string())?;
+            // The question is kept either way.
+            if let Err(error) = discord::ask(store, &project, &question) {
+                println!("It did not reach Discord: {error}");
+            } else if discord::waits(store) {
+                println!(
+                    "It is in Discord too. Run `hive question wait` in the background to hear the \
+                     answer."
+                );
+            }
         }
         Question::List => {
             for item in store.read()?.unanswered() {
                 println!("{}", describe(item));
             }
         }
+        Question::Wait { minutes } => discord::wait(store, minutes)?,
+        Question::Look => discord::look(store)?,
         Question::Answer { id, answer } => {
             if let Some(option) = store.update(|state| state.answer(id, &answer))? {
                 println!("Work went on with \"{option}\". Change it to match this answer.");

@@ -69,6 +69,9 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<Backup>,
     },
+    /// Send notices and questions to your own Discord channel
+    #[command(subcommand)]
+    Discord(Discord),
     /// Carry facts, instructions and settings between your computers, through a private Git
     /// repository of your own. Alone it syncs now
     Sync {
@@ -117,6 +120,18 @@ pub enum Command {
     /// Fill a host's status line. Hosts call this, not people
     #[command(hide = true)]
     StatusLine { host: String },
+}
+
+#[derive(Subcommand)]
+pub enum Discord {
+    /// Connect a channel. Run this yourself, since it asks for keys that no agent should see
+    Connect,
+    /// Say what is connected
+    Status,
+    /// Send a short text, such as that the work is done
+    Send { text: String },
+    /// Delete the keys from this computer
+    Disconnect,
 }
 
 #[derive(Subcommand)]
@@ -224,6 +239,14 @@ pub enum Question {
     },
     /// Show questions without an answer
     List,
+    /// Wait for an answer from Discord. Run it in the background
+    Wait {
+        #[arg(long, default_value_t = 480)]
+        minutes: u32,
+    },
+    /// Take answers from Discord that came while nobody waited. Hive starts this itself
+    #[command(hide = true)]
+    Look,
     /// Record the user's answer
     Answer {
         #[arg(value_parser = question_id)]
