@@ -21,8 +21,19 @@ When it ends, do what it lists under "For the agent". Nothing else needs you.
 | Backups elsewhere or smaller | `hive settings backup-place FOLDER`, `hive settings backup-limit 100` |
 | Their own notes searched too | `hive knowledge connect FOLDER` |
 | A file kept safe | `hive protect add FILE` |
+| The same Hive on another computer | see below |
 
 `hive settings --help` shows the rest. Only change what the user asked for.
+
+# Sync between computers
+
+Only when the user said yes to it, here or in `hive setup`.
+
+1. Ask whether they have a private repository for this. If not, offer to create one and name it, for example with `gh repo create hive-knowledge --private`. Wait for the yes. It holds nothing but Hive's files.
+2. Run `hive sync connect ADDRESS`. Hive checks that strangers cannot read it, and refuses if they can. Signing in is Git's business: never ask for a password or a token.
+3. On every other computer install Hive and run the same `hive sync connect ADDRESS`.
+
+When two computers changed the same fact, Hive keeps both as `KEY` and `KEY-other-1`. Show them to the user, and keep the one they choose.
 
 # Move an app's own memory into Hive
 

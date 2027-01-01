@@ -7,7 +7,7 @@ use hive_hosts::{Event, Host, Request, Text};
 use hive_knowledge::{Sensitive, sensitive};
 
 use crate::args::EventName;
-use crate::{guard, hive_home, home, knowledge, now, setup, store, today, usage};
+use crate::{guard, hive_home, home, knowledge, now, setup, store, sync, today, usage};
 
 /// How many facts one message may bring along.
 const FACTS: usize = 5;
@@ -129,7 +129,7 @@ fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), Str
         answer.notices.push(Notice::new("athena", "Kept the agent at work", why, result));
     }
     answer.reply = (!parts.is_empty()).then(|| parts.join("\n\n"));
-    Ok(())
+    sync::start()
 }
 
 fn session_start(
@@ -139,8 +139,9 @@ fn session_start(
     request: &Request,
 ) -> Result<(), String> {
     let settings = settings(&mut answer.problems);
-    let state = store.read()?;
     let problems = &mut answer.problems;
+    sync::instructions(store, &request.folder).unwrap_or_else(|error| problems.push(error));
+    let state = store.read()?;
     let mut parts = vec![state.briefing(&request.session, &settings, now())];
     let mut seen = Seen::read(store.local())?;
     // Whatever this session saw before is gone from its memory now.
@@ -156,6 +157,7 @@ fn session_start(
             Ok(recent) => {
                 if let Some(text) = recent.handover(&request.session, now()) {
                     parts.push(text);
+                    parts.extend(guard::stands(&request.folder));
                     answer.notices.push(Notice::new(
                         "poseidon",
                         "Passed the work on",
@@ -222,6 +224,17 @@ fn session_start(
         Err(error) => problems.push(error),
     }
     seen.write().unwrap_or_else(|error| problems.push(error));
+    match sync::problem() {
+        Ok(Some(problem)) if seen.first("any", &format!("sync {} {problem}", today())) => {
+            parts.push(format!(
+                "Tell the user once: the sync with their private repository failed: {problem}"
+            ));
+            seen.write().unwrap_or_else(|error| problems.push(error));
+        }
+        Ok(_) => {}
+        Err(error) => problems.push(error),
+    }
+    sync::start().unwrap_or_else(|error| problems.push(format!("sync: {error}")));
     setup::start_daily().unwrap_or_else(|e| problems.push(format!("daily work: {e}")));
     answer.reply = Some(parts.join("\n\n"));
     Ok(())

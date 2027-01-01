@@ -162,8 +162,13 @@ pub fn start_daily() -> Result<(), String> {
     if !hive_setup::backup_due(&computer)? && !(check && hive_setup::check_due(&computer)) {
         return Ok(());
     }
-    let mut command = Command::new(&computer.program);
-    command.arg("daily");
+    start_alone(&["daily"])
+}
+
+/// Starts this program once more, without a window and without waiting for it.
+pub fn start_alone(arguments: &[&str]) -> Result<(), String> {
+    let mut command = Command::new(env::current_exe().map_err(|e| e.to_string())?);
+    command.args(arguments);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {

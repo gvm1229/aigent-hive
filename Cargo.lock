@@ -299,6 +299,7 @@ dependencies = [
  "hive-hosts",
  "hive-knowledge",
  "hive-setup",
+ "hive-sync",
  "hive-usage",
  "serde_json",
  "sys-locale",
@@ -359,6 +360,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "hive-sync"
+version = "0.17.0-test.40"
+dependencies = [
+ "hive-core",
+ "hive-knowledge",
+ "serde",
+ "serde_json",
  "tempfile",
  "toml",
 ]

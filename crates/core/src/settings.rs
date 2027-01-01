@@ -101,6 +101,9 @@ pub struct Settings {
     /// Whether an agent may credit an AI in commits and pull requests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_attribution: bool,
+    /// Whether confidential facts go to the user's private repository as well.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub sync_confidential: bool,
     /// Whether Hive asks npm once a day for a newer version.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub update_check: bool,
@@ -188,6 +191,7 @@ impl Default for Settings {
             ai_attribution: false,
             notices: true,
             update_check: true,
+            sync_confidential: true,
             models: BTreeMap::new(),
         }
     }
@@ -197,6 +201,19 @@ impl Settings {
     /// How many pieces of work may run now. A raised number ends by itself.
     pub fn slots(&self, now: u64) -> usize {
         self.more_slots.filter(|(_, until)| now < *until).map_or(self.slots, |(more, _)| more)
+    }
+
+    /// The choices that hold on every computer of the user.
+    pub fn shared(&self) -> Self {
+        self.clone().with_own(&Self::default())
+    }
+
+    /// These choices with the folders and hours of one computer from `own`.
+    pub fn with_own(mut self, own: &Self) -> Self {
+        self.more_slots = own.more_slots;
+        own.backup_place.clone_into(&mut self.backup_place);
+        own.knowledge_folders.clone_into(&mut self.knowledge_folders);
+        self
     }
 
     /// Sets the usual number of workers. A raised number for some hours ends with it.

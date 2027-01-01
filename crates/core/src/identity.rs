@@ -15,6 +15,11 @@ pub fn project_names(root: &Path) -> Vec<String> {
     shared.into_iter().chain([folder_name(root)]).collect()
 }
 
+/// A short name for a text, the same on every computer.
+pub fn text_id(text: &str) -> String {
+    format!("{:016x}", fnv1a(text.trim().as_bytes()))
+}
+
 /// A readable name for a folder that no other folder has.
 pub(crate) fn folder_name(root: &Path) -> String {
     let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy());

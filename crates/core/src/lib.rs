@@ -16,7 +16,7 @@ mod store;
 mod work;
 
 pub use commitment::{Commitment, Scope, Status, Trigger};
-pub use identity::project_names;
+pub use identity::{project_names, text_id};
 pub use project::project_root;
 pub use question::{Ask, Outcome, Question};
 pub use recent::{Message, Recent};

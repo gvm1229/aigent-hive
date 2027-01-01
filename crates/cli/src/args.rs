@@ -69,6 +69,12 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<Backup>,
     },
+    /// Carry facts, instructions and settings between your computers, through a private Git
+    /// repository of your own. Alone it syncs now
+    Sync {
+        #[command(subcommand)]
+        command: Option<Sync>,
+    },
     /// Install the newest version of Hive, after a backup
     Update,
     /// Take what an old Hive left in a project out of it. Files you changed stay
@@ -108,6 +114,16 @@ pub enum Command {
     /// Fill a host's status line. Hosts call this, not people
     #[command(hide = true)]
     StatusLine { host: String },
+}
+
+#[derive(Subcommand)]
+pub enum Sync {
+    /// Start with this repository. Hive refuses one that others can read
+    Connect { address: String },
+    /// Show the repository and how the last sync went
+    Status,
+    /// Stop. Everything stays here and in the repository
+    Disconnect,
 }
 
 #[derive(Subcommand)]
@@ -396,6 +412,11 @@ pub enum Settings {
     AiAttribution {
         #[arg(action = clap::ArgAction::Set)]
         allowed: bool,
+    },
+    /// Say whether confidential facts sync to your private repository: true or false
+    SyncConfidential {
+        #[arg(action = clap::ArgAction::Set)]
+        sent: bool,
     },
     /// Say whether Hive asks npm once a day for a newer version: true or false
     UpdateCheck {

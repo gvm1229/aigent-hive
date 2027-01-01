@@ -746,3 +746,26 @@ fn setup_leaves_out_what_does_not_fit_and_keeps_what_changed_meanwhile() {
     }
     assert!(!shown.contains("connected folder"));
 }
+
+#[test]
+fn a_fact_reaches_the_next_computer_and_the_handover_says_how_git_stands() {
+    let (one, two, remote) = (Computer::new(), Computer::new(), Computer::new());
+    git(&remote, &["init", "-q", "--bare"]);
+    let address = remote.project.path().to_str().unwrap();
+    one.ok(&["knowledge", "add", "tea", "Green tea.", "--global"], "");
+    one.ok(&["sync", "connect", address], "");
+    two.ok(&["sync", "connect", address], "");
+    assert!(two.ok(&["knowledge", "show", "tea"], "").contains("Green tea."));
+    assert!(two.ok(&["sync", "status"], "").contains("last sync: 0 minutes ago"));
+    two.ok(&["sync", "disconnect"], "");
+    assert!(two.ok(&["knowledge", "show", "tea"], "").contains("Green tea."));
+    assert!(!two.hive(&["sync"], "").status.success());
+
+    git(&one, &["init", "-q"]);
+    fs::write(one.project.path().join("a.txt"), "1").unwrap();
+    git(&one, &["commit", "-qm", "first step", "--allow-empty"]);
+    one.call("codex", "prompt", false);
+    let input = json!({"session_id": "s2", "cwd": one.project.path(), "source": "startup"});
+    let told = one.ok(&["hook", "claude", "session-start"], &input.to_string());
+    assert!(told.contains("first step") && told.contains("a.txt"), "{told}");
+}
