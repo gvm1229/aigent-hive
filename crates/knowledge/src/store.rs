@@ -44,6 +44,8 @@ pub struct Added {
     pub replaced: Option<String>,
     /// Other facts that say nearly the same.
     pub similar: Vec<Fact>,
+    /// It holds in every project.
+    pub everywhere: bool,
 }
 
 const GLOBAL: &str = "global";
@@ -66,7 +68,8 @@ impl Knowledge {
         Ok(concerns(&self.all()?, today))
     }
 
-    fn all(&self) -> Result<Vec<Fact>, String> {
+    /// Every fact, also those that ended.
+    pub fn all(&self) -> Result<Vec<Fact>, String> {
         let mut found: BTreeMap<String, Fact> = BTreeMap::new();
         let mut order = Vec::new();
         for folder in self.folders() {
@@ -82,13 +85,25 @@ impl Knowledge {
         Ok(order.iter().filter_map(|key| found.remove(key)).collect())
     }
 
-    /// Saves a fact. One with the same key is replaced, wherever it was.
-    pub fn add(&self, new: New, today: &str) -> Result<Added, String> {
+    /// Saves a fact. One with the same key is replaced. What the new one does not say, its
+    /// names, its source and where it holds, stays as it was.
+    pub fn add(&self, mut new: New, today: &str) -> Result<Added, String> {
+        new.text = new.text.replace("\r\n", "\n").trim().to_owned();
+        let before = self.all()?.into_iter().find(|fact| fact.key == new.key);
+        if let Some(before) = before {
+            new.everywhere |= self.is_global(&new.key);
+            new.confidential |= before.confidential && !new.not_personal;
+            new.from = new.from.or(before.from);
+            new.title = new.title.or(before.title);
+            if new.names.is_empty() {
+                new.names = before.names;
+            }
+        }
         check(&new, today)?;
         let similar = self.similar(&new, today)?;
         let old = self.places(&new.key);
         let replaced = old.first().map(|path| read(path)).transpose()?.map(|fact| fact.text);
-        let replaced = replaced.filter(|text| *text != new.text.trim());
+        let replaced = replaced.filter(|text| *text != new.text);
         if let (Some(text), Some(path)) = (&replaced, old.first()) {
             let because = new.because.as_deref();
             history::note(&self.history(path), &new.key, today, "replaced", because, text)?;
@@ -100,26 +115,25 @@ impl Knowledge {
             until: new.until,
             from: new.from,
             title: new.title,
-            text: new.text.trim().to_owned(),
+            text: new.text,
             confidential: new.confidential,
         };
         let file = self.put(&fact, new.everywhere)?;
         for path in old.iter().filter(|path| **path != file) {
             fs::remove_file(path).map_err(|e| at(path, e))?;
         }
-        Ok(Added { replaced, similar })
+        Ok(Added { replaced, similar, everywhere: new.everywhere })
     }
 
-    /// Writes a fact as it is, without the checks of `add`.
+    /// Writes a fact as it is, without the checks of `add`. Only for the facts of an old Hive,
+    /// which were checked by then. It goes with that conversion.
     pub fn put(&self, fact: &Fact, everywhere: bool) -> Result<PathBuf, String> {
         let root = if fact.confidential { &self.private } else { &self.shared };
         let project = self.projects.first().map_or(GLOBAL, String::as_str);
         let folder = root.join(if everywhere { GLOBAL } else { project });
         let file = folder.join(format!("{}.md", fact.key));
         fs::create_dir_all(&folder).map_err(|e| at(&folder, e))?;
-        let next = folder.join(format!("{}.{}.next", fact.key, std::process::id()));
-        fs::write(&next, fact.print()).map_err(|e| at(&next, e))?;
-        fs::rename(&next, &file).map_err(|e| at(&file, e))?;
+        write(&file, fact)?;
         Ok(file)
     }
 
@@ -129,7 +143,7 @@ impl Knowledge {
         let places = self.places(key);
         let path = places.first().ok_or_else(|| format!("there is no fact {key}"))?;
         let fact = Fact { names, ..read(path)? };
-        fs::write(path, fact.print()).map_err(|e| at(path, e))
+        write(path, &fact)
     }
 
     /// Deletes a fact and returns its text, which goes to the history.
@@ -190,8 +204,17 @@ impl Knowledge {
         Ok(facts)
     }
 
-    /// Every file that may hold this key, in the order they are read.
+    fn is_global(&self, key: &str) -> bool {
+        let global = [&self.private, &self.shared].map(|root| root.join(GLOBAL));
+        self.places(key).iter().any(|path| global.iter().any(|folder| path.starts_with(folder)))
+    }
+
+    /// Every file that may hold this key, in the order they are read. Anything but a key could
+    /// lead out of the store, so it has none.
     fn places(&self, key: &str) -> Vec<PathBuf> {
+        if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Vec::new();
+        }
         let files = self.folders().into_iter().map(|folder| folder.join(format!("{key}.md")));
         files.filter(|path| path.is_file()).collect()
     }
@@ -220,10 +243,11 @@ fn check(new: &New, today: &str) -> Result<(), String> {
         return Err(format!("`{until}` is not a coming day; write it like {today}"));
     }
     let one_line = |text: &Option<String>| text.as_ref().is_none_or(|text| !text.contains('\n'));
-    if !one_line(&new.from) || !one_line(&new.title) {
-        return Err("a source or title is one line".to_owned());
+    if !one_line(&new.from) || !one_line(&new.title) || !one_line(&new.because) {
+        return Err("a source, title or reason is one line".to_owned());
     }
-    let all = format!("{}\n{}", new.text, new.names.join("\n"));
+    let more = [&new.from, &new.title, &new.because].map(|text| text.as_deref().unwrap_or(""));
+    let all = format!("{}\n{}\n{}", new.text, new.names.join("\n"), more.join("\n"));
     match sensitive(&all) {
         Some(Sensitive::Secret(what)) => {
             Err(format!("this looks like {what}; Hive never stores passwords or keys"))
@@ -331,6 +355,13 @@ pub(crate) fn alike(a: &[String], b: &[String]) -> f64 {
 
 fn as_float(count: usize) -> f64 {
     f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+/// Replaces a file in one step.
+fn write(path: &Path, fact: &Fact) -> Result<(), String> {
+    let next = path.with_extension(format!("{}.next", std::process::id()));
+    fs::write(&next, fact.print()).map_err(|e| at(&next, e))?;
+    fs::rename(&next, path).map_err(|e| at(path, e))
 }
 
 fn read(path: &Path) -> Result<Fact, String> {

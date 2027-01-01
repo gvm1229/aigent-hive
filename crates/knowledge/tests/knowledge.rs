@@ -89,16 +89,43 @@ fn personal_data_goes_to_its_own_place_and_secrets_nowhere() {
 }
 
 #[test]
-fn common_shapes_of_personal_data_are_found_and_numbers_are_not() {
-    for text in ["me@mail.co.kr", "+82 10 1234 5678", "01012345678", "900101-1234567"] {
+fn common_shapes_of_personal_data_and_keys_are_found_and_others_are_not() {
+    for text in [
+        "me@mail.co.kr",
+        "mailto:me@mail.com",
+        "+82 10 1234 5678",
+        "01012345678",
+        "010-1234-5678 2026-12-01",
+        "010.1234.5678",
+        "+1 415 555 2671",
+        "(415) 555-2671",
+        "900101-1234567",
+        "9001011234567",
+        "4111111111111111",
+        "4111 1111 1111 1111",
+    ] {
         assert!(matches!(sensitive(text), Some(Sensitive::Personal(_))), "{text}");
+    }
+    let key = "a1B2".repeat(10);
+    for text in [
+        format!("token:ghp_{key}"),
+        format!("https://x-access-token:{key}@github.com/me/app"),
+        "postgres://admin:hunter2@db.local/app".to_owned(),
+        format!("use sk-ant-{key}"),
+        format!("SLACK=xoxa-{key}"),
+    ] {
+        assert!(matches!(sensitive(&text), Some(Sensitive::Secret(_))), "{text}");
     }
     for text in [
         "Version 0.17.0-test.41 of 2027-01-02",
         "git@github.com:me/app.git",
         "Use 1200 by 800 pixels",
-        "port 8080, limit 20000",
+        "ports 3000 3001 3002 3003",
+        "the years 2024 2025 2026 2027",
+        "sk-learn-pipeline-for-the-whole-model-of-the-app",
+        "https://user@host.example/path",
         "@scope/name@1.2.3",
+        "order 1234567890123",
     ] {
         assert_eq!(sensitive(text), None, "{text}");
     }
@@ -277,4 +304,61 @@ fn connected_folders_are_searched_and_never_touched() {
     assert!(found[0].file.ends_with("deep/tea.md"));
     assert_eq!(problems.len(), 1);
     assert_eq!(search_folders(&folders, "degrees", 5).0.len(), 2);
+}
+
+#[test]
+fn a_change_keeps_what_it_does_not_mention() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let first = New {
+        names: vec!["커밋 언어".into()],
+        from: Some("the user, 2027-01-02".into()),
+        everywhere: true,
+        confidential: true,
+        ..new("commit-language", "Korean.")
+    };
+    store.add(first, DAY).unwrap();
+    assert!(store.add(new("commit-language", "English."), DAY).unwrap().everywhere);
+    let fact = store.facts(DAY).unwrap().remove(0);
+    assert_eq!(fact.text, "English.");
+    assert_eq!((fact.names.len(), fact.from.is_some(), fact.confidential), (1, true, true));
+    assert!(home.path().join("private/global/commit-language.md").is_file());
+}
+
+#[test]
+fn nothing_but_a_key_reaches_a_file() {
+    let home = tempfile::tempdir().unwrap();
+    let mine = home.path().join("mine.md");
+    fs::write(&mine, "my own").unwrap();
+    let store = Knowledge::new(&home.path().join("hive"), vec!["app".into()]);
+    for key in ["../../../mine", "..\\..\\..\\mine"] {
+        assert!(store.name(key, vec!["x".into()]).is_err());
+        assert!(store.remove(key, None, DAY).is_err());
+        store.forget(key).unwrap();
+    }
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "my own");
+}
+
+#[test]
+fn a_heading_in_a_text_or_reason_does_not_break_the_history() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    store.add(new("rules", "## Deploy rules\nOnly Fridays."), DAY).unwrap();
+    let change = |because: &str| New { because: Some(because.into()), ..new("rules", "Mondays.") };
+    assert!(store.add(change("x\n## other 2027 removed"), DAY).is_err());
+    store.add(change("x"), DAY).unwrap();
+    assert!(store.past("rules").unwrap()[0].contains("Only Fridays."));
+    store.forget("rules").unwrap();
+    let history = fs::read_to_string(home.path().join("knowledge/history/app-1.md")).unwrap();
+    assert!(!history.contains("Fridays"));
+}
+
+#[test]
+fn a_source_or_title_is_checked_like_the_text() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let from = New { from: Some("me@mail.com".into()), ..new("a-fact", "Text.") };
+    assert!(store.add(from, DAY).unwrap_err().contains("--confidential"));
+    let title = format!("Key ghp_{}", "a1".repeat(20));
+    assert!(store.add(New { title: Some(title), ..new("a-page", "Text.") }, DAY).is_err());
 }

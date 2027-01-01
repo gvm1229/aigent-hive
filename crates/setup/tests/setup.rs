@@ -364,6 +364,22 @@ fn a_restore_brings_everything_back_and_keeps_what_was_there() {
 }
 
 #[test]
+fn a_restore_leaves_alone_what_the_copy_does_not_hold() {
+    on_computer(&[], |computer| {
+        let secret = computer.hive.join("private/global/phone.md");
+        write(&secret, "mine");
+        write(&computer.hive.join("knowledge/global/a.md"), "first");
+        let mut settings = Settings::default();
+        settings.backup_confidential = false;
+        settings.write(&computer.hive).unwrap();
+        backup(&later(computer, 100)).unwrap();
+        write(&computer.hive.join("knowledge/global/a.md"), "second");
+        restore(&later(computer, 200), "copy-100", None).unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "mine");
+    });
+}
+
+#[test]
 fn the_oldest_copy_can_be_restored_when_there_are_as_many_as_allowed() {
     on_computer(&[], |computer| {
         let note = computer.hive.join("knowledge/global/a.md");

@@ -237,7 +237,7 @@ pub enum Knowledge {
         /// Why the older text with this key no longer holds
         #[arg(long, value_name = "REASON")]
         because: Option<String>,
-        /// Another word for the subject, such as the same in Korean or English. At most three
+        /// Another word for the subject, such as the same in another language. At most three
         #[arg(long = "name", value_name = "WORDS")]
         names: Vec<String>,
         /// The last day on which it holds, for example: 2027-01-31

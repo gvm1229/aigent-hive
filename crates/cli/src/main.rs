@@ -310,6 +310,13 @@ fn settings(command: Settings) -> Result<(), String> {
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
         Settings::UsageNotice { percent, host: Some(host), limit } => {
             hive_hosts::find(&host)?;
+            let known = |limit: &String| {
+                let (count, unit) = limit.split_once(' ').unwrap_or_default();
+                count.parse::<u32>().is_ok() && ["minutes", "hours", "days"].contains(&unit)
+            };
+            if limit.as_ref().is_some_and(|limit| !known(limit)) {
+                return Err("name the limit as `hive usage` shows it, such as \"7 days\"".into());
+            }
             let levels = settings.usage.hosts.entry(host).or_default();
             levels.insert(limit.unwrap_or_default(), percent);
         }
@@ -322,7 +329,11 @@ fn settings(command: Settings) -> Result<(), String> {
             if !folder.is_absolute() || !folder.is_dir() || folder.starts_with(&home) {
                 return Err("name an existing folder with its full path, outside ~/.hive".into());
             }
-            println!("New backups go there. The old ones stay where they are.");
+            println!(
+                "New backups go there. The old ones stay where they are. They hold the \
+                 confidential facts too, so whoever can open that place can read them. `hive \
+                 settings backup-confidential false` leaves those out."
+            );
             settings.backup_place = Some(folder);
         }
         Settings::BackupConfidential { included } => {
@@ -374,6 +385,12 @@ fn hive_home() -> Result<PathBuf, String> {
 
 fn home() -> Result<PathBuf, String> {
     env::home_dir().ok_or_else(|| "cannot find your home folder".to_owned())
+}
+
+/// The user's present day. Just after midnight it is another one than in London.
+fn today() -> String {
+    let offset = i64::from(chrono::Local::now().offset().local_minus_utc());
+    hive_knowledge::today(now().saturating_add_signed(offset))
 }
 
 fn now() -> u64 {

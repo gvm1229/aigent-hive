@@ -15,7 +15,8 @@ pub(crate) fn note(
     fs::create_dir_all(file.parent().unwrap_or(file)).map_err(at)?;
     let because = because.map(|because| format!("\nReason: {because}\n")).unwrap_or_default();
     // A line of the text that looks like a head would split the entry.
-    let text = text.replace("\n## ", "\n ## ");
+    let text = format!("\n{text}").replace("\n## ", "\n ## ");
+    let text = text.trim_start_matches('\n');
     let entry = format!("## {key} {day} {what}\n{because}\n{text}\n\n");
     let mut file_ = OpenOptions::new().create(true).append(true).open(file).map_err(at)?;
     file_.write_all(entry.as_bytes()).map_err(at)

@@ -43,12 +43,12 @@ pub fn convert(computer: &Computer, projects: &str) -> Result<Option<Converted>,
         let everywhere = id == "user-root";
         let names = match places.get(&id) {
             Some(path) => names(path),
-            None => vec![id.chars().take(24).collect()],
+            None => vec![id.clone()],
         };
         let store = Knowledge::new(&computer.hive, names);
         let mut used: BTreeMap<String, usize> = BTreeMap::new();
         for file in facts(&folder)? {
-            let text = files::read(&file)?;
+            let text = files::read(&file)?.replace("\r\n", "\n");
             let Some(mut fact) = parse(&text) else {
                 done.retired += 1;
                 continue;
@@ -68,7 +68,7 @@ pub fn convert(computer: &Computer, projects: &str) -> Result<Option<Converted>,
             done.kept += 1;
             done.confidential += usize::from(fact.confidential);
             if !everywhere && !places.contains_key(&id) {
-                *done.homeless.entry(id.chars().take(24).collect()).or_default() += 1;
+                *done.homeless.entry(id.clone()).or_default() += 1;
             }
         }
     }
@@ -122,6 +122,12 @@ fn parse(text: &str) -> Option<Fact> {
     if gone || body.trim().is_empty() {
         return None;
     }
+    // A key needs three letters or digits, and some old ones have none that fit.
+    let key = if key.chars().filter(char::is_ascii_alphanumeric).count() < 3 {
+        format!("old-fact-{key}")
+    } else {
+        key
+    };
     let others = head.lines().skip_while(|line| line.trim() != "aliases:").skip(1);
     let others = others.map_while(|line| line.trim_start().strip_prefix("- ")).map(plain);
     let subject = value("subject:").map(|subject| subject.replace(['/', '-'], " "));

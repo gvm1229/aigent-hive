@@ -106,7 +106,7 @@ pub fn outside_a_project(folder: &Path) -> Result<Option<String>, String> {
 }
 
 fn workspace(home: &Path) -> String {
-    let today = hive_knowledge::today(crate::now());
+    let today = crate::today();
     let place = home.join("hive-workspace").join(format!("{today}-SUBJECT"));
     format!("Put files you make for the user into {}, unless they name a place.", place.display())
 }

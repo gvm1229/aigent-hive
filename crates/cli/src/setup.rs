@@ -130,7 +130,11 @@ pub fn convert(projects: Option<&Path>) -> Result<(), String> {
     println!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
     println!("Left out {} that no longer held.", done.retired);
     if !done.secret.is_empty() {
-        println!("Left out because they look like a password or key: {}", done.secret.join(", "));
+        println!(
+            "Left out because they look like a password or key: {}. They are still in the backup, \
+             so change those passwords or delete the files there.",
+            done.secret.join(", ")
+        );
     }
     for (project, count) in &done.homeless {
         println!("{count} facts belong to a project that is not known here, kept as {project}.");

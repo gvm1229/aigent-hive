@@ -16,6 +16,7 @@ hive-hosts = { path = "crates/hosts" }
 hive-knowledge = { path = "crates/knowledge" }
 hive-setup = { path = "crates/setup" }
 hive-usage = { path = "crates/usage" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }

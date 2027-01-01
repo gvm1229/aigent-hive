@@ -48,8 +48,14 @@ impl Seen {
     }
 
     pub fn write(&mut self) -> Result<(), String> {
-        let extra = self.lines.len().saturating_sub(KEPT);
-        self.lines.drain(..extra);
+        let mut extra = self.lines.len().saturating_sub(KEPT);
+        // Which host a session runs in, and where its commits began, is needed to the end.
+        self.lines.retain(|line| {
+            let lasting = [" host ", " head "].iter().any(|mark| line.contains(mark));
+            let goes = extra > 0 && !lasting;
+            extra -= usize::from(goes);
+            !goes
+        });
         let at = |error: io::Error| format!("{}: {error}", self.file.display());
         fs::create_dir_all(self.file.parent().unwrap_or(&self.file)).map_err(at)?;
         // Two sessions may write at once. Then something is said twice, which does no harm.
