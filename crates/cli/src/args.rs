@@ -343,7 +343,7 @@ pub enum Settings {
     Slots {
         slots: u8,
         /// Only for so many hours. Then the usual number holds again
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..))]
         hours: Option<u8>,
     },
     /// Say how much agents do before they come back: hand-over, together or short

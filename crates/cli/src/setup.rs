@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
+use hive_core::Settings;
 use hive_setup::{Computer, Finding, Import};
 
 use crate::{hive_home, home, now, say};
@@ -72,6 +73,9 @@ pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
         Backup::Restore { copy, path } => {
             let (changed, before) = hive_setup::restore(&computer, &copy, path.as_deref())?;
             say!("{changed} files changed.");
+            if path.is_none() && !Settings::read(&computer.hive)?.backup_confidential {
+                say!("Confidential facts were left as they are, because backups do not hold them.");
+            }
             if let Some(before) = before {
                 say!("The state from just before is in {}.", before.display());
             }

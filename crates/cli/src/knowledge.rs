@@ -215,17 +215,9 @@ fn check(store: &Knowledge, today: &str) -> Result<(), String> {
 
 fn connect(folder: &Path) -> Result<(), String> {
     let home = hive_home()?;
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err("name an existing folder with its full path".to_owned());
-    }
-    if folder.starts_with(&home) || home.starts_with(folder) {
-        return Err("that folder holds Hive's own data".to_owned());
-    }
     let mut settings = Settings::read(&home)?;
-    if !settings.knowledge_folders.iter().any(|one| one == folder) {
-        settings.knowledge_folders.push(folder.to_owned());
-        settings.write(&home)?;
-    }
+    settings.connect(folder, &home)?;
+    settings.write(&home)?;
     println!(
         "Searches now look into it too. Hive never changes, copies or syncs it. What a search \
          finds there goes to the app that asked. `hive knowledge disconnect` undoes this."

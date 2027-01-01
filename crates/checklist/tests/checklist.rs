@@ -35,11 +35,15 @@ fn a_question_may_have_options_or_a_field() {
     let file = folder.path().join("setup.json");
     let list = r#"{"schema": 1, "title": "Setup", "groups": [{"title": "All", "items": [
         {"id": "tone", "title": "Tone", "options": [{"value": "short", "title": "Short"}]},
-        {"id": "level", "title": "Level", "input": "number", "suggest_value": "80"}
+        {"id": "level", "title": "Level", "input": "number", "max": 100, "suggest_value": "80"}
     ]}]}"#;
     fs::write(&file, list).unwrap();
+    // An earlier answer that no longer fits starts again as postponed.
+    let old = r#"{"schema": 1, "finished": false, "answers": {"level": {"choice": "yes", "value": "500"}}}"#;
+    fs::write(folder.path().join("setup.answers.json"), old).unwrap();
     let list = Checklist::read(&file).unwrap();
     let sheet = Sheet::open(&list, &file).unwrap();
+    assert_eq!(sheet.count(Choice::Postponed), 2);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let host = address.to_string();
@@ -54,6 +58,8 @@ fn a_question_may_have_options_or_a_field() {
         r#"{"id": "tone", "choice": "yes", "value": "loud"}"#,
         r#"{"id": "tone", "choice": "yes"}"#,
         r#"{"id": "level", "choice": "yes", "value": "many"}"#,
+        r#"{"id": "level", "choice": "yes", "value": "101"}"#,
+        r#"{"id": "level", "choice": "no", "value": "70"}"#,
     ] {
         assert!(!click(wrong), "{wrong}");
     }

@@ -6,6 +6,7 @@ gaps = [
   "Hive cannot read usage here yet.",
   "Hive cannot show its own errors at a stop or before a command.",
   "Hive cannot show notices here. It asks the agent to show them.",
+  "Hive cannot remind the agent of your instructions when it is about to ask you something.",
   "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 
@@ -35,6 +36,8 @@ reply = '{"injectSteps":[{"systemMessage":{"systemMessage":"$TEXT"}}]}'
 
 [tool]
 name = "/toolCall/name"
+question = "/toolCall/args"
+command_folder = "/toolCall/args/Cwd"
 command = "/toolCall/args/CommandLine"
 paths = ["/toolCall/args/Path"]
 

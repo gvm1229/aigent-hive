@@ -48,14 +48,23 @@ impl Seen {
     }
 
     pub fn write(&mut self) -> Result<(), String> {
+        // The sessions that were busy least lately go first, and go whole.
         let mut extra = self.lines.len().saturating_sub(KEPT);
-        // Which host a session runs in, and where its commits began, is needed to the end.
-        self.lines.retain(|line| {
-            let lasting = [" host ", " head "].iter().any(|mark| line.contains(mark));
-            let goes = extra > 0 && !lasting;
-            extra -= usize::from(goes);
-            !goes
-        });
+        let mut sizes: Vec<(String, usize)> = Vec::new();
+        for line in self.lines.iter().rev() {
+            let session = line.split(' ').next().unwrap_or_default();
+            match sizes.iter_mut().find(|(name, _)| name == session) {
+                Some((_, size)) => *size += 1,
+                None => sizes.push((session.to_owned(), 1)),
+            }
+        }
+        // The last one written stays whole, however much it saw.
+        for (session, size) in sizes.iter().skip(1).rev() {
+            if extra > 0 {
+                self.lines.retain(|line| line.split(' ').next() != Some(session));
+                extra = extra.saturating_sub(*size);
+            }
+        }
         let at = |error: io::Error| format!("{}: {error}", self.file.display());
         fs::create_dir_all(self.file.parent().unwrap_or(&self.file)).map_err(at)?;
         // Two sessions may write at once. Then something is said twice, which does no harm.

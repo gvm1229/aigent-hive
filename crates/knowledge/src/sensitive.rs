@@ -8,7 +8,8 @@ pub enum Sensitive {
 }
 
 /// How keys of well-known services start, and how many letters and digits follow at least.
-const KEYS: [(&str, usize); 20] = [
+const KEYS: [(&str, usize); 21] = [
+    ("eyJ", 9),
     ("sk-ant-", 20),
     ("sk-proj-", 20),
     ("sk-", 32),
@@ -59,17 +60,23 @@ fn has_key(text: &str, start: &str, least: usize) -> bool {
         let rest = text[at + start.len()..].chars();
         let rest: String =
             rest.take_while(|c| c.is_ascii_alphanumeric() || "-_".contains(*c)).collect();
-        // Words joined by dashes have no digits, and a key has.
-        alone && rest.len() >= least && rest.contains(|c: char| c.is_ascii_digit())
+        // Words joined by dashes have no digits, and a key that starts like a word has.
+        let word = start.ends_with('-') || start.ends_with('_');
+        alone && rest.len() >= least && (!word || rest.contains(|c: char| c.is_ascii_digit()))
     })
 }
 
 /// `user:password@host`, as the part of an address after its protocol.
 fn signs_in(rest: &str) -> bool {
-    let host_end = rest.find(|c: char| c.is_whitespace() || "/\"'`".contains(c));
-    let host = &rest[..host_end.unwrap_or(rest.len())];
-    let Some((account, _)) = host.rsplit_once('@') else { return false };
-    account.split_once(':').is_some_and(|(_, password)| !password.is_empty())
+    let end = rest.find(|c: char| c.is_whitespace() || "\"'`".contains(c));
+    let Some((account, _)) = rest[..end.unwrap_or(rest.len())].rsplit_once('@') else {
+        return false;
+    };
+    account.split_once(':').is_some_and(|(name, password)| {
+        // `localhost:8080/a@b` has a port and a path there.
+        let port = password.split('/').next().is_some_and(|p| p.parse::<u16>().is_ok());
+        !name.contains('/') && !password.is_empty() && !(port && password.contains('/'))
+    })
 }
 
 fn is_email(word: &str) -> bool {

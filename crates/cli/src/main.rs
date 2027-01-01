@@ -48,7 +48,22 @@ fn main() -> ExitCode {
         }
         error.exit()
     });
-    match run(command) {
+    let quiet = matches!(
+        command,
+        Command::Install | Command::Uninstall | Command::Doctor | Command::Hook { .. }
+    );
+    let done = run(command);
+    // A person at a terminal has no session that would tell them.
+    if !quiet
+        && io::stderr().is_terminal()
+        && let Ok(hosts) = setup::unhooked()
+        && !hosts.is_empty()
+    {
+        let text =
+            format!("note: Hive does not work in {} yet; run `hive install`", hosts.join(", "));
+        eprintln!("{}", local(&text, &io::stderr()));
+    }
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{}", local(&format!("hive: {message}"), &io::stderr()));
@@ -70,9 +85,15 @@ fn language(out: &impl IsTerminal) -> Language {
         _ if !out.is_terminal() => Language::En,
         _ => {
             let settings = hive_home().and_then(|home| hive_core::Settings::read(&home));
-            settings.ok().and_then(|settings| settings.language).unwrap_or(Language::En)
+            settings.ok().and_then(|settings| settings.language).unwrap_or_else(system_language)
         }
     }
+}
+
+/// The language of this computer, for a user who has not chosen one.
+fn system_language() -> Language {
+    let korean = sys_locale::get_locale().is_some_and(|name| name.starts_with("ko"));
+    if korean { Language::Ko } else { Language::En }
 }
 
 fn notice(role: &str, ran: &str, why: &str, result: &str) -> Result<(), String> {
@@ -96,7 +117,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Model(command) => model(command),
         Command::Knowledge(command) => knowledge::run(command),
         Command::Setup { language, terminal } => questions::run(language.map(chosen), terminal),
-        Command::Protect(command) => guard::protect(&here()?, command),
+        Command::Protect(command) => guard::protect(command),
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => usage::show(),
@@ -355,13 +376,13 @@ fn settings(command: Settings) -> Result<(), String> {
                 WorkStyleName::Short => WorkStyle::Short,
             });
         }
-        Settings::Slots { slots: 0, .. } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots, hours: Some(hours) } => {
+            // Checked like the usual number, which stays.
+            settings.clone().set_slots(slots.into())?;
             settings.more_slots = Some((slots.into(), now() + u64::from(hours) * 3600));
         }
         Settings::Slots { slots, hours: None } => {
-            settings.slots = slots.into();
-            settings.more_slots = None;
+            settings.set_slots(slots.into())?;
         }
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
         Settings::UsageNotice { percent, host: Some(host), limit } => {
@@ -382,15 +403,12 @@ fn settings(command: Settings) -> Result<(), String> {
             settings.backup_place = None;
         }
         Settings::BackupPlace { folder } => {
-            if !folder.is_absolute() || !folder.is_dir() || folder.starts_with(&home) {
-                return Err("name an existing folder with its full path, outside ~/.hive".into());
-            }
+            settings.set_backup_place(&folder, &home)?;
             say!(
                 "New backups go there. The old ones stay where they are. They hold the \
                  confidential facts too, so whoever can open that place can read them. `hive \
                  settings backup-confidential false` leaves those out."
             );
-            settings.backup_place = Some(folder);
         }
         Settings::BackupConfidential { included } => {
             settings.backup_confidential = included;

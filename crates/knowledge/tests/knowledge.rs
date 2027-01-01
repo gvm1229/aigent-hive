@@ -108,6 +108,9 @@ fn common_shapes_of_personal_data_and_keys_are_found_and_others_are_not() {
     }
     let key = "a1B2".repeat(10);
     for text in [
+        "AKIAABCDEFGHIJKLMNOP".to_owned(),
+        format!("eyJhbGciOiJ9.{key}"),
+        "postgres://admin:s3cr/et@host/db".to_owned(),
         format!("token:ghp_{key}"),
         format!("https://x-access-token:{key}@github.com/me/app"),
         "postgres://admin:hunter2@db.local/app".to_owned(),
@@ -119,6 +122,7 @@ fn common_shapes_of_personal_data_and_keys_are_found_and_others_are_not() {
     for text in [
         "Version 0.17.0-test.41 of 2027-01-02",
         "git@github.com:me/app.git",
+        "http://localhost:8080/a@b",
         "Use 1200 by 800 pixels",
         "ports 3000 3001 3002 3003",
         "the years 2024 2025 2026 2027",
@@ -321,7 +325,10 @@ fn a_change_keeps_what_it_does_not_mention() {
     assert!(store.add(new("commit-language", "English."), DAY).unwrap().everywhere);
     let fact = store.facts(DAY).unwrap().remove(0);
     assert_eq!(fact.text, "English.");
-    assert_eq!((fact.names.len(), fact.from.is_some(), fact.confidential), (1, true, true));
+    assert_eq!((fact.names.len(), fact.from, fact.confidential), (1, None, true), "an old source");
+    store.add(New { not_personal: true, ..new("commit-language", "Both.") }, DAY).unwrap();
+    let forged = store.remove("commit-language", Some("x\n## other 2027 removed"), DAY);
+    assert!(forged.is_err());
     assert!(home.path().join("private/global/commit-language.md").is_file());
 }
 

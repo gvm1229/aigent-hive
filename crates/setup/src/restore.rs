@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use hive_core::Settings;
+
 use crate::backup::{KEPT, backup_except, copies, list, parent};
 use crate::{Computer, files};
 
@@ -51,8 +53,13 @@ pub fn restore(
             let hive = computer.hive.strip_prefix(&computer.home);
             let hive = hive.map_err(|_| "HIVE_HOME is outside your home; name a path")?;
             // What the copy leaves out, such as confidential facts, is not old. It is untouched.
-            let held = KEPT.iter().map(|name| hive.join(name));
-            held.filter(|path| copy.join(path).exists()).collect()
+            // Nor are confidential facts when no copy of the present ones would be made.
+            let settings = Settings::read(&computer.hive).unwrap_or_default();
+            KEPT.iter()
+                .filter(|name| settings.backup_confidential || **name != "private")
+                .map(|name| hive.join(name))
+                .filter(|path| copy.join(path).exists())
+                .collect()
         }
     };
     let before = backup_except(computer, Some(&copy))?;

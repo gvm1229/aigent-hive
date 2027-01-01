@@ -1,6 +1,7 @@
 name = "claude"
 title = "Claude Code"
 notice = '{"systemMessage":"$TEXT"}'
+credit_off = '''set `attribution` to {"commit": "", "pr": ""} in ~/.claude/settings.json'''
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
   "Usage is only known from terminal sessions, through the status line.",
@@ -49,6 +50,7 @@ reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalCo
 
 [tool]
 name = "/tool_name"
+question = "/tool_input"
 command = "/tool_input/command"
 paths = ["/tool_input/file_path", "/tool_input/notebook_path"]
 

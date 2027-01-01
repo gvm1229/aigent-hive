@@ -45,6 +45,8 @@ pub struct Host {
     /// What this host cannot do, in words for the user.
     pub gaps: Vec<String>,
     pub(crate) config: Config,
+    /// How this host is kept from crediting itself in commits, in words for the agent.
+    pub credit_off: Option<String>,
     /// What this host remembers by itself, where that can be turned off.
     pub memory: Option<Memory>,
     /// The JSON that shows text to the user and not to the agent, where the host has one.
@@ -139,6 +141,10 @@ pub(crate) struct ToolInput {
     /// JSON pointers to the tool's name, to a shell command, and to the file that is edited.
     name: String,
     command: String,
+    /// Where the command runs, if that may be another folder than the session's.
+    command_folder: Option<String>,
+    /// What the user is asked.
+    question: String,
     #[serde(default)]
     paths: Vec<String>,
     /// A pointer to a patch that names its files itself.
@@ -160,8 +166,8 @@ pub(crate) enum Group {
 /// What an agent is about to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Tool {
-    /// Run this shell command.
-    Shell(String),
+    /// Run this shell command, in this folder if it is not the session's.
+    Shell(String, Option<PathBuf>),
     /// Change these files. True for one that is deleted.
     Edit(Vec<(PathBuf, bool)>),
     /// Start a helper.
@@ -307,15 +313,34 @@ impl Host {
         let group = self.tool.groups.iter().find(|(_, names)| names.iter().any(fits));
         Ok(match group {
             None => None,
-            Some((Group::Shell, _)) => Some(Tool::Shell(text(&self.tool.command)?.to_owned())),
+            Some((Group::Shell, _)) => {
+                let at = self.tool.command_folder.as_deref();
+                let folder = at.and_then(|at| text(at).ok()).map(PathBuf::from);
+                // One host may send the words of a command one by one.
+                let words = input.pointer(&self.tool.command).and_then(Value::as_array);
+                let words = words.map(|words| {
+                    let word = |word: &Value| word.as_str().map(|word| format!("\"{word}\""));
+                    words.iter().filter_map(word).collect::<Vec<_>>().join(" ")
+                });
+                let command =
+                    words.map_or_else(|| text(&self.tool.command).map(str::to_owned), Ok)?;
+                Some(Tool::Shell(command, folder))
+            }
             Some((Group::Preview, _)) => Some(Tool::Preview),
             Some((Group::Spawn, _)) => Some(Tool::Spawn),
-            Some((Group::Ask, _)) => Some(Tool::Ask(input.to_string())),
+            Some((Group::Ask, _)) => {
+                Some(Tool::Ask(input.pointer(&self.tool.question).unwrap_or(input).to_string()))
+            }
             Some((Group::Edit, _)) => Some(Tool::Edit(match &self.tool.patch {
                 Some(patch) => patched(text(patch)?),
                 None => {
                     let paths = self.tool.paths.iter().filter_map(|at| text(at).ok());
-                    paths.map(|path| (path.into(), false)).collect()
+                    let paths: Vec<(PathBuf, bool)> =
+                        paths.map(|path| (path.into(), false)).collect();
+                    if paths.is_empty() {
+                        return Err(format!("{} did not say which file it edits", self.title));
+                    }
+                    paths
                 }
             })),
         })
@@ -375,13 +400,23 @@ impl Host {
 
 /// The files that a patch in Codex's format touches.
 fn patched(patch: &str) -> Vec<(PathBuf, bool)> {
-    let file = |line: &str| {
-        let rest = line.strip_prefix("*** ")?;
-        let (what, path) = rest.split_once(": ")?;
-        let known = ["Update File", "Add File", "Delete File", "Move to"].contains(&what);
-        known.then(|| (path.trim().into(), what == "Delete File"))
-    };
-    patch.lines().filter_map(file).collect()
+    let mut files: Vec<(PathBuf, bool)> = Vec::new();
+    for line in patch.lines() {
+        let Some((what, path)) = line.strip_prefix("*** ").and_then(|rest| rest.split_once(": "))
+        else {
+            continue;
+        };
+        // A file that moves is gone from its old place.
+        if what == "Move to"
+            && let Some(last) = files.last_mut()
+        {
+            last.1 = true;
+        }
+        if ["Update File", "Add File", "Delete File", "Move to"].contains(&what) {
+            files.push((path.trim().into(), what == "Delete File"));
+        }
+    }
+    files
 }
 
 /// Parses a JSON template and replaces whole string values.

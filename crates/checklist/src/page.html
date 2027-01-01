@@ -10,6 +10,7 @@
   --page: light-dark(#f6f6f4, #161716);
   --card: light-dark(#fff, #1f211f);
   --line: light-dark(#dcdcd6, #373a37);
+  --edge: light-dark(#858a84, #7d837c);
   --text: light-dark(#1d1f1d, #ebede9);
   --soft: light-dark(#5d625d, #a5aba4);
   --yes: light-dark(#17693c, #7fd3a0);
@@ -17,6 +18,7 @@
   --on: light-dark(#fff, #161716);
 }
 * { box-sizing: border-box; }
+html { scroll-padding: 76px 0 16px; }
 body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.55 system-ui, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
 main, .bar { max-width: 860px; margin: 0 auto; padding: 0 20px; }
 main { padding-bottom: 120px; }
@@ -35,7 +37,7 @@ article { background: var(--card); border: 1px solid var(--line); border-radius:
 .detail, .why { margin: 4px 0 0; font-size: .94rem; }
 .why b { color: var(--text); font-weight: 600; }
 .choice { display: flex; gap: 8px; align-items: start; }
-button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; min-height: 42px; cursor: pointer; white-space: nowrap; }
+button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 16px; min-height: 42px; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--soft); }
 :focus-visible { outline: 3px solid light-dark(#3b6fd4, #8fb2f5); outline-offset: 2px; }
 button[aria-pressed=true] { color: var(--on); font-weight: 600; }
@@ -45,9 +47,11 @@ button.no[aria-pressed=true] { background: var(--no); border-color: var(--no); }
 article.wide .choice { grid-column: 1 / -1; flex-wrap: wrap; }
 button.option { white-space: normal; text-align: start; }
 button.option[aria-pressed=true] { background: var(--yes); border-color: var(--yes); }
-input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 42px; width: 8em; }
+input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; min-height: 42px; width: 8em; }
 input::placeholder { color: var(--soft); opacity: 1; }
-textarea { grid-column: 1 / -1; width: 100%; font: inherit; font-size: .94rem; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 42px; field-sizing: content; resize: vertical; }
+textarea { grid-column: 1 / -1; width: 100%; font: inherit; font-size: .94rem; color: inherit; background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; min-height: 42px; field-sizing: content; resize: vertical; }
+[aria-invalid=true] { border-color: var(--no); }
+.wrong { flex-basis: 100%; margin: 0; color: var(--no); font-size: .94rem; }
 textarea::placeholder { color: var(--soft); opacity: 1; }
 #finish { background: var(--text); color: var(--page); border-color: var(--text); font-weight: 600; }
 footer { margin-top: 36px; }
@@ -67,7 +71,7 @@ footer { margin-top: 36px; }
   <p class="intro" id="intro"></p>
   <div id="groups"></div>
   <footer>
-    <p class="intro" id="rule"></p>
+    <p class="intro" id="rule" role="status" tabindex="-1"></p>
     <button id="finish"></button>
     <p id="file"></p>
   </footer>
@@ -77,12 +81,14 @@ footer { margin-top: 36px; }
 const words = {
   en: { yes: "Yes", no: "No", note: "Reason (optional)", saved: "Saved", saving: "Saving…",
     lost: "Not saved: Hive stopped. Ask your agent to open this checklist again and repeat your last change there.",
-    count: (a, t) => `${a} of ${t} answered`, left: "Show unanswered only", suggest: "Suggested",
+    count: (a, t) => `${a} of ${t} answered`, left: "Show unanswered only", suggest: "Suggested", take: "Use this",
+    wrong: (max) => max ? `Write a number from 1 to ${max}.` : "Write a number from 1.",
     rule: "Questions you leave open count as postponed, not as yes or no. To get your agent's opinion first, write a note and choose nothing. Press a chosen button again to clear it.",
     finish: "Finish", ended: "Finished. Your agent can read the answers now. You can close this page.", file: "Saved in" },
   ko: { yes: "예", no: "아니요", note: "이유 (선택)", saved: "저장됨", saving: "저장 중…",
     lost: "저장되지 않음: Hive가 멈췄습니다. 에이전트에게 체크리스트를 다시 열어 달라고 한 뒤, 마지막으로 바꾼 것만 다시 입력하세요.",
-    count: (a, t) => `${t}개 중 ${a}개 답함`, left: "답하지 않은 것만 보기", suggest: "추천",
+    count: (a, t) => `${t}개 중 ${a}개 답함`, left: "답하지 않은 것만 보기", suggest: "추천", take: "이대로 넣기",
+    wrong: (max) => max ? `1부터 ${max} 사이의 숫자를 적으세요.` : "1 이상의 숫자를 적으세요.",
     rule: "답하지 않은 항목은 예나 아니요가 아니라 보류로 처리됩니다. 에이전트의 의견을 먼저 듣고 싶으면 아무것도 고르지 말고 이유 칸에 적으세요. 고른 버튼을 다시 누르면 선택이 취소됩니다.",
     finish: "답변 끝내기", ended: "끝났습니다. 에이전트가 답변을 읽을 수 있습니다. 이 페이지는 닫아도 됩니다.", file: "저장 위치" },
 };
@@ -143,14 +149,16 @@ function filter() {
   for (const section of document.querySelectorAll("section")) section.hidden = !section.querySelector("article:not([hidden])");
 }
 
+let cards = 0;
 function card(item, label) {
+  const name = `q${++cards}`;
   const box = make("article");
   box.dataset.id = item.id;
   const text = make("div");
   const title = make("h3", "", item.title);
-  title.id = `t-${item.id}`;
+  title.id = `${name}-title`;
   text.append(title);
-  if (item.detail) text.append(make("p", "detail", item.detail));
+  if (item.detail) text.append(Object.assign(make("p", "detail", item.detail), { id: `${name}-detail` }));
   const suggested = item.suggest_value === null ? label[item.suggest]
     : item.options.find((option) => option.value === item.suggest_value)?.title ?? item.suggest_value;
   if (suggested) {
@@ -173,18 +181,30 @@ function card(item, label) {
     button.setAttribute("aria-pressed", String(answers[item.id].value === option.value));
     return [button, option.value];
   });
+  const wrong = Object.assign(make("p", "wrong", say.wrong(item.max)), { id: `${name}-wrong`, hidden: true });
   const field = item.input && make(item.input === "number" ? "input" : "textarea", "field");
   if (field) {
-    if (item.input === "number") Object.assign(field, { type: "number", min: 1, inputMode: "numeric" });
+    if (item.input === "number") Object.assign(field, { type: "number", min: 1, max: item.max ?? "", inputMode: "numeric" });
     else field.rows = 1;
     field.value = answers[item.id].value ?? "";
     field.setAttribute("aria-labelledby", title.id);
+    field.setAttribute("aria-describedby", `${name}-detail ${name}-wrong`);
     field.oninput = () => {
       const typed = field.value.trim();
-      const value = item.input === "number" && !/^\d{1,9}$/.test(typed) ? "" : typed;
+      const fits = item.input !== "number" || (/^\d{1,9}$/.test(typed) && +typed >= 1 && +typed <= (item.max ?? 1e9));
+      const bad = !fits && (typed !== "" || field.validity.badInput);
+      const value = fits ? typed : "";
+      wrong.hidden = !bad;
+      field.setAttribute("aria-invalid", String(bad));
       change(item.id, value ? { choice: "yes", value } : { choice: "postponed", value: null });
       count();
     };
+  }
+  if (field && suggested) {
+    const take = make("button", "take", say.take);
+    take.setAttribute("aria-describedby", title.id);
+    take.onclick = () => { field.value = suggested; field.oninput(); };
+    options.push([take]);
   }
   const plain = !field && !options.length;
   const buttons = (plain ? ["yes", "no"] : []).map((value) => {
@@ -197,7 +217,7 @@ function card(item, label) {
     return button;
   });
   const show = () => buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.classList.contains(answers[item.id].choice))));
-  choice.append(...buttons, ...options.map(([button]) => button), ...(field ? [field] : []));
+  choice.append(...buttons, ...options.map(([button]) => button), ...(field ? [field, wrong] : []));
   if (!plain) box.classList.add("wide");
   const note = make("textarea");
   note.rows = 1;
@@ -220,8 +240,8 @@ async function start() {
   document.title = $("title").textContent = list.title;
   $("intro").textContent = list.intro;
   document.body.dataset.notes = String(list.notes);
-  $("rule").textContent = list.notes ? say.rule : "";
-  $("finish").textContent = say.finish;
+  $("rule").textContent = list.rule ?? say.rule;
+  $("finish").textContent = list.finish ?? say.finish;
   $("filter").textContent = say.left;
   $("file").textContent = `${say.file}: ${data.file}`;
   for (const group of list.groups) {
@@ -237,11 +257,13 @@ async function start() {
     filter();
   };
   $("finish").onclick = async () => {
-    if (waiting.size) return;
+    if (document.querySelector("[aria-invalid=true]")) return document.querySelector("[aria-invalid=true]").focus();
+    while (waiting.size) await new Promise((next) => setTimeout(next, 100));
     try { await post("finish", {}); } catch { return state(say.lost, true); }
     ended = true;
     document.querySelectorAll("button, textarea, input").forEach((part) => { part.disabled = true; });
-    $("rule").textContent = say.ended;
+    $("rule").textContent = list.ended ?? say.ended;
+    $("rule").focus();
     state(say.saved);
   };
 }

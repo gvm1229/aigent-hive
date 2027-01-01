@@ -140,6 +140,17 @@ impl Usage {
     }
 }
 
+fn outside(folder: &Path, home: &Path) -> Result<(), String> {
+    let why = if !folder.is_absolute() || !folder.is_dir() {
+        "is not the full path of a folder"
+    } else if folder.starts_with(home) {
+        "holds Hive's own data"
+    } else {
+        return Ok(());
+    };
+    Err(format!("{}: {why}", folder.display()))
+}
+
 fn yes() -> bool {
     true
 }
@@ -184,6 +195,34 @@ impl Settings {
         self.more_slots.filter(|(_, until)| now < *until).map_or(self.slots, |(more, _)| more)
     }
 
+    /// Sets the usual number of workers. A raised number for some hours ends with it.
+    pub fn set_slots(&mut self, slots: usize) -> Result<(), String> {
+        if !(1..=100).contains(&slots) {
+            return Err(format!("{slots} is no number of workers between 1 and 100"));
+        }
+        self.slots = slots;
+        self.more_slots = None;
+        Ok(())
+    }
+
+    /// Lets searches look into a folder of the user's own. `home` is Hive's own folder.
+    pub fn connect(&mut self, folder: &Path, home: &Path) -> Result<(), String> {
+        outside(folder, home)?;
+        if home.starts_with(folder) {
+            return Err(format!("{}: Hive's own data is in that folder", folder.display()));
+        }
+        if !self.knowledge_folders.iter().any(|one| one == folder) {
+            self.knowledge_folders.push(folder.to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn set_backup_place(&mut self, folder: &Path, home: &Path) -> Result<(), String> {
+        outside(folder, home)?;
+        self.backup_place = Some(folder.to_owned());
+        Ok(())
+    }
+
     pub fn path(home: &Path) -> PathBuf {
         home.join("settings.toml")
     }
@@ -218,7 +257,7 @@ impl Settings {
         let at = |error: io::Error| format!("{}: {error}", path.display());
         fs::create_dir_all(home).map_err(at)?;
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
-        let next = home.join("settings.toml.next");
+        let next = home.join(format!("settings.toml.{}.next", std::process::id()));
         fs::write(&next, text).map_err(at)?;
         fs::rename(&next, &path).map_err(at)
     }

@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use hive_guard::Protected;
-
 use crate::{Commitment, Question, Work};
 
 /// Everything Hive stores for one project. What follows from it is computed on read.
@@ -16,9 +14,6 @@ pub struct State {
     /// Where the work stands, for whoever goes on with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
-    /// Files that no agent may change.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub protected: Vec<Protected>,
 }
 
 /// A short text that the next one replaces.

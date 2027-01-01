@@ -59,6 +59,7 @@ reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalCo
 
 [tool]
 name = "/tool_name"
+question = "/tool_input"
 command = "/tool_input/command"
 patch = "/tool_input/command"
 

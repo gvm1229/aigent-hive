@@ -442,8 +442,52 @@ fn a_protected_file_is_refused_noticed_and_brought_back() {
     assert_eq!(computer.call("claude", "stop", false), "", "once is enough");
     computer.ok(&["protect", "restore", "orders.db"], "");
     assert_eq!(fs::read_to_string(&file).unwrap(), "orders");
+    fs::write(&file, "broken again").unwrap();
+    assert!(computer.call("claude", "stop", false).contains("orders.db changed"));
+    computer.ok(&["protect", "restore", "orders.db"], "");
     computer.ok(&["protect", "remove", "orders.db"], "");
     assert!(!refused(before(&computer, "Write", &json!({"file_path": path}))));
+}
+
+#[test]
+fn protection_holds_from_every_project_and_for_the_files_of_hive_and_the_hosts() {
+    let computer = Computer::new();
+    let (home, other) = (computer.home.path(), Computer::new());
+    let file = other.project.path().join("config.yml");
+    fs::write(&file, "a: 1").unwrap();
+    let path = file.to_str().unwrap();
+    computer.ok(&["protect", "add", path], "");
+    computer.ok(&["settings", "slots", "2"], "");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+    assert!(refused(before(&computer, "Edit", &json!({"file_path": path}))));
+    let settings = home.join(".hive/settings.toml");
+    assert!(refused(before(&computer, "Edit", &json!({"file_path": settings}))));
+    let hooks = home.join(".claude/settings.json");
+    assert!(!refused(before(&computer, "Edit", &json!({"file_path": hooks}))));
+    for command in [
+        format!("echo x > '{path}'"),
+        format!("rm -rf '{}'", other.project.path().display()),
+        format!("rm '{}'", hooks.display()),
+        "rm -rf ~/.hive/local".to_owned(),
+    ] {
+        assert!(refused(before(&computer, "Bash", &json!({"command": command}))), "{command}");
+    }
+    let lifts = before(&computer, "Bash", &json!({"command": "hive protect remove config.yml"}));
+    assert!(lifts.unwrap().to_string().contains("This lifts something"));
+}
+
+#[test]
+fn only_the_question_is_compared_with_the_instructions() {
+    let computer = Computer::new();
+    let folder = computer.project.path().file_name().unwrap().to_str().unwrap().to_owned();
+    let rule = format!("Keep {folder} and claude tidy, use blue buttons everywhere");
+    computer.ok(&["commitment", "add", &rule], "");
+    let ask = |question: &str| {
+        before(&computer, "AskUserQuestion", &json!({"questions": [{"question": question}]}))
+    };
+    assert!(ask("Shall I go home?").is_none());
+    assert!(ask("Which colour: blue buttons or red?").unwrap().to_string().contains("c1"));
 }
 
 #[test]
@@ -667,4 +711,38 @@ fn the_user_sees_which_part_of_hive_did_something_and_why() {
     computer.ok(&["settings", "notices", "false"], "");
     assert!(!ask("claude", "s9").contains("systemMessage"));
     assert!(computer.ok(&block, "").contains("turned notices off"));
+}
+
+#[test]
+fn setup_leaves_out_what_does_not_fit_and_keeps_what_changed_meanwhile() {
+    let computer = Computer::new();
+    let own = computer.home.path().join(".hive");
+    computer.ok(&["settings", "slots", "6", "--hours", "4"], "");
+    let mut setup = Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(["setup", "--terminal", "--language", "en"])
+        .current_dir(computer.project.path())
+        .env("HOME", computer.home.path())
+        .env("USERPROFILE", computer.home.path())
+        .env_remove("HIVE_HOME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The questions stand when the first line of the answer to them arrives.
+    let mut first = [0; 1];
+    std::io::Read::read_exact(setup.stdout.as_mut().unwrap(), &mut first).unwrap();
+    computer.ok(&["settings", "persona", "Kind"], "");
+    // Language, style, tone, workers (0 does not fit), two levels (500 does not fit), notes.
+    let typed = format!("2\n\n\n0\n\n500\n70\n\n{}\n", own.display());
+    setup.stdin.take().unwrap().write_all(typed.as_bytes()).unwrap();
+    let output = setup.wait_with_output().unwrap();
+    let told = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success() && told.contains("does not fit"), "{told}");
+    assert!(told.contains("holds Hive's own data") || told.contains("Hive 자료"), "{told}");
+    let shown = computer.ok(&["settings", "show"], "");
+    for part in ["language: ko", "persona: Kind", "slots: 6", "notice from: 70%"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    assert!(!shown.contains("connected folder"));
 }

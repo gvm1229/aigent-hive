@@ -410,6 +410,21 @@ fn a_restore_leaves_alone_what_the_copy_does_not_hold() {
 }
 
 #[test]
+fn a_restore_never_removes_confidential_facts_that_no_copy_holds() {
+    on_computer(&[], |computer| {
+        write(&computer.hive.join("private/global/old.md"), "old");
+        backup(&later(computer, 100)).unwrap();
+        let mut settings = Settings::default();
+        settings.backup_confidential = false;
+        settings.write(&computer.hive).unwrap();
+        let secret = computer.hive.join("private/global/new.md");
+        write(&secret, "new");
+        restore(&later(computer, 200), "copy-100", None).unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "new");
+    });
+}
+
+#[test]
 fn the_oldest_copy_can_be_restored_when_there_are_as_many_as_allowed() {
     on_computer(&[], |computer| {
         let note = computer.hive.join("knowledge/global/a.md");
