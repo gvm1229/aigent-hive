@@ -40,8 +40,13 @@ pub enum Command {
     Uninstall,
     /// Check that Hive works on this computer
     Doctor,
-    /// Copy Hive's data and the hosts' hook files to a new folder
-    Backup,
+    /// Copy Hive's data and the hosts' hook files now. Hive also does this once a day and
+    /// before it installs, uninstalls or imports
+    Backup {
+        /// Do nothing when the newest copy is less than a day old
+        #[arg(long, hide = true)]
+        daily: bool,
+    },
     /// Move from an old Hive with a file your agent wrote
     Import {
         file: PathBuf,
@@ -182,6 +187,11 @@ pub enum Settings {
     Language { language: LanguageName },
     /// Set how many pieces of work may run at once
     Slots { slots: u8 },
+    /// Set how much space backups may take. The oldest go first, and the newest always stays
+    BackupLimit {
+        #[arg(value_name = "MB")]
+        mb: u64,
+    },
     /// Say how agents should talk. Empty text clears it
     Persona { text: String },
 }

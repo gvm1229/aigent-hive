@@ -39,7 +39,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Install => setup::install(),
         Command::Uninstall => setup::uninstall(),
         Command::Doctor => setup::doctor(),
-        Command::Backup => setup::backup(),
+        Command::Backup { daily } => setup::backup(daily),
         Command::Import { file, yes } => setup::import(&file, yes),
         Command::Hook { host, event } => hook::hook(&host, event),
     }
@@ -196,6 +196,7 @@ fn settings(command: Settings) -> Result<(), String> {
             });
             println!("language: {language}");
             println!("slots: {}", settings.slots);
+            println!("backup limit: {} MB", settings.backup_limit_mb);
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -207,6 +208,7 @@ fn settings(command: Settings) -> Result<(), String> {
         }
         Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots } => settings.slots = slots.into(),
+        Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         }
