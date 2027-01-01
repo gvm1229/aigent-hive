@@ -98,6 +98,9 @@ fn ordinary_commands_run() {
         "cp ../x/a.txt data/",
         "find . -name '*.tmp' -delete",
         "git stash && git reset --hard origin/main",
+        "git commit -am wip && git reset --hard HEAD~1",
+        "Remove-Item a.txt, b.txt",
+        "cat > notes.md <<'EOF'\ngit reset --hard\nrm .env\nEOF",
         "git add -A && git commit -m wip && git reset --hard HEAD~1",
         "git checkout -- src/main.rs",
         "git rm --cached .env",
@@ -128,6 +131,7 @@ fn a_locked_file_may_not_be_written_either() {
         "echo x &> data/orders.db",
         "cp /tmp/orders.db data/",
         "mv data /tmp/",
+        "mv .env /tmp/gone",
         "git mv data/orders.db x.db",
         "git checkout HEAD~1 -- data/orders.db",
     ] {
@@ -147,6 +151,10 @@ fn git_commands_that_throw_work_away_are_named() {
         "git restore -- '*.md'",
         "git worktree remove --force ../other",
         "git stash pop && git reset --hard",
+        "git stash list && git reset --hard",
+        "git stash push -- a.txt && git reset --hard",
+        "git commit -m wip; git reset --hard HEAD~1",
+        "git commit -a --dry-run; git reset --hard",
         "git switch --discard-changes main",
     ] {
         assert!(matches!(on(line), Some(Danger::LosesChanges(..))), "{line}");

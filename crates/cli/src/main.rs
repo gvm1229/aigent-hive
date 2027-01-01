@@ -155,7 +155,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Backup { command: Some(command) } => setup::old_backups(command),
         Command::Backup { command: None } => setup::backup(),
         Command::Discord(command) => discord::run(command),
-        Command::Sync { command } => sync::run(command),
+        Command::Sync { command, deletions } => sync::run(command, deletions),
         Command::Update => setup::update(),
         Command::Clean { project, yes } => setup::clean(&project, yes),
         Command::Daily => setup::daily(),
@@ -491,9 +491,10 @@ fn settings(command: Settings) -> Result<(), String> {
                     "Confidential facts sync to your private repository. You have them on every \
                      computer. Whoever gets into that account can read them."
                 } else {
-                    "Confidential facts stay on this computer. They cannot leak from the \
-                     repository. Your other computers do not get them. What was sent before stays \
-                     there until you delete the repository."
+                    "The confidential facts of this computer stay here. They cannot leak from the \
+                     repository, and your other computers do not get them. Those that others send \
+                     still arrive. What was sent before stays there until you delete the \
+                     repository."
                 }
             );
         }

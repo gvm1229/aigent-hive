@@ -364,7 +364,12 @@ fn locked() -> Result<Vec<PathBuf>, String> {
     let hive = hive_home()?;
     let files = vault()?.files.into_iter().map(|file| file.path);
     Ok(files
-        .chain([hive.join("settings.toml"), hive.join("projects"), hive.join("local")])
+        .chain([
+            hive.join("settings.toml"),
+            hive.join("projects"),
+            hive.join("local"),
+            hive.join("bin"),
+        ])
         .collect())
 }
 

@@ -85,7 +85,7 @@ pub fn danger(
     let full = |folder: &Path, word: &str| full(folder, word, home);
     let mut folder = folder.to_owned();
     let mut outside = Vec::new();
-    let mut saved = false;
+    let (mut saved, mut added) = (false, false);
     for words in commands(line) {
         match words[0].as_str() {
             "(" => outside.push(folder.clone()),
@@ -119,7 +119,10 @@ pub fn danger(
         }
         if program == "git" {
             let (found, saves) = git(&folder, arguments, guarded);
-            saved |= saves;
+            let has = |word: &str| arguments.iter().any(|argument| argument == word);
+            let commits = has("commit") && !has("--dry-run");
+            saved |= saves || (added && commits);
+            added |= has("add") && (has("-A") || has("--all") || has("."));
             let hit = found.into_iter().find(|danger| match danger {
                 Danger::LosesChanges(..) => !saved && real(danger),
                 Danger::LosesUntracked(_) => real(danger),
@@ -154,6 +157,7 @@ pub fn danger(
             .flat_map(|word| {
                 std::iter::once(word.as_str()).chain(word.split(',').filter(move |p| *p != word))
             })
+            .filter(|word| !word.is_empty())
             .map(|word| full(&folder, word.strip_prefix("of=").unwrap_or(word)))
             .collect();
         let Some((last, sources)) = paths.split_last() else { continue };
@@ -176,8 +180,8 @@ pub fn danger(
             Act::Write => paths.iter().find_map(written).map(Danger::Writes),
             Act::Copy => written(last).or_else(arrives).map(Danger::Writes),
             Act::Move => {
-                let moved = |path: &PathBuf| locked.iter().find(|file| covers(path, file)).cloned();
-                let gone = sources.iter().find_map(moved);
+                // What moves is gone from where it is looked for.
+                let gone = sources.iter().find_map(deleted);
                 gone.or_else(|| written(last)).or_else(arrives).map(Danger::Writes)
             }
         };
@@ -294,10 +298,12 @@ fn git(folder: &Path, arguments: &[String], guarded: Guarded) -> (Vec<Danger>, b
                 dangers.push(Danger::LosesChanges(full(&folder, path), Vec::new()));
             }
         }
-        "stash" => {
-            return (dangers, !["drop", "clear", "pop"].iter().any(|w| paths.first() == Some(w)));
+        // Only these put every change in a safe place.
+        "stash" => return (dangers, paths.is_empty() || paths == ["push"] || paths == ["save"]),
+        "commit" => {
+            let all = flag("--all", 'a') && !rest.contains(&"--dry-run");
+            return (dangers, all);
         }
-        "commit" => return (dangers, true),
         _ => {}
     }
     (dangers, false)
@@ -306,7 +312,7 @@ fn git(folder: &Path, arguments: &[String], guarded: Guarded) -> (Vec<Danger>, b
 /// Splits a line into commands and these into words. Quotes hold a word together, and what is
 /// inside them is never a command. A parenthesis is a command of its own.
 pub(crate) fn commands(line: &str) -> Vec<Vec<String>> {
-    let mut line = line.to_owned();
+    let mut line = without_documents(line);
     for (names, sign) in [
         (&["${HOME}", "$HOME", "$env:USERPROFILE", "$env:HOME", "%USERPROFILE%"][..], HOME),
         (&["${PWD}", "$PWD"][..], HERE),
@@ -361,6 +367,27 @@ pub(crate) fn commands(line: &str) -> Vec<Vec<String>> {
     end(&mut word, &mut quoted, &mut found);
     found.retain(|words| !words.is_empty());
     found
+}
+
+/// The line without the texts that `<<WORD` feeds to a command. They are no commands.
+fn without_documents(line: &str) -> String {
+    let mut kept = Vec::new();
+    let mut ends: Option<String> = None;
+    for one in line.split('\n') {
+        if let Some(end) = &ends {
+            if one.trim() == end {
+                ends = None;
+            }
+            continue;
+        }
+        kept.push(one);
+        let word = one.split_once("<<").map(|(_, rest)| {
+            let rest = rest.trim_start_matches(['-', ' ']).trim_start_matches(['"', '\'']);
+            rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>()
+        });
+        ends = word.filter(|word| !word.is_empty());
+    }
+    kept.join("\n")
 }
 
 fn name(program: &str) -> String {

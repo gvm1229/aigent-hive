@@ -45,7 +45,8 @@ struct Entry {
 pub fn leftovers(computer: &Computer, root: &Path) -> Result<Leftovers, String> {
     let hive = root.join(".hive");
     let real = |path: &Path| fs::canonicalize(path).ok();
-    if real(root).is_none() || real(root) == real(&computer.home) {
+    let own = hive.is_dir() && real(&hive) == real(&computer.hive);
+    if real(root).is_none() || real(root) == real(&computer.home) || own {
         return Err(files::at(root, "this is not the folder of a project"));
     }
     let mut found = Leftovers::default();
