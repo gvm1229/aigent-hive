@@ -41,13 +41,15 @@ Skill text cannot keep a mode across compaction, start itself at session open, r
 
 ## 4. Design principles
 
+**Key principle (maintainer, 2027-01-02): Hive uses what Claude Code, Codex and Antigravity provide, but never relies on it.** The user may change hosts at any moment, and their preferences and workflow come along with nothing to import. It wins over everything below and over any row in section 6 that leaves a feature out because one host has it. [principles.md](../../principles.md) has the full words and the test.
+
 1. **Commitments are typed.** A user instruction is stored with scope, trigger, precedence and what supersedes it. Code resolves conflicts.
 2. **State is computed by code.** Ready work, progress and stop conditions come from the CLI, never from agent memory.
 3. **Asking does not block.** Questions go to a queue. Only work that depends on the answer waits. Reversible choices with a recommendation proceed and report.
 4. **Checks run at the action.** Hooks check spawn, ask, stop and idle. A failing hook fails. Hosts without a hook get the check at the CLI call, and the gap is stated.
 5. **One intent store.** Every session reads and writes the same store. A separate human-facing session is a view, not separate state.
 
-Hive fixes what is true and what is forbidden. How to solve the task stays with each host's model. Model choice stays with the user. Host features come first; Hive fills gaps only.
+Hive fixes what is true and what is forbidden. How to solve the task stays with each host's model. Model choice stays with the user. Hive uses a host feature where there is one, and keeps whatever the user would lose by changing hosts.
 
 Kept from solid-rewrite.md: the SOLID and deep-module table with the deletion test, commands as one exhaustive `enum`, injected network, clock, process, env and home dir with the filesystem root passed as an argument, a don't-do list where every row names its automated check, and the easy install target.
 
@@ -77,7 +79,7 @@ The default is out. A feature is built only if it is on this list. Anything else
 | Automatic backup | Added by the maintainer on 2027-01-01. Once a day and before install, uninstall, import and update. At most 10 copies and 200 MB (a setting); the newest always stays. Things that import moved away are the only copy, so Hive never removes them |
 | Setup: language, persona, features | One settings schema |
 | Projections for three hosts | Generated from one source by host manifests (section 9) |
-| Skills | Each of the 34 is re-judged by the same rule. Host-native equivalents win |
+| Skills | Each of the 34 is re-judged by the same rule. A host-native equivalent wins only when every host has one |
 | Commitments, intent store, question queue | Core model. Replaces run checkpoints, handoff prose and the decision log |
 | Orchestrator and worker slots | Slots and status in code. The commander only decides |
 | Session workspace | Kept, hook-enforced where the host allows |

@@ -3,6 +3,10 @@
 Hive is a small harness for Claude Code, Codex and Antigravity, written in Rust.
 Code is a liability: every feature and every line has to earn its place.
 
+**Key principle: use every host, depend on none.** The user may change hosts at any moment,
+and their preferences and workflow must come along with nothing to import. What they would
+miss lives in Hive; a host feature is only a way to deliver it. Details: `docs/principles.md`.
+
 ## Where things are
 
 - Authority: `docs/plans/active/rewrite-from-scratch.md`. If an instruction conflicts
