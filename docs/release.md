@@ -20,7 +20,7 @@ A published version is never changed or removed. A bad one is followed by the ne
 ## Steps for a stable version
 
 1. The last numbered test was used every day without a serious problem, and every issue of the milestone is closed.
-2. Write `docs/releases/VERSION.md`. Update both READMEs to install without `@test`.
+2. Write `docs/notes/VERSION.md`. Update both READMEs to install without `@test`.
 3. Raise the version on `develop` and merge when green.
 4. The maintainer approves with the words `VERSION 안정판 배포 승인`. Nobody else writes them, and no earlier yes counts.
 5. Open a pull request from `develop` to `main` and merge it when green, without squashing.

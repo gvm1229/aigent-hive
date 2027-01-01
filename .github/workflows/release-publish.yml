@@ -50,7 +50,7 @@ jobs:
           if [ "$APPROVAL" != "$VERSION 안정판 배포 승인" ]; then
             echo "The maintainer has not approved exactly this version" >&2; exit 1
           fi
-          test -s "docs/releases/$VERSION.md"
+          test -s "docs/notes/$VERSION.md"
 
   build:
     needs: plan
@@ -128,7 +128,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: docs/releases
+          sparse-checkout: docs/notes
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -164,7 +164,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$TAG" = latest ]; then
-            notes=(--latest --notes-file "docs/releases/$VERSION.md")
+            notes=(--latest --notes-file "docs/notes/$VERSION.md")
           else
             notes=(--prerelease --generate-notes)
           fi
