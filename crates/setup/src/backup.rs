@@ -1,57 +1,254 @@
+//! Copies of the user's data, made before anything that is hard to undo and once a day.
+//! Old copies go when there are too many or they take too much space.
+
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use hive_core::Settings;
 
 use crate::{Computer, files};
 
-/// A new, dated folder outside Hive's own. Its layout mirrors the home folder.
-pub(crate) struct Backup {
+/// What a copy holds from Hive's own folder.
+const KEPT: [&str; 4] = ["settings.toml", "projects", "knowledge", "checklists"];
+const MOST_COPIES: usize = 10;
+const DAY: u64 = 24 * 60 * 60;
+/// Every copy starts under this name, so only one runs at a time and a broken one never counts.
+const UNFINISHED: &str = "copy-unfinished";
+
+/// A complete copy. `time` is when the data was last seen to be the same as in it.
+struct Copied {
+    time: u64,
+    folder: PathBuf,
+}
+
+/// Copies the user's data and the hosts' hook files, then removes copies over the limit.
+/// When nothing changed since the newest copy, that one only gets a new date.
+/// `None` means there is nothing to copy yet.
+pub fn backup(computer: &Computer) -> Result<Option<PathBuf>, String> {
+    let wanted = wanted(computer)?;
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let parent = parent(computer);
+    files::make(&parent)?;
+    let work = begin(computer, &parent)?;
+    let result = finish(computer, &parent, &work, &wanted);
+    if result.is_err() {
+        // Best effort: the first error is the one to show.
+        let _ = fs::remove_dir_all(&work);
+    }
+    result.map(Some)
+}
+
+/// True when the newest copy is more than a day old and there is something to copy.
+pub fn backup_due(computer: &Computer) -> Result<bool, String> {
+    let newest = copies(&parent(computer))?.pop().map_or(0, |copy| copy.time);
+    let any = KEPT.iter().any(|name| computer.hive.join(name).exists());
+    Ok(any && computer.now.saturating_sub(newest) >= DAY)
+}
+
+/// How many copies there are, their size in bytes, and when the newest was made.
+pub(crate) fn summary(computer: &Computer) -> Result<Option<(usize, u64, u64)>, String> {
+    let copies = copies(&parent(computer))?;
+    let Some(newest) = copies.last().map(|copy| copy.time) else { return Ok(None) };
+    let mut bytes = 0;
+    for copy in &copies {
+        bytes += size(&copy.folder)?;
+    }
+    Ok(Some((copies.len(), bytes, newest)))
+}
+
+fn begin(computer: &Computer, parent: &Path) -> Result<PathBuf, String> {
+    let work = parent.join(UNFINISHED);
+    for _ in 0..2 {
+        match fs::create_dir(&work) {
+            Ok(()) => return Ok(work),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                let started = fs::metadata(&work).and_then(|m| m.modified());
+                let started = started.map_err(|e| files::at(&work, e))?;
+                let now = UNIX_EPOCH + Duration::from_secs(computer.now);
+                if now.duration_since(started).is_ok_and(|age| age.as_secs() > 60 * 60) {
+                    fs::remove_dir_all(&work).map_err(|e| files::at(&work, e))?;
+                } else {
+                    return Err(files::at(&work, "another backup is running; try again soon"));
+                }
+            }
+            Err(error) => return Err(files::at(&work, error)),
+        }
+    }
+    Err(files::at(&work, "another backup is running; try again soon"))
+}
+
+fn finish(
+    computer: &Computer,
+    parent: &Path,
+    work: &Path,
+    wanted: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let mut copies = copies(parent)?;
+    let mut time = computer.now;
+    while parent.join(name(time)).exists() {
+        time += 1;
+    }
+    let folder = parent.join(name(time));
+    let ready = match copies.pop() {
+        Some(newest) if same(computer, wanted, &newest.folder)? => {
+            fs::remove_dir(work).map_err(|e| files::at(work, e))?;
+            newest.folder
+        }
+        newest => {
+            copies.extend(newest);
+            for file in wanted {
+                let to = place(&computer.home, work, file);
+                files::make(to.parent().unwrap_or(work))?;
+                match fs::copy(file, &to) {
+                    Ok(_) => {}
+                    // Another session may replace a file while this runs.
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(files::at(file, error)),
+                }
+            }
+            work.to_owned()
+        }
+    };
+    fs::rename(&ready, &folder).map_err(|e| files::at(&ready, e))?;
+    let limit = Settings::read(&computer.hive).unwrap_or_default().backup_limit_mb;
+    prune(copies, size(&folder)?, limit.saturating_mul(1024 * 1024))?;
+    Ok(folder)
+}
+
+/// Removes the oldest copies. The one just made, of `used` bytes, always stays.
+fn prune(older: Vec<Copied>, mut used: u64, limit: u64) -> Result<(), String> {
+    for (index, copy) in older.into_iter().rev().enumerate() {
+        used = used.saturating_add(size(&copy.folder)?);
+        if index + 1 >= MOST_COPIES || used > limit {
+            fs::remove_dir_all(&copy.folder).map_err(|e| files::at(&copy.folder, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every complete copy, oldest first. Other folders in there are not Hive's to remove.
+fn copies(parent: &Path) -> Result<Vec<Copied>, String> {
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(files::at(parent, error)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let folder = entry.map_err(|e| files::at(parent, e))?.path();
+        let time = folder.file_name().and_then(|n| n.to_str()?.strip_prefix("copy-")?.parse().ok());
+        if let Some(time) = time {
+            found.push(Copied { time, folder });
+        }
+    }
+    found.sort_by_key(|copy| copy.time);
+    Ok(found)
+}
+
+fn name(time: u64) -> String {
+    format!("copy-{time}")
+}
+
+fn parent(computer: &Computer) -> PathBuf {
+    computer.home.join("hive-backups")
+}
+
+fn wanted(computer: &Computer) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    for name in KEPT {
+        list(&computer.hive.join(name), &mut found)?;
+    }
+    for (host, folder) in computer.hosts() {
+        list(&host.hooks_file(&folder), &mut found)?;
+    }
+    // Locks hold nothing, and Windows does not let others read one that is taken.
+    found.retain(|file| !file.ends_with("lock"));
+    Ok(found)
+}
+
+/// Adds every file at or under `path`. Links are left out.
+fn list(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+    let kind = match fs::symlink_metadata(path) {
+        Ok(kind) => kind,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(files::at(path, error)),
+    };
+    if kind.is_dir() {
+        for entry in fs::read_dir(path).map_err(|e| files::at(path, e))? {
+            list(&entry.map_err(|e| files::at(path, e))?.path(), found)?;
+        }
+    } else if kind.is_file() {
+        found.push(path.to_owned());
+    }
+    Ok(())
+}
+
+fn same(computer: &Computer, wanted: &[PathBuf], copy: &Path) -> Result<bool, String> {
+    let mut held = Vec::new();
+    list(copy, &mut held)?;
+    if held.len() != wanted.len() {
+        return Ok(false);
+    }
+    // A file that cannot be compared counts as changed, and the copy then reports the reason.
+    let equal = |file: &PathBuf| {
+        let old = place(&computer.home, copy, file);
+        matches!((fs::read(file), fs::read(old)), (Ok(new), Ok(old)) if new == old)
+    };
+    Ok(wanted.iter().all(equal))
+}
+
+fn size(folder: &Path) -> Result<u64, String> {
+    let mut held = Vec::new();
+    list(folder, &mut held)?;
+    let length =
+        |file: &PathBuf| fs::metadata(file).map(|m| m.len()).map_err(|e| files::at(file, e));
+    held.iter().map(length).sum()
+}
+
+/// Where `path` goes in a backup, whose layout mirrors the home folder.
+fn place(home: &Path, backup: &Path, path: &Path) -> PathBuf {
+    match path.strip_prefix(home) {
+        Ok(inside) => backup.join(inside),
+        Err(_) => {
+            // Drops the drive or root, so two files of the same name stay apart.
+            let parts = path.components().filter(|c| matches!(c, std::path::Component::Normal(_)));
+            backup.join("elsewhere").join(parts.collect::<PathBuf>())
+        }
+    }
+}
+
+/// A folder for things that `import` moves away. It holds the only copy, so Hive never removes it.
+pub(crate) struct Moved {
     pub folder: PathBuf,
     home: PathBuf,
 }
 
-impl Backup {
+impl Moved {
     pub fn new(computer: &Computer) -> Result<Self, String> {
-        let parent = computer.home.join("hive-backups");
+        let parent = parent(computer);
         files::make(&parent)?;
         for attempt in 0..100 {
-            let folder = parent.join(format!("backup-{}-{attempt}", computer.now));
+            let folder = parent.join(format!("moved-{}-{attempt}", computer.now));
             match fs::create_dir(&folder) {
                 Ok(()) => return Ok(Self { folder, home: computer.home.clone() }),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(files::at(&folder, error)),
             }
         }
         Err(files::at(&parent, "too many backups in one second"))
     }
 
-    /// Where `path` goes. A path outside the home folder keeps only its name.
-    pub fn place(&self, path: &Path) -> PathBuf {
-        match path.strip_prefix(&self.home) {
-            Ok(inside) => self.folder.join(inside),
-            Err(_) => self.folder.join("elsewhere").join(path.file_name().unwrap_or_default()),
-        }
-    }
-
     pub fn copy(&self, path: &Path) -> Result<(), String> {
-        if path.exists() { files::copy(path, &self.place(path)) } else { Ok(()) }
+        files::copy(path, &place(&self.home, &self.folder, path))
     }
 
-    /// Moves `path` here, so taking something away never destroys it.
     pub fn take(&self, path: &Path) -> Result<(), String> {
-        let place = self.place(path);
+        let place = place(&self.home, &self.folder, path);
         files::make(place.parent().unwrap_or(&self.folder))?;
         fs::rename(path, &place).map_err(|e| files::at(path, e))
     }
-}
-
-/// Copies Hive's data and each host's hook file. Returns the new folder.
-pub fn backup(computer: &Computer) -> Result<PathBuf, String> {
-    let backup = Backup::new(computer)?;
-    for name in ["settings.toml", "projects", "knowledge"] {
-        backup.copy(&computer.hive.join(name))?;
-    }
-    for (host, folder) in computer.hosts() {
-        backup.copy(&host.hooks_file(&folder))?;
-    }
-    Ok(backup.folder)
 }

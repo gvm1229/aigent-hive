@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use hive_core::{Settings, Store, project_root};
-use hive_setup::{Computer, Finding, Import, doctor, install, uninstall};
+use hive_setup::{Computer, Finding, Import, backup, backup_due, doctor, install, uninstall};
 use tempfile::TempDir;
 
 /// Runs `test` on a made-up computer that has the given host folders and `hive` on the PATH.
@@ -199,5 +199,77 @@ fn import_can_be_run_again() {
         // The knowledge folder now is the new one, which the file still names as old.
         import.apply(computer).unwrap();
         assert_eq!(snapshot(computer), once);
+    });
+}
+
+/// The names in the backup folder, sorted.
+fn kept(computer: &Computer) -> Vec<String> {
+    let entries = fs::read_dir(computer.home.join("hive-backups")).unwrap();
+    let mut names: Vec<String> =
+        entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn backups_hold_the_users_data_and_stay_within_their_limits() {
+    on_computer(&[".claude"], |computer| {
+        assert!(!backup_due(computer).unwrap());
+        assert_eq!(backup(computer).unwrap(), None);
+
+        let note = computer.hive.join("knowledge/a.md");
+        write(&note, "first");
+        write(&computer.home.join("hive-backups/moved-1-0/only-copy.md"), "old");
+        let mut computer = Computer {
+            home: computer.home.clone(),
+            hive: computer.hive.clone(),
+            program: computer.program.clone(),
+            now: 1_000_000,
+            ..*computer
+        };
+        assert!(backup_due(&computer).unwrap());
+        let folder = backup(&computer).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(folder.join(".hive/knowledge/a.md")).unwrap(), "first");
+        assert!(!backup_due(&computer).unwrap());
+
+        // The same data again only moves the date.
+        computer.now += 100_000;
+        assert!(backup_due(&computer).unwrap());
+        backup(&computer).unwrap();
+        assert_eq!(kept(&computer), ["copy-1100000", "moved-1-0"]);
+
+        for round in 0..15 {
+            computer.now += 1;
+            write(&note, &format!("round {round}"));
+            backup(&computer).unwrap();
+        }
+        let names = kept(&computer);
+        assert_eq!(names.len(), 11, "ten copies and what import moved: {names:?}");
+        assert!(
+            names.contains(&"copy-1100015".to_owned()) && names.contains(&"moved-1-0".to_owned())
+        );
+
+        write(&computer.hive.join("settings.toml"), "schema = 1\nbackup_limit_mb = 1\n");
+        write(&note, &"x".repeat(700 * 1024));
+        computer.now += 1;
+        backup(&computer).unwrap();
+        write(&note, &"y".repeat(700 * 1024));
+        computer.now += 1;
+        backup(&computer).unwrap();
+        assert_eq!(kept(&computer), ["copy-1100017", "moved-1-0"]);
+    });
+}
+
+#[test]
+fn install_and_uninstall_copy_everything_first() {
+    on_computer(&[".claude"], |computer| {
+        write(&computer.hive.join("knowledge/a.md"), "mine");
+        write(&computer.home.join(".claude/settings.json"), "{}");
+        install(computer).unwrap();
+        let first = computer.home.join("hive-backups").join(&kept(computer)[0]);
+        assert_eq!(fs::read_to_string(first.join(".claude/settings.json")).unwrap(), "{}");
+        assert!(first.join(".hive/knowledge/a.md").exists());
+        uninstall(computer).unwrap();
+        assert_eq!(kept(computer).len(), 2);
     });
 }

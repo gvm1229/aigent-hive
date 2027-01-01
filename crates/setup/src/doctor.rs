@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, files, skills};
+use crate::{Computer, backup, files, skills};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +46,15 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
             current.and_then(|ok| ok.then_some(()).ok_or_else(outdated)),
         );
     }
+    found.push(match backup::summary(computer) {
+        Ok(None) => Finding::Note("no backup yet; Hive makes one a day".to_owned()),
+        Ok(Some((count, bytes, newest))) => {
+            let days = computer.now.saturating_sub(newest) / (24 * 60 * 60);
+            let mb = bytes.div_ceil(1024 * 1024);
+            Finding::Good(format!("backups: {count}, {mb} MB, newest {days} days old"))
+        }
+        Err(problem) => Finding::Problem(problem),
+    });
     for (host, _) in hosts {
         let notes = host.gaps.iter().map(|gap| Finding::Note(format!("{}: {gap}", host.title)));
         found.extend(notes);

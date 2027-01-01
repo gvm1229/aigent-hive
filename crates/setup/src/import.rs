@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use hive_core::{Language, Scope, Settings, Store, Trigger, project_root};
 use serde::Deserialize;
 
-use crate::backup::Backup;
+use crate::backup::{Moved, backup};
 use crate::{Computer, files};
 
 /// Folders that hold more than Hive. Only things inside them may be moved away.
@@ -97,10 +97,11 @@ impl Import {
     /// Does the steps of `plan`. Returns the backup folder. A second run finishes a broken first one.
     pub fn apply(&self, computer: &Computer) -> Result<PathBuf, String> {
         self.plan(computer)?;
-        let backup = Backup::new(computer)?;
+        backup(computer)?;
+        let moved = Moved::new(computer)?;
         for cut in &self.cut {
             if let Some((text, _)) = cut.apply()? {
-                backup.copy(&cut.file)?;
+                moved.copy(&cut.file)?;
                 files::write(&cut.file, &text)?;
             }
         }
@@ -111,7 +112,7 @@ impl Import {
         }
         for path in &self.remove {
             if fs::symlink_metadata(path).is_ok() {
-                backup.take(path)?;
+                moved.take(path)?;
             }
         }
         if self.knowledge.is_some() {
@@ -134,7 +135,7 @@ impl Import {
                 Ok(())
             })?;
         }
-        Ok(backup.folder)
+        Ok(moved.folder)
     }
 }
 
