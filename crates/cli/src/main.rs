@@ -199,6 +199,7 @@ fn settings(command: Settings) -> Result<(), String> {
             println!("language: {language}");
             println!("slots: {}", settings.slots);
             println!("backup limit: {} MB", settings.backup_limit_mb);
+            println!("AI attribution in commits: {}", settings.ai_attribution);
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -211,6 +212,7 @@ fn settings(command: Settings) -> Result<(), String> {
         Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots } => settings.slots = slots.into(),
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
+        Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         }

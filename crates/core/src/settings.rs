@@ -30,6 +30,9 @@ pub struct Settings {
     /// Older backups go when all together take more than this.
     #[serde(default = "default_backup_limit", skip_serializing_if = "is_default_backup_limit")]
     pub backup_limit_mb: u64,
+    /// Whether an agent may credit an AI in commits and pull requests.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_attribution: bool,
     /// The user's model for a kind of work, then for a host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
@@ -55,6 +58,7 @@ impl Default for Settings {
             persona: None,
             slots: default_slots(),
             backup_limit_mb: default_backup_limit(),
+            ai_attribution: false,
             models: BTreeMap::new(),
         }
     }

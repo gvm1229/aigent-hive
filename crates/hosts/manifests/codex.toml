@@ -46,6 +46,16 @@ key = "SessionStart"
 entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
 
+[tool]
+name = "/tool_name"
+command = "/tool_input/command"
+shells = ["Bash"]
+
+[events.pre-tool]
+key = "PreToolUse"
+entry = '{"matcher":"Bash","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
+
 [events.stop]
 key = "Stop"
 entry = '{"hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'

@@ -180,3 +180,23 @@ fn a_session_start_makes_the_daily_backup_without_waiting_for_it() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn a_commit_that_credits_an_ai_is_refused_until_the_user_allows_it() {
+    let computer = Computer::new();
+    let call = |message: &str| {
+        let input = json!({
+            "session_id": "s1", "cwd": computer.project.path(), "tool_name": "Bash",
+            "tool_input": {"command": format!("git commit -m '{message}'")},
+        });
+        computer.ok(&["hook", "claude", "pre-tool"], &input.to_string())
+    };
+    let credit = "fix: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
+    let reply: Value = serde_json::from_str(&call(credit)).unwrap();
+    let refusal = &reply["hookSpecificOutput"];
+    assert_eq!(refusal["permissionDecision"], "deny");
+    assert!(refusal["permissionDecisionReason"].as_str().unwrap().contains("Co-Authored-By"));
+    assert_eq!(call("fix: x"), "", "silence lets the host decide as usual");
+    computer.ok(&["settings", "ai-attribution", "true"], "");
+    assert_eq!(call(credit), "");
+}

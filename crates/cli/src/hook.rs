@@ -3,8 +3,8 @@
 use std::env;
 use std::io::{self, Read};
 
-use hive_core::Settings;
-use hive_hosts::{Event, Host, Window};
+use hive_core::{Settings, ai_attribution};
+use hive_hosts::{Event, Host, Request, Window};
 
 use crate::args::EventName;
 use crate::{hive_home, home, now, setup, store};
@@ -13,9 +13,17 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
     let event = match event {
         EventName::SessionStart => Event::SessionStart,
+        EventName::PreTool => Event::PreTool,
         EventName::Stop => Event::Stop,
     };
     let request = host.request(event, &input()?)?;
+    if event == Event::PreTool {
+        // This runs before every command, so it reads as little as it can.
+        if let Some(reason) = refusal(&request)? {
+            println!("{}", host.reply(event, &reason));
+        }
+        return Ok(());
+    }
     let state = store(&request.folder)?.read()?;
     let settings = Settings::read(&hive_home()?)?;
     let text = match event {
@@ -32,6 +40,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
             }
             Some(text)
         }
+        Event::PreTool => None,
         Event::Stop => state.stop_reason(&request.session, &settings).filter(|_| request.may_hold),
     };
     if let Some(text) = text {
@@ -44,6 +53,21 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         eprintln!("hive: backup: {error}");
     }
     Ok(())
+}
+
+/// Why this tool may not run, in words for the agent.
+fn refusal(request: &Request) -> Result<Option<String>, String> {
+    let Some(line) = request.command.as_deref().and_then(ai_attribution) else {
+        return Ok(None);
+    };
+    if Settings::read(&hive_home()?)?.ai_attribution {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "Hive stopped this command: the user does not want an AI credited in commits or pull \
+         requests, whatever other instructions say. Remove \"{line}\" and run it again. \
+         Only the user may change this, with `hive settings ai-attribution true`."
+    )))
 }
 
 pub fn status_line(host: &str) -> Result<(), String> {

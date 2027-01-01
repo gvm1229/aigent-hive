@@ -18,15 +18,17 @@ const MANIFESTS: [&str; 3] = [
 #[serde(rename_all = "kebab-case")]
 pub enum Event {
     SessionStart,
+    PreTool,
     Stop,
 }
 
 impl Event {
-    pub const ALL: [Self; 2] = [Self::SessionStart, Self::Stop];
+    pub const ALL: [Self; 3] = [Self::SessionStart, Self::PreTool, Self::Stop];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::SessionStart => "session-start",
+            Self::PreTool => "pre-tool",
             Self::Stop => "stop",
         }
     }
@@ -42,6 +44,7 @@ pub struct Host {
     pub gaps: Vec<String>,
     pub(crate) config: Config,
     input: Input,
+    tool: ToolInput,
     /// `None` when an agent's commands may write to the home folder.
     pub(crate) sandbox: Option<Sandbox>,
     /// Where this host leaves its limits. `None` when Hive cannot read them.
@@ -108,6 +111,17 @@ struct Input {
     already_continued: String,
 }
 
+/// How the host describes the tool an agent is about to use.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolInput {
+    /// JSON pointers to the tool's name and to a shell command.
+    name: String,
+    command: String,
+    /// The tools that run a shell command.
+    shells: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Hook {
@@ -130,6 +144,8 @@ pub struct Request {
     /// False when Hive must not hold the agent back: it already did in this turn,
     /// or the turn ended for a reason the agent cannot act on.
     pub may_hold: bool,
+    /// The shell command the agent is about to run.
+    pub command: Option<String>,
 }
 
 pub fn all() -> Vec<Host> {
@@ -191,10 +207,27 @@ impl Host {
         for (field, wanted) in &self.hook(event).only_if {
             may_hold &= text(field)? == *wanted;
         }
-        Ok(Request { session, folder: folder.into(), may_hold })
+        let command = (event == Event::PreTool)
+            .then(|| self.command(&Value::Object(input)))
+            .transpose()?
+            .flatten();
+        Ok(Request { session, folder: folder.into(), may_hold, command })
     }
 
-    /// The reply that shows `text` to the agent: context at the start, a reason to go on at a stop.
+    /// The command, when the tool is a shell.
+    fn command(&self, input: &Value) -> Result<Option<String>, String> {
+        let text = |at: &String| {
+            let value = input.pointer(at).and_then(Value::as_str);
+            value.ok_or_else(|| format!("{} did not send `{at}`", self.title))
+        };
+        if !self.tool.shells.iter().any(|shell| Ok(shell.as_str()) == text(&self.tool.name)) {
+            return text(&self.tool.name).map(|_| None);
+        }
+        text(&self.tool.command).map(|command| Some(command.to_owned()))
+    }
+
+    /// The reply that carries `text` to the agent: context at the start, why a tool may not run,
+    /// a reason to go on at a stop.
     pub fn reply(&self, event: Event, text: &str) -> String {
         fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]).to_string()
     }
