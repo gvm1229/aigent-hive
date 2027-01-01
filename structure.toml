@@ -23,6 +23,10 @@ shared_paths = [
 ]
 
 # Every crate, its line budget, and the workspace crates it may depend on.
+[crates.hive-checklist]
+lines = 1000
+may_use = []
+
 [crates.hive-core]
 lines = 5000
 may_use = []
@@ -41,7 +45,7 @@ may_use = ["hive-hosts"]
 
 [crates.hive]
 lines = 3000
-may_use = ["hive-core", "hive-hosts", "hive-setup", "hive-usage"]
+may_use = ["hive-checklist", "hive-core", "hive-hosts", "hive-setup", "hive-usage"]
 
 [crates.xtask]
 lines = 1500

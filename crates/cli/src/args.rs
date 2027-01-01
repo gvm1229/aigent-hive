@@ -27,6 +27,13 @@ pub enum Command {
     /// Show or change your settings
     #[command(subcommand)]
     Settings(Settings),
+    /// Ask the user the questions in a JSON file on a page with buttons
+    Checklist {
+        file: PathBuf,
+        /// Only print the address
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Set Hive up in every host on this computer, then check it
     Install,
     /// Take Hive out of every host. Your data stays
