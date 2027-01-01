@@ -65,6 +65,18 @@ pub fn start_daily_backup() -> Result<(), String> {
     command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Whether the user already knows this. When that cannot be stored, only the start of a
+/// session may say it, so it does not come back with every command.
+pub fn told(event: hive_hosts::Event, notice: &str) -> bool {
+    computer()
+        .and_then(|computer| hive_setup::told(&computer, notice))
+        .unwrap_or(event != hive_hosts::Event::SessionStart)
+}
+
+pub fn unheard() -> Result<Vec<String>, String> {
+    hive_setup::unheard(&computer()?)
+}
+
 pub fn hook_ran(host: &hive_hosts::Host, event: hive_hosts::Event) -> Result<(), String> {
     hive_setup::hook_ran(&computer()?, host, event)
 }

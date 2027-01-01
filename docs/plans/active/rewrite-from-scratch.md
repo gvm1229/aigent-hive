@@ -295,7 +295,7 @@ It works when:
 | 6 | The settings match every click, with no agent turn between |
 | 7 | Restore brings old settings back and keeps a copy of the newer ones. Update works on Windows with another session open |
 | 8 | One changed byte in an upstream file fails the check |
-| 9 | Work and its note from a closed Claude session are taken over in Codex. A fact from computer A is on B after one session start; a confidential one is not |
+| 9 | Work and its note from a closed Claude session are taken over in Codex. A fact from computer A is on B after one session start; a confidential one too, and only when the repository is private |
 | 10 | A question reaches Discord without confidential text |
 
 Remaining work is derived from behaviour specs, not from the old todo. The 74 open proof items covered old code and are void.

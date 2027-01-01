@@ -26,7 +26,11 @@ pub enum Command {
     #[command(subcommand)]
     Knowledge(Knowledge),
     /// Show the user's last messages in this project, from any session
-    Recent,
+    Recent {
+        /// Delete them
+        #[arg(long)]
+        forget: bool,
+    },
     /// Show how much of each subscription is used
     Usage,
     /// Show or change your settings
