@@ -1,0 +1,10 @@
+{
+  "name": "hive-screen",
+  "version": "1.0.0",
+  "description": "Shows what Hive did in a coloured box, and tells Hive how much of your limits is used",
+  "types": "./types/index.d.ts",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Aigent Hive"
+  }
+}

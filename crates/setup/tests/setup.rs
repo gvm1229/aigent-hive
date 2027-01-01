@@ -101,6 +101,8 @@ fn a_skill_of_the_same_name_that_is_not_hives_stays_and_the_others_come() {
         write(&file, "mine");
         install(computer).unwrap();
         assert!(skills.join("wrap-up/SKILL.md").is_file());
+        let module = fs::read_to_string(skills.join("hive-screen/hooks/register.js")).unwrap();
+        assert!(module.contains("/.hive/bin/hive") && !module.contains("$PROGRAM"));
         let hades = fs::read_to_string(skills.join("hades/SKILL.md")).unwrap();
         assert!(hades.contains("`hive protect`") && hades.contains("hive notice hades"));
         assert!(!skills.join("design-curate/references").exists());
@@ -111,7 +113,7 @@ fn a_skill_of_the_same_name_that_is_not_hives_stays_and_the_others_come() {
         assert!(notes.into_iter().any(|note| note.contains("skills named design-curate")));
         uninstall(computer).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
-        assert!(!skills.join("wrap-up").exists());
+        assert!(!skills.join("wrap-up").exists() && !skills.join("hive-screen").exists());
     });
 }
 

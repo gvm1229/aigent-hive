@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, backup, convert, files, ran, skills, update};
+use crate::{Computer, backup, convert, files, module, ran, skills, update};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,7 +56,8 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
                 .map_err(|e| files::at(&file, e))
         });
         check(&format!("{title}: hooks"), hooks);
-        let current = skills::current(&computer.skills_folder(host, folder));
+        let current = skills::current(&computer.skills_folder(host, folder))
+            .and_then(|same| Ok(same && module::current(computer, host, folder)?));
         let outdated = || format!("{title}: skills are missing or old; run `hive install`");
         check(
             &format!("{title}: skills"),

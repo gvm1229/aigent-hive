@@ -4,7 +4,7 @@ notice = '{"systemMessage":"$TEXT"}'
 credit_off = '''set `attribution` to {"commit": "", "pr": ""} in ~/.claude/settings.json'''
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
-  "Usage is only known from terminal sessions, through the status line.",
+  "Usage is known while a session is open: in a terminal from the status line, in the desktop app from Hive's module.",
   "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 
@@ -23,6 +23,11 @@ already_continued = "stop_hook_active"
 prompt = "prompt"
 cleared = ["source", "clear"]
 not_the_user = ["<task-notification", "<agent-message", "<cross-session-message", "[SYSTEM NOTIFICATION"]
+
+# A module of Claude's own, loaded from the folder for skills. Nothing depends on it.
+[module]
+name = "claude-module"
+folder = "hive-screen"
 
 [usage_source.status_line]
 key = "statusLine"

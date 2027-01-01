@@ -75,6 +75,12 @@ pub fn sweep(computer: &Computer) {
     for old in in_folder(&computer.hive.join("bin"), "hive.old-") {
         let _ = fs::remove_file(old);
     }
+    for page in in_folder(&computer.hive.join("local").join("screen"), "") {
+        let age = fs::metadata(&page).and_then(|data| data.modified()).map(|time| time.elapsed());
+        if age.is_ok_and(|age| age.is_ok_and(|age| age.as_secs() > 7 * DAY)) {
+            let _ = fs::remove_file(page);
+        }
+    }
     if let Some(modules) = modules(&computer.program) {
         for old in in_folder(&modules, ".aigent-hive-") {
             let _ = fs::remove_dir_all(old);

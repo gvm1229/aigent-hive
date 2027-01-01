@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::Module;
 use crate::usage::WindowPaths;
 
 const MANIFESTS: [&str; 3] = [
@@ -47,6 +48,8 @@ pub struct Host {
     pub(crate) config: Config,
     /// How this host is kept from crediting itself in commits, in words for the agent.
     pub credit_off: Option<String>,
+    /// Code of Hive's that this host can run inside itself.
+    pub module: Option<Module>,
     /// What this host remembers by itself, where that can be turned off.
     pub memory: Option<Memory>,
     /// The JSON that shows text to the user and not to the agent, where the host has one.

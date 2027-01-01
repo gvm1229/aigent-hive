@@ -694,6 +694,9 @@ fn the_user_sees_which_part_of_hive_did_something_and_why() {
             assert!(notice.contains(part), "{notice}");
         }
     }
+    let page = computer.home.path().join(".hive/local/screen/claude.json");
+    assert!(fs::read_to_string(&page).unwrap().contains("Apollon"));
+    assert!(!page.with_file_name("codex.json").exists());
     let told = ask("antigravity", "a1");
     assert!(told.contains("Show the user this") && told.contains("Apollon"), "{told}");
 

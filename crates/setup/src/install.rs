@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::backup::backup;
 use crate::update::{place_program, remove_program};
-use crate::{Computer, files, ran, skills};
+use crate::{Computer, files, module, ran, skills};
 
 /// Adds Hive's hooks and skills to every host here. Running it again changes nothing.
 pub fn install(computer: &Computer) -> Result<(), String> {
@@ -23,6 +23,7 @@ pub fn install(computer: &Computer) -> Result<(), String> {
     }
     for (host, folder) in hosts {
         skills::write(&computer.skills_folder(&host, &folder))?;
+        module::write(computer, &host, &folder)?;
     }
     Ok(())
 }
@@ -35,6 +36,7 @@ pub fn uninstall(computer: &Computer) -> Result<(), String> {
     remove_program(computer)?;
     for (host, folder) in computer.hosts() {
         skills::remove(&computer.skills_folder(&host, &folder))?;
+        module::remove(computer, &host, &folder)?;
     }
     Ok(())
 }

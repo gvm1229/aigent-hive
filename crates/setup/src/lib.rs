@@ -7,6 +7,7 @@ mod doctor;
 mod files;
 mod import;
 mod install;
+mod module;
 mod ran;
 mod restore;
 mod skills;

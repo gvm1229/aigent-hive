@@ -1,10 +1,13 @@
 //! Answers the calls that hosts make, and shows what they report.
 
+use std::fs;
 use std::io::{self, Read};
 
 use hive_core::{Language, Message, Notice, Recent, Seen, Settings, Store};
 use hive_hosts::{Event, Host, Request, Text};
 use hive_knowledge::{Sensitive, sensitive};
+
+use serde_json::{Value, json};
 
 use crate::args::EventName;
 use crate::{guard, hive_home, home, knowledge, now, setup, store, sync, today, usage};
@@ -37,6 +40,11 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let language = settings.language.unwrap_or(Language::En);
     let mut lines: Vec<String> =
         answer.notices.iter().filter(|_| shown).map(|notice| notice.line(language)).collect();
+    if host.module.is_some() {
+        let shown: &[Notice] = if shown { &answer.notices } else { &[] };
+        screen(&answer.session, event, shown, language)
+            .unwrap_or_else(|error| answer.problems.push(error));
+    }
     if !answer.problems.is_empty() {
         answer.problems.dedup();
         let problems = answer.problems.join("; ");
@@ -55,6 +63,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
 /// What Hive answers to one call.
 #[derive(Default)]
 struct Answer {
+    session: String,
     /// What the agent is told. Before a tool that is why it may not run.
     reply: Option<String>,
     /// What the agent should know while its tool runs.
@@ -67,6 +76,7 @@ struct Answer {
 
 fn fill(answer: &mut Answer, host: &Host, event: Event) -> Result<(), String> {
     let mut request = host.request(event, &input()?)?;
+    request.session.clone_into(&mut answer.session);
     // Antigravity has conversations without a folder.
     if request.folder.as_os_str().is_empty() {
         request.folder = home()?;
@@ -238,6 +248,43 @@ fn session_start(
     setup::start_daily().unwrap_or_else(|e| problems.push(format!("daily work: {e}")));
     answer.reply = Some(parts.join("\n\n"));
     Ok(())
+}
+
+/// Writes down what the user should see, for a module that shows it in the host. Each message of
+/// the user starts a new page.
+fn screen(
+    session: &str,
+    event: Event,
+    notices: &[Notice],
+    language: Language,
+) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if session.is_empty() || !session.chars().all(plain) {
+        return Ok(());
+    }
+    let folder = hive_home()?.join("local").join("screen");
+    let file = folder.join(format!("{session}.json"));
+    let old = fs::read(&file).ok().filter(|_| event != Event::Prompt);
+    let mut page: Value =
+        old.and_then(|old| serde_json::from_slice(&old).ok()).unwrap_or(json!({"notices": []}));
+    if notices.is_empty() {
+        if event == Event::Prompt {
+            let _ = fs::remove_file(&file);
+        }
+        return Ok(());
+    }
+    if let Some(list) = page["notices"].as_array_mut() {
+        list.extend(
+            notices.iter().map(|one| json!({"title": one.title(), "text": one.text(language)})),
+        );
+        // More than this covers the conversation.
+        let extra = list.len().saturating_sub(4);
+        list.drain(..extra);
+    }
+    let count = page["notices"].as_array().map_or(0, Vec::len);
+    page["at"] = json!(format!("{} {count} {}", now(), std::process::id()));
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    hive_guard::replace(&file, &page.to_string())
 }
 
 /// The settings, or the defaults when the file cannot be read.
