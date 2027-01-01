@@ -183,6 +183,21 @@ fn removable(computer: &Computer, path: &Path) -> Result<(), String> {
     let hives = ["projects", "settings.toml", "local", "private", "checklists", "bin"]
         .iter()
         .any(|n| path.starts_with(computer.hive.join(n)));
+    // What signs the user in, what the host needs to start, and their conversations.
+    let hosts = [
+        "auth.json",
+        ".credentials.json",
+        "settings.json",
+        "config.toml",
+        "hooks.json",
+        "projects",
+        "sessions",
+        "history.jsonl",
+    ];
+    let second = inside.components().nth(1).map(|part| part.as_os_str().to_string_lossy());
+    let hives = hives
+        || inside.components().count() == 2
+            && second.is_some_and(|name| hosts.contains(&name.as_ref()));
     if !in_shared || whole || hives || inside.starts_with("hive-backups") {
         return Err(files::at(path, "this may not be removed; name an old Hive file or folder"));
     }

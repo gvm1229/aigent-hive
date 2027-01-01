@@ -58,6 +58,13 @@ fn status_line(
     print(&file)
 }
 
+/// Whether another status line stands where Hive would learn the usage.
+pub fn has_other_status_line(host: &Host, text: &str) -> bool {
+    let Some(Source::StatusLine { key, .. }) = &host.usage_source else { return false };
+    let file = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok();
+    file.is_some_and(|file| file.get(key).is_some_and(|line| !is_hives_status_line(host, line)))
+}
+
 fn is_hives_status_line(host: &Host, entry: &Value) -> bool {
     let command = entry.get("command").and_then(Value::as_str).unwrap_or("");
     command.ends_with(&format!(" status-line {}", host.name))

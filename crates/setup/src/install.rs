@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 
 use crate::backup::backup;
@@ -31,12 +32,20 @@ pub fn install(computer: &Computer) -> Result<(), String> {
 /// Takes Hive's hooks and skills out of every host. The user's data stays.
 pub fn uninstall(computer: &Computer) -> Result<(), String> {
     backup(computer)?;
-    write(hooks(computer, &hive_hosts::uninstall)?)?;
+    for (host, file, text) in hooks(computer, &hive_hosts::uninstall)? {
+        if text.trim() == "{}" {
+            fs::remove_file(&file).map_err(|e| files::at(&file, e))?;
+        } else {
+            write(vec![(host, file, text)])?;
+        }
+    }
     ran::forget(computer)?;
     remove_program(computer)?;
     for (host, folder) in computer.hosts() {
         skills::remove(&computer.skills_folder(&host, &folder))?;
         module::remove(computer, &host, &folder)?;
+        // Goes only when nothing is left in it.
+        let _ = fs::remove_dir(computer.skills_folder(&host, &folder));
     }
     Ok(())
 }

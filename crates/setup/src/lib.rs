@@ -24,7 +24,7 @@ pub use import::Import;
 pub use install::{install, uninstall};
 pub use ran::{hook_ran, told, unheard, unhooked};
 pub use restore::{Copy, backups, restore};
-pub use update::{Npm, check, check_due, news, sweep, update};
+pub use update::{Npm, behind, check, check_due, news, sweep, update};
 
 /// The computer to work on. Nothing in this crate looks at the real one by itself.
 pub struct Computer<'a> {
@@ -46,6 +46,11 @@ impl Computer<'_> {
         let place = |host: &hive_hosts::Host| host.folder(&self.home, self.variable);
         let hosts = hive_hosts::all().into_iter().map(|host| (place(&host), host));
         hosts.filter(|(folder, _)| folder.is_dir()).map(|(folder, host)| (host, folder)).collect()
+    }
+
+    /// The hosts that are on this computer.
+    pub fn installed(&self) -> Vec<hive_hosts::Host> {
+        self.hosts().into_iter().map(|(host, _)| host).collect()
     }
 
     fn skills_folder(&self, host: &hive_hosts::Host, folder: &Path) -> PathBuf {

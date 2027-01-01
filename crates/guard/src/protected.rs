@@ -177,7 +177,9 @@ pub fn key_files(root: &Path) -> Vec<PathBuf> {
             left -= 1;
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_file() && is_env(&name) {
+            // An empty one has nothing to lose.
+            let full = || entry.metadata().is_ok_and(|data| data.len() > 0);
+            if kind.is_file() && is_env(&name) && full() {
                 found.push(plain(&entry.path()));
             } else if kind.is_dir() && depth > 1 && !SKIPPED.contains(&name.as_str()) {
                 folders.push_back((entry.path(), depth - 1));

@@ -96,7 +96,12 @@ fn pre_tool(
     host: &Host,
     request: &Request,
 ) -> Result<(), String> {
-    let (settings, state) = (settings(&mut answer.problems), store.read()?);
+    let settings = settings(&mut answer.problems);
+    // Files stay guarded when the state of the project cannot be read.
+    let state = store.read().unwrap_or_else(|error| {
+        answer.problems.push(error);
+        hive_core::State::default()
+    });
     if let Some((reason, notice)) = guard::refusal(request, store, &state, &settings)? {
         answer.reply = Some(reason);
         answer.notices.push(notice);

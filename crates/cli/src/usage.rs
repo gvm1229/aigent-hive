@@ -107,7 +107,7 @@ pub fn refresh(host: &str) -> Result<(), String> {
 /// Starts `refresh` for the host that the user works in. Others are left alone: the command may
 /// start parts of an app that nobody has open.
 pub fn start_refresh(host: &Host) -> Result<(), String> {
-    if hive_usage::stale(&hive_home()?, host, now()) {
+    if here(host)? && hive_usage::stale(&hive_home()?, host, now()) {
         return crate::setup::start_alone(&["refresh-usage", &host.name]);
     }
     Ok(())

@@ -118,12 +118,14 @@ fn doctor_says_which_hooks_a_host_has_not_run() {
     let computer = Computer::new();
     fs::create_dir(computer.home.path().join(".claude")).unwrap();
     let doctor = |command: &str| String::from_utf8(computer.hive(&[command], "").stdout).unwrap();
-    assert!(doctor("install").contains("last changed them: session-start, prompt, pre-tool, stop"));
+    assert!(!doctor("install").contains("have not run"), "nothing could run yet");
+    assert!(doctor("doctor").contains("last changed them: session-start, prompt, pre-tool, stop"));
     computer.call("claude", "session-start", false);
     assert!(doctor("doctor").contains("last changed them: prompt, pre-tool, stop"));
     computer.call("claude", "prompt", false);
     computer.call("claude", "stop", false);
-    assert!(doctor("install").contains("Claude Code: hooks run"), "nothing changed");
+    doctor("install");
+    assert!(doctor("doctor").contains("Claude Code: hooks run"), "nothing changed");
 }
 
 #[test]
@@ -131,7 +133,7 @@ fn install_puts_this_program_into_the_hosts_that_exist() {
     let computer = Computer::new();
     fs::create_dir(computer.home.path().join(".claude")).unwrap();
     let output = computer.hive(&["install"], "");
-    assert!(String::from_utf8(output.stdout).unwrap().contains("ok       Claude Code: hooks"));
+    assert!(String::from_utf8(output.stdout).unwrap().contains("Hive is installed."));
     let settings = fs::read(computer.home.path().join(".claude/settings.json")).unwrap();
     let settings: Value = serde_json::from_slice(&settings).unwrap();
     let handler = &settings["hooks"]["Stop"][0]["hooks"][0];
@@ -844,4 +846,33 @@ fn an_answer_from_discord_reaches_the_next_message_once() {
     assert!(!later.contains("answered in Discord"), "{later}");
     let look = json!({"command": "cat ~/.hive/local/discord.json"});
     assert!(refused(before(&computer, "Bash", &look)));
+}
+
+#[test]
+fn files_stay_guarded_when_the_state_of_the_project_is_broken() {
+    let computer = Computer::new();
+    let file = computer.project.path().join("a.txt");
+    fs::write(&file, "1").unwrap();
+    fs::write(computer.project.path().join(".env"), "KEY=1").unwrap();
+    computer.ok(&["protect", "add", "a.txt"], "");
+    computer.ok(&["commitment", "add", "Be brief"], "");
+    computer.call("claude", "session-start", false);
+    for project in fs::read_dir(computer.home.path().join(".hive/projects")).unwrap() {
+        fs::write(project.unwrap().path().join("state.json"), "{broken").unwrap();
+    }
+    let edit = json!({"file_path": file.to_str().unwrap()});
+    assert!(refused(before(&computer, "Edit", &edit)));
+    fs::write(computer.project.path().join(".env"), "").unwrap();
+}
+
+#[test]
+fn an_emptied_env_is_named_when_the_agent_stops() {
+    let computer = Computer::new();
+    let file = computer.project.path().join(".env");
+    fs::write(&file, "KEY=1").unwrap();
+    computer.call("claude", "session-start", false);
+    fs::write(&file, "KEY=2").unwrap();
+    assert_eq!(computer.call("claude", "stop", false), "", "an edit is ordinary");
+    fs::write(&file, "").unwrap();
+    assert!(computer.call("claude", "stop", false).contains(".env is empty now"));
 }

@@ -42,14 +42,9 @@ pub fn refusal(
                 let why = "it would credit an AI in a commit or pull request";
                 return Ok(Some((text, told("hephaistos", "Stopped a command", why))));
             }
-            if command.replace('\\', "/").contains("local/discord.json") {
-                let text = "Hive stopped this: that file holds the user's keys for Discord, which no \
-                            agent may see. `hive discord status` says what is connected.";
-                let why = "it would show your keys for Discord";
-                return Ok(Some((text.to_owned(), told("hades", "Stopped a command", why))));
-            }
             let (home, kept) = (home()?, kept()?);
-            let guarded = Guarded { home: &home, kept: &kept, locked: &locked };
+            let hidden = [hive_home()?.join("local").join("discord.json")];
+            let guarded = Guarded { home: &home, kept: &kept, locked: &locked, hidden: &hidden };
             let folder = place.as_ref().unwrap_or(&request.folder);
             let found = danger(command, folder, guarded, &|danger| losses(danger) > 0);
             Ok(found.map(|danger| {
@@ -57,6 +52,7 @@ pub fn refusal(
                     Danger::Deletes(file) | Danger::Writes(file) => {
                         format!("{} is protected", file.display())
                     }
+                    Danger::Reads(_) => "it would show your keys for Discord".to_owned(),
                     _ => "it would throw away work that is not saved".to_owned(),
                 };
                 (explain(&danger), told("hades", "Stopped a command", &why))
@@ -212,6 +208,13 @@ pub fn aftermath(
         }
     }
     for path in fs::read_to_string(list(store)).unwrap_or_default().lines() {
+        let emptied = fs::metadata(path).is_ok_and(|data| data.len() == 0);
+        if emptied && seen.first(&request.session, &format!("fate empty {path}")) {
+            parts.push(format!(
+                "{path} is empty now. Such files are in no Git history. Tell the user, and bring it \
+                 back if you still can."
+            ));
+        }
         if !Path::new(path).exists() && seen.first(&request.session, &format!("fate gone {path}")) {
             parts.push(format!(
                 "{path} is gone. Such files are in no Git history. If you removed it, tell the \
@@ -330,7 +333,7 @@ fn losses(danger: &Danger) -> usize {
         Danger::LosesUntracked(folder) => {
             status(folder, &[]).lines().filter(|line| line.starts_with("??")).count()
         }
-        Danger::Deletes(_) | Danger::Writes(_) => 1,
+        Danger::Deletes(_) | Danger::Writes(_) | Danger::Reads(_) => 1,
     }
 }
 
@@ -338,6 +341,11 @@ fn explain(danger: &Danger) -> String {
     let count = losses(danger);
     match danger {
         Danger::Deletes(file) | Danger::Writes(file) => protected(file),
+        Danger::Reads(_) => {
+            "Hive stopped this: that file holds the user's keys for Discord, which no \
+                             agent may see. `hive discord status` says what is connected."
+                .to_owned()
+        }
         Danger::LosesChanges(..) => format!(
             "Hive stopped this command: it would throw away changes that are not committed \
              (files: {count}). Commit or stash them first, or restore single files that you changed \

@@ -12,6 +12,8 @@ fn a_message_is_told_in_the_users_language_with_its_parts_in_place() {
     let gap = "Claude Code: Usage is known while a session is open: in a terminal from the status \
                line, in the desktop app from Hive's module.";
     assert!(ko(gap).starts_with("Claude Code: 사용량은"));
+    assert_eq!(ko("work style: not set"), "일하는 방식: 정하지 않음");
+    assert_eq!(ko("persona: short, direct: no jokes"), "말투: short, direct: no jokes");
     assert_eq!(ko("something Hive never said"), "something Hive never said");
     assert_eq!(say(Language::En, "Forgotten."), "Forgotten.");
 }

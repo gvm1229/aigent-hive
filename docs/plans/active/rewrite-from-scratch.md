@@ -1,6 +1,6 @@
 # Hive rewrite from scratch
 
-> State: draft 3, 2026-12-31. Planning only. No code changed.
+> State: built as 0.17.0-test.42, 2027-01-02. What is left before stable is the maintainer's trial and approval.
 > Draft 3 fixes the branch layout: `legacy`, `main` (new default) and `develop` only (section 8).
 > Draft 2 applies the from-scratch review: code budget, feature keep list, no copied files, old todo dropped, plan in GitHub issues, one toolchain, hosts as data, rot control, thin slice first. The repository itself stays (maintainer decision).
 > Supersedes the gradual approach in [solid-rewrite.md](solid-rewrite.md). Its design criteria are kept (section 4).
@@ -238,7 +238,7 @@ M measured, D documented by the vendor and not run, I inferred.
 - 3.7 The search test. Done on 2027-01-02, see [search-test.md](../../research/search-test.md): with words that an agent chooses, the right fact is among the ten shown for 35 of 40 reworded or cross-language questions. Small models for meaning search find 22 alone and do not add to the 35. So no meaning search. Agents are told to search with their own words, and facts get names in both languages.
 
 #### Phase 4. Guard checks on the gate (about 900, 4.1 on its own)
-- 4.1 File protection. Prevention: deny edits of protected paths, and shell commands that name them delete a folder above them, or run `git clean -x`. `git reset --hard` and similar are refused only when uncommitted changes would be lost at that moment. Recovery on every host: a comparison at stop and a loud report; files the user protects by name also get a copy and `hive protect restore`, refreshed only when the user accepts a change. Secret files such as `.env*` keep a fingerprint only: loss is reported, but Hive never stores their content. Default list: `.env*`, Hive's state and settings, the hosts' hook files. Honest promise: detection always, restore for files the user names, prevention mostly.
+- 4.1 File protection. Prevention: deny edits of protected paths, and shell commands that name them delete a folder above them, or run `git clean -x`. `git reset --hard` and similar are refused only when uncommitted changes would be lost at that moment. Recovery on every host: a comparison at stop and a loud report; files the user protects by name also get a copy and `hive protect restore`, refreshed only when the user accepts a change. Secret files such as `.env*` are only remembered by name: one that is gone or empty is reported, and Hive never stores their content. An ordinary edit of one is not reported. Default list: `.env*`, Hive's state and settings, the hosts' hook files. Honest promise: detection always, restore for files the user names, prevention mostly.
 - 4.2 AI co-author lines: deny a commit command that contains one, and at stop remind once about commits made on this branch since the session began. Amend only the last, unpushed commit; otherwise tell the user. Text that cloud sessions add to pull requests is out of reach and is said so. The block is on by default for everyone and can be turned off. Claude's own `attribution` setting is offered in setup.
 - 4.3 Worker limit at the moment a worker starts, commander session only.
 - 4.4 Show the matching instructions before the agent asks a question.

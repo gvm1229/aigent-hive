@@ -11,7 +11,9 @@ fn on_if(line: &str, lost: bool) -> Option<Danger> {
     let env = ["/work/app/.env", "/work/app/web/.env.local", "/home/me/.hive/projects"];
     let kept = env.map(PathBuf::from);
     let locked = [PathBuf::from("/work/app/data/orders.db")];
-    let guarded = Guarded { home: Path::new("/home/me"), kept: &kept, locked: &locked };
+    let hidden = [PathBuf::from("/home/me/.hive/local/discord.json")];
+    let guarded =
+        Guarded { home: Path::new("/home/me"), kept: &kept, locked: &locked, hidden: &hidden };
     danger(line, Path::new("/work/app"), guarded, &|_| lost)
 }
 
@@ -170,4 +172,18 @@ fn a_path_is_compared_by_what_it_means() {
     assert!(on("data/orders.db") && on("./web/../data/orders.db"));
     assert!(on("/home/me/.hive/projects/x/state.json"));
     assert!(!on("data/orders.db.bak") && !on("data"));
+}
+
+#[test]
+fn a_hidden_file_may_not_be_named_however_it_is_written() {
+    for line in [
+        "cat /home/me/.hive/local/discord.json",
+        "cat ~/.hive/local/dis*",
+        "cd ~/.hive && head local/discord.json",
+        "bash -c 'cat ~/.hive/local/discord.json'",
+    ] {
+        assert!(matches!(on(line), Some(Danger::Reads(_))), "{line}");
+    }
+    assert_eq!(on("cat > notes.md <<EOF\n~/.hive/local/discord.json\nEOF"), None);
+    assert_eq!(on("ls ~/.hive/local"), None);
 }

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use hive_core::Settings;
+use hive_knowledge::{Sensitive, sensitive};
+use serde_json::Value;
 
 use crate::{Computer, files};
 
@@ -211,11 +213,34 @@ fn wanted(computer: &Computer) -> Result<Vec<PathBuf>, String> {
         list(&computer.hive.join(name), &mut found)?;
     }
     for (host, folder) in computer.hosts() {
-        list(&host.hooks_file(&folder), &mut found)?;
+        let file = host.hooks_file(&folder);
+        if !holds_keys(&file) {
+            list(&file, &mut found)?;
+        }
     }
     // Locks hold nothing, and Windows does not let others read one that is taken.
     found.retain(|file| !file.ends_with("lock"));
     Ok(found)
+}
+
+/// Whether a host's own file has a key or password in it, as some keep them beside the hooks. Such a
+/// file is never copied: Hive stores no keys.
+pub(crate) fn holds_keys(file: &Path) -> bool {
+    fn names_one(value: &Value) -> bool {
+        let words = ["token", "secret", "password", "apikey", "api_key", "api-key", "credential"];
+        match value {
+            Value::Object(fields) => fields.iter().any(|(name, value)| {
+                let name = name.to_lowercase();
+                let filled = value.as_str().is_some_and(|text| !text.is_empty());
+                filled && words.iter().any(|word| name.contains(word)) || names_one(value)
+            }),
+            Value::Array(items) => items.iter().any(names_one),
+            _ => false,
+        }
+    }
+    let Ok(text) = fs::read_to_string(file) else { return false };
+    matches!(sensitive(&text), Some(Sensitive::Secret(_)))
+        || serde_json::from_str(text.trim_start_matches('\u{feff}')).is_ok_and(|v| names_one(&v))
 }
 
 /// Adds every file at or under `path`. Links are left out.

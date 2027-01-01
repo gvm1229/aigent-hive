@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::{Computer, files};
 
 const DAY: u64 = 24 * 60 * 60;
+/// Beside the program of the hooks.
+const VERSION_FILE: &str = "version.txt";
 
 /// Runs npm with these arguments and returns what it prints.
 pub type Npm<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
@@ -32,7 +34,8 @@ pub(crate) fn place_program(computer: &Computer) -> Result<(), String> {
     files::make(target.parent().unwrap_or(&computer.hive))?;
     fs::copy(&computer.program, &next).map_err(|e| files::at(&next, e))?;
     set_aside(&target)?;
-    fs::rename(&next, &target).map_err(|e| files::at(&target, e))
+    fs::rename(&next, &target).map_err(|e| files::at(&target, e))?;
+    files::write(&target.with_file_name(VERSION_FILE), env!("CARGO_PKG_VERSION"))
 }
 
 /// Whether the hooks run the same program as this one.
@@ -49,7 +52,18 @@ pub(crate) fn same(computer: &Computer) -> Result<bool, String> {
     Ok(read(&target)? == read(&computer.program)?)
 }
 
+/// Whether the hooks run an older program than this one. Quick enough for every command.
+pub fn behind(computer: &Computer) -> bool {
+    let file = computer.hook_program().with_file_name(VERSION_FILE);
+    let theirs = files::read(&file).unwrap_or_default();
+    !theirs.is_empty() && is_newer(env!("CARGO_PKG_VERSION"), &theirs)
+}
+
 pub(crate) fn remove_program(computer: &Computer) -> Result<(), String> {
+    let version = computer.hook_program().with_file_name(VERSION_FILE);
+    if version.exists() {
+        fs::remove_file(&version).map_err(|e| files::at(&version, e))?;
+    }
     set_aside(&computer.hook_program())?;
     sweep(computer);
     Ok(())
