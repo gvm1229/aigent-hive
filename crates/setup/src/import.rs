@@ -8,7 +8,7 @@ use hive_core::{Language, Scope, Settings, Store, Trigger, project_root};
 use serde::Deserialize;
 
 use crate::backup::{Moved, backup};
-use crate::{Computer, files};
+use crate::{Computer, convert, files};
 
 /// Folders that hold more than Hive. Only things inside them may be moved away.
 const SHARED: [&str; 7] =
@@ -107,7 +107,10 @@ impl Import {
         }
         // Copied to the side first: the source may be inside something that is moved away.
         let staged = computer.hive.join("knowledge.next");
+        let mut projects = String::new();
         if let Some(folder) = &self.knowledge {
+            // The old list of projects says which facts belong where.
+            projects = files::read(&folder.with_file_name("config").join("collections.yml"))?;
             files::copy(folder, &staged)?;
         }
         for path in &self.remove {
@@ -118,6 +121,7 @@ impl Import {
         if self.knowledge.is_some() {
             files::copy(&staged, &computer.hive.join("knowledge"))?;
             fs::remove_dir_all(&staged).map_err(|e| files::at(&staged, e))?;
+            convert(computer, &projects)?;
         }
         if self.language.is_some() || self.persona.is_some() {
             let mut settings = Settings::read(&computer.hive)?;

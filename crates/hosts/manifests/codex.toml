@@ -4,6 +4,7 @@ notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Codex skips new or changed hooks until you approve them with /hooks.",
   "Cloud tasks do not run local hooks.",
+  "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 
 [config]
@@ -20,6 +21,7 @@ session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
 prompt = "prompt"
+cleared = ["source", "clear"]
 
 # Codex runs an agent's commands in a sandbox that cannot write to the home folder.
 [sandbox]

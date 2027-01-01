@@ -116,12 +116,12 @@ fn doctor_says_which_hooks_a_host_has_not_run() {
     let computer = Computer::new();
     fs::create_dir(computer.home.path().join(".claude")).unwrap();
     let doctor = |command: &str| String::from_utf8(computer.hive(&[command], "").stdout).unwrap();
-    assert!(doctor("install").contains("last changed them: session-start, prompt, stop"));
+    assert!(doctor("install").contains("last changed them: session-start, prompt, pre-tool, stop"));
     computer.call("claude", "session-start", false);
-    assert!(doctor("doctor").contains("last changed them: prompt, stop"));
+    assert!(doctor("doctor").contains("last changed them: prompt, pre-tool, stop"));
     computer.call("claude", "prompt", false);
     computer.call("claude", "stop", false);
-    assert!(doctor("install").contains("Claude Code: hooks have run"), "nothing changed");
+    assert!(doctor("install").contains("Claude Code: hooks run"), "nothing changed");
 }
 
 #[test]
@@ -251,4 +251,76 @@ fn another_host_takes_over_what_the_user_was_doing() {
     computer.ok(&["settings", "slots", "2"], "");
     let copy = computer.ok(&["backup"], "");
     assert!(Path::new(copy.trim()).is_dir() && !Path::new(copy.trim()).join("local").exists());
+}
+
+#[test]
+fn a_fact_saved_once_is_found_again() {
+    let computer = Computer::new();
+    let add = |args: &[&str]| computer.ok(&[&["knowledge", "add"], args].concat(), "");
+    add(&["commit-language", "Commits are in English.", "--name", "커밋 언어"]);
+    let replaced = add(&["commit-language", "Commits are in Korean.", "--name", "커밋 언어"]);
+    assert!(replaced.contains("replaced: Commits are in English."));
+    let found = computer.ok(&["knowledge", "search", "커밋은", "무슨", "언어로"], "");
+    assert_eq!(found.trim(), "commit-language: Commits are in Korean.");
+    let refused = computer.hive(&["knowledge", "add", "my-mail", "me@mail.com"], "");
+    assert!(String::from_utf8(refused.stderr).unwrap().contains("--confidential"));
+    computer.ok(&["knowledge", "remove", "commit-language"], "");
+    assert_eq!(computer.ok(&["knowledge", "list"], ""), "");
+}
+
+#[test]
+fn a_lasting_problem_is_told_once_and_heals_where_it_can() {
+    let computer = Computer::new();
+    let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": "hello"});
+    let say = || computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    say();
+    let local = fs::read_dir(computer.home.path().join(".hive/local")).unwrap();
+    let kept = local.map(|entry| entry.unwrap().path().join("recent.json"));
+    let kept = kept.into_iter().find(|path| path.is_file()).unwrap();
+    fs::write(&kept, "{\"messages\": [").unwrap();
+    assert_eq!(say(), "");
+    assert!(computer.ok(&["recent"], "").contains("hello"), "the file starts again");
+    computer.ok(&["recent", "--forget"], "");
+    assert!(computer.ok(&["recent"], "").contains("keeps no messages"));
+
+    let broken = || computer.ok(&["hook", "claude", "stop"], "{}");
+    assert!(broken().contains("did not send"));
+    assert_eq!(broken(), "", "the same notice comes at most once an hour");
+}
+
+#[test]
+fn what_looks_like_a_key_is_not_kept() {
+    let computer = Computer::new();
+    let text = format!("use sk-{} please", "a1".repeat(20));
+    let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": text});
+    computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    assert!(computer.ok(&["recent"], "").contains("keeps no messages"));
+}
+
+#[test]
+fn a_conversation_without_a_folder_works() {
+    let computer = Computer::new();
+    let input = json!({"conversationId": "s1", "cwd": ""});
+    let told = computer.ok(&["hook", "antigravity", "session-start"], &input.to_string());
+    assert!(told.contains("Hive keeps what the user decided") && !told.contains("problem"));
+}
+
+#[test]
+fn a_message_brings_the_facts_that_matter_once() {
+    let computer = Computer::new();
+    let add = |args: &[&str]| computer.ok(&[&["knowledge", "add"], args].concat(), "");
+    add(&["login-cookie", "The login page keeps the old cookie.", "--name", "로그인 쿠키"]);
+    add(&["home-phone", "My phone is 010-1234-5678 at home.", "--confidential"]);
+    let say = |text: &str| {
+        let cwd = computer.project.path();
+        let input = json!({"session_id": "s1", "cwd": cwd, "prompt": text});
+        computer.ok(&["hook", "claude", "prompt"], &input.to_string())
+    };
+    let told: Value = serde_json::from_str(&say("로그인 쿠키를 고쳐 줘")).unwrap();
+    let context = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(context.contains("- login-cookie: The login page") && !context.contains("phone"));
+    assert_eq!(say("로그인 쿠키는 어떻게 됐어"), "", "this session has seen it");
+    assert!(say("put my home phone on the form").contains("confidential"));
+    computer.call("claude", "session-start", false);
+    assert!(say("로그인 쿠키 다시").contains("login-cookie"), "its memory was lost");
 }

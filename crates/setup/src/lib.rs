@@ -1,21 +1,25 @@
 //! Putting Hive on a computer and taking it off: install, doctor, backup and import.
 
 mod backup;
+mod convert;
 mod doctor;
 mod files;
 mod import;
 mod install;
 mod ran;
+mod restore;
 mod skills;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub use backup::{backup, backup_due};
+pub use convert::{Converted, convert};
 pub use doctor::{Finding, doctor};
 pub use import::Import;
 pub use install::{install, uninstall};
-pub use ran::hook_ran;
+pub use ran::{hook_ran, told, unheard};
+pub use restore::{Copy, backups, restore};
 
 /// The computer to work on. Nothing in this crate looks at the real one by itself.
 pub struct Computer<'a> {

@@ -30,12 +30,22 @@ pub struct Settings {
     /// Older backups go when all together take more than this.
     #[serde(default = "default_backup_limit", skip_serializing_if = "is_default_backup_limit")]
     pub backup_limit_mb: u64,
+    /// Where backups go instead of `hive-backups` in the home folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_place: Option<PathBuf>,
+    /// Whether backups hold the confidential facts.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub backup_confidential: bool,
     /// Whether an agent may credit an AI in commits and pull requests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_attribution: bool,
     /// The user's model for a kind of work, then for a host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_slots() -> usize {
@@ -58,6 +68,8 @@ impl Default for Settings {
             persona: None,
             slots: default_slots(),
             backup_limit_mb: default_backup_limit(),
+            backup_place: None,
+            backup_confidential: true,
             ai_attribution: false,
             models: BTreeMap::new(),
         }

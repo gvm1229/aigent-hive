@@ -22,8 +22,15 @@ pub enum Command {
     /// Your model for each kind of work
     #[command(subcommand)]
     Model(Model),
+    /// Save and find what agents should know again later
+    #[command(subcommand)]
+    Knowledge(Knowledge),
     /// Show the user's last messages in this project, from any session
-    Recent,
+    Recent {
+        /// Delete them
+        #[arg(long)]
+        forget: bool,
+    },
     /// Show how much of each subscription is used
     Usage,
     /// Show or change your settings
@@ -48,6 +55,8 @@ pub enum Command {
         /// Do nothing when the newest copy is less than a day old
         #[arg(long, hide = true)]
         daily: bool,
+        #[command(subcommand)]
+        command: Option<Backup>,
     },
     /// Move from an old Hive with a file your agent wrote
     Import {
@@ -162,6 +171,59 @@ pub enum Question {
 }
 
 #[derive(Subcommand)]
+pub enum Backup {
+    /// Show every copy, newest first
+    List,
+    /// Bring Hive's data back as it was. The present state is copied first
+    Restore {
+        /// The copy, for example: copy-1798848000
+        copy: String,
+        /// Only this file or folder, as it is in the copy, for example: .hive/settings.toml
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Knowledge {
+    /// Save a fact. One with the same key is replaced
+    Add {
+        /// Names the subject, for example: commit-language
+        key: String,
+        text: String,
+        /// Another word for the subject, such as the same in Korean or English. At most three
+        #[arg(long = "name", value_name = "WORDS")]
+        names: Vec<String>,
+        /// The last day on which it holds, for example: 2027-01-31
+        #[arg(long, value_name = "DAY")]
+        until: Option<String>,
+        /// It holds in every project
+        #[arg(long)]
+        global: bool,
+        /// It is about a person, such as an address. Kept apart from the rest
+        #[arg(long)]
+        confidential: bool,
+        /// It looks personal and is not
+        #[arg(long, conflicts_with = "confidential")]
+        not_personal: bool,
+    },
+    /// Find facts
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+    },
+    /// Show every fact of this project and the global ones
+    List,
+    /// Delete a fact
+    Remove { key: String },
+    /// Turn the facts of an old Hive into new ones. The old files go to a backup
+    Convert {
+        /// The old `collections.yml`, which says where the projects were
+        #[arg(long, value_name = "FILE")]
+        projects: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum Orchestrate {
     /// Make a session the commander of this project
     Start {
@@ -196,6 +258,13 @@ pub enum Settings {
     BackupLimit {
         #[arg(value_name = "MB")]
         mb: u64,
+    },
+    /// Put backups on another drive or folder. `default` is `hive-backups` in your home folder
+    BackupPlace { folder: PathBuf },
+    /// Say whether backups hold the confidential facts: true or false
+    BackupConfidential {
+        #[arg(action = clap::ArgAction::Set)]
+        included: bool,
     },
     /// Say whether agents may credit an AI in commits and pull requests: true or false
     AiAttribution {

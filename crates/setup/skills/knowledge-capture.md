@@ -1,0 +1,29 @@
+---
+name: knowledge-capture
+description: Save what later work will need again, such as a preference, a decision or a surprise about this project, so that it is there in every app and session. Use when the user says to remember something, corrects you in a way that will come up again, or decides something lasting.
+---
+
+# Save what will be needed again
+
+Not saving is the default. A wrong or needless fact is shown to every later session and does harm. Save only when all of this is true:
+
+- The user said it, or you saw it proven. Never a guess.
+- Later work will go wrong or take longer without it.
+- The repository does not say it already, in code, documents or rule files.
+- It is not about this one task ("only today", "this time"). If it ends on a known day, give `--until`.
+
+An instruction to follow, such as "always" or "never", is not a fact. Use `hive commitment add` for it.
+
+1. Look first: `hive knowledge search WORDS`. If a fact on the same subject exists, use its key again, and the new text replaces the old one. Never add a second key for a change.
+2. Save: `hive knowledge add KEY "TEXT" --name "OTHER WORDS"`.
+   - `KEY` names the subject in small English letters and dashes: `commit-language`, not `user-wants-korean-commits`.
+   - `TEXT` is one or two sentences that make sense alone in a year. Write real dates, never "today". Give the reason if the user gave one.
+   - `--name` up to three times: what the user would call it in Korean and in English. Without it a question in the other language may not find the fact.
+   - `--global` if it holds in every project.
+3. Something about a person, such as a name with an address, phone, email or career: add `--confidential`. Never put a confidential fact into a file of a project, a commit, an issue or a message to others unless the user asks for that.
+4. Passwords, keys and tokens: never save them anywhere.
+5. When the user asks to forget something: `hive knowledge remove KEY`, and nothing else. Do not save that it was removed.
+
+A correction applies to the mistake it was about. Do not turn it into a general rule.
+
+Tell the user in one line what you saved.

@@ -35,4 +35,4 @@ You read the old install and write one file. `hive import` does every step that 
    On Windows, put paths in single quotes: `'C:\Users\me\.hive\config'`.
 3. Run `hive import hive-import.toml`. It checks the file and lists the steps without doing them. Show the list to the user and ask whether to go on.
 4. After a yes, run `hive import hive-import.toml --yes`, then `hive install`.
-5. Run `hive doctor` and fix what it reports. Tell the user where the backup is, what moved over and what you left out.
+5. Run `hive doctor` and fix what it reports. If it names facts of an old Hive, run `hive knowledge convert`. With `--projects` and the old `collections.yml` (in `~/.hive/config`, or in a backup under `~/hive-backups`) each fact also finds its project. Tell the user where the backup is, what moved over and what you left out.

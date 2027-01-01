@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, backup, files, ran, skills};
+use crate::{Computer, backup, convert, files, ran, skills};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     check("settings can be read", Settings::read(&computer.hive).map(|_| ()));
     check("agents can run `hive`", on_path(computer));
     check("nothing is left of an old Hive", no_old_hive(computer));
+    check("every fact can be found", no_old_facts(computer));
     let hosts = computer.hosts();
     if hosts.is_empty() {
         check("", Err("found none of Claude Code, Codex and Antigravity".to_owned()));
@@ -33,9 +34,9 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     for (host, folder) in &hosts {
         let title = &host.title;
         if let Some(file) = host.sandbox_file(folder) {
-            let projects = computer.hive.join("projects");
-            let writes = files::read(&file)
-                .and_then(|text| host.may_write(&text, &projects).map_err(|e| files::at(&file, e)));
+            let writes = files::read(&file).and_then(|text| {
+                host.may_write(&text, &computer.hive).map_err(|e| files::at(&file, e))
+            });
             check(&format!("{title}: agents can save to Hive"), writes);
         }
         let file = host.hooks_file(folder);
@@ -52,6 +53,16 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
             current.and_then(|ok| ok.then_some(()).ok_or_else(outdated)),
         );
     }
+    if Settings::read(&computer.hive).is_ok_and(|settings| !settings.ai_attribution) {
+        found.push(Finding::Note(
+            "agents may not credit an AI in commits; `hive settings ai-attribution true` allows it"
+                .to_owned(),
+        ));
+    }
+    if let Ok(bytes) = backup::used(computer) {
+        let mb = bytes.div_ceil(1024 * 1024);
+        found.push(Finding::Good(format!("Hive keeps {mb} MB in {}", computer.hive.display())));
+    }
     found.push(match backup::summary(computer) {
         Ok(None) => Finding::Note("no backup yet; Hive makes one a day".to_owned()),
         Ok(Some((count, bytes, newest))) => {
@@ -64,14 +75,16 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     for (host, _) in hosts {
         let silent = ran::silent(computer, &host);
         let title = &host.title;
-        found.push(if silent.is_empty() {
-            Finding::Good(format!("{title}: hooks have run"))
-        } else {
-            let silent = silent.join(", ");
+        let names = silent.iter().map(|event| event.name()).collect::<Vec<_>>().join(", ");
+        found.push(if ran::skips(&silent) {
             Finding::Note(format!(
-                "{title}: not run since Hive last changed them: {silent}. Send a message there; if \
-                 this stays, the app skips Hive's hooks"
+                "{title}: these hooks have not run since Hive last changed them: {names}. Start a \
+                 new session there and send a message. If this stays, the app skips Hive's hooks"
             ))
+        } else {
+            let days = ran::days_since(computer, &host);
+            let rest = if names.is_empty() { names } else { format!("; not seen yet: {names}") };
+            Finding::Good(format!("{title}: hooks run, last {days} days ago{rest}"))
         });
         let notes = host.gaps.iter().map(|gap| Finding::Note(format!("{}: {gap}", host.title)));
         found.extend(notes);
@@ -88,6 +101,15 @@ fn on_path(computer: &Computer) -> Result<(), String> {
         "`hive` is not on the PATH, so agents cannot run it; run `npm install -g aigent-hive`"
             .to_owned()
     })
+}
+
+fn no_old_facts(computer: &Computer) -> Result<(), String> {
+    match convert::old_facts(computer) {
+        None => Ok(()),
+        Some(folder) => {
+            Err(files::at(&folder, "facts of an old Hive; run `hive knowledge convert`"))
+        }
+    }
 }
 
 /// Versions up to 0.17.0-test.39 kept their settings in a folder that this one does not use.

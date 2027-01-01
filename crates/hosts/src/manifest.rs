@@ -118,6 +118,8 @@ struct Input {
     /// How a message starts that the host wrote itself, such as a report of a helper.
     #[serde(default)]
     not_the_user: Vec<String>,
+    /// A field and its value when a session starts because the user cleared the last one.
+    cleared: Option<(String, String)>,
 }
 
 /// How the host describes the tool an agent is about to use.
@@ -155,6 +157,8 @@ pub struct Request {
     pub may_hold: bool,
     /// What the user just wrote. `None` when the host wrote it.
     pub prompt: Option<String>,
+    /// The user just cleared the conversation and wants a fresh start.
+    pub cleared: bool,
     /// The shell command the agent is about to run.
     pub command: Option<String>,
 }
@@ -218,6 +222,10 @@ impl Host {
         for (field, wanted) in &self.hook(event).only_if {
             may_hold &= text(field)? == *wanted;
         }
+        let cleared =
+            self.input.cleared.as_ref().is_some_and(|(field, value)| {
+                input.get(field).and_then(Value::as_str) == Some(value)
+            });
         let prompt = (event == Event::Prompt).then(|| text(&self.input.prompt)).transpose()?;
         let prompt = prompt.filter(|prompt| {
             let start = prompt.trim_start();
@@ -227,17 +235,18 @@ impl Host {
             .then(|| self.command(&Value::Object(input)))
             .transpose()?
             .flatten();
-        Ok(Request { session, folder: folder.into(), may_hold, prompt, command })
+        Ok(Request { session, folder: folder.into(), may_hold, prompt, cleared, command })
     }
 
     /// The command, when the tool is a shell.
     fn command(&self, input: &Value) -> Result<Option<String>, String> {
-        let text = |at: &String| {
+        let text = |at: &str| {
             let value = input.pointer(at).and_then(Value::as_str);
             value.ok_or_else(|| format!("{} did not send `{at}`", self.title))
         };
-        if !self.tool.shells.iter().any(|shell| Ok(shell.as_str()) == text(&self.tool.name)) {
-            return text(&self.tool.name).map(|_| None);
+        let name = text(&self.tool.name)?;
+        if !self.tool.shells.iter().any(|shell| shell == name) {
+            return Ok(None);
         }
         text(&self.tool.command).map(|command| Some(command.to_owned()))
     }

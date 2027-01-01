@@ -46,6 +46,32 @@ pub fn backup(daily: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
+    use crate::args::Backup;
+    let computer = computer()?;
+    match command {
+        Backup::List => {
+            for copy in hive_setup::backups(&computer)? {
+                let hours = computer.now.saturating_sub(copy.time) / 3600;
+                let ago = if hours < 48 {
+                    format!("{hours} hours ago")
+                } else {
+                    format!("{} days ago", hours / 24)
+                };
+                println!("{}  {ago}, {} files", copy.name, copy.files);
+            }
+        }
+        Backup::Restore { copy, path } => {
+            let (changed, before) = hive_setup::restore(&computer, &copy, path.as_deref())?;
+            println!("{changed} files changed.");
+            if let Some(before) = before {
+                println!("The state from just before is in {}.", before.display());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Starts the daily backup on its own, because copying can take longer than a hook may.
 pub fn start_daily_backup() -> Result<(), String> {
     let computer = computer()?;
@@ -65,8 +91,40 @@ pub fn start_daily_backup() -> Result<(), String> {
     command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Whether the user already knows this. When that cannot be stored, only the start of a
+/// session may say it, so it does not come back with every command.
+pub fn told(host: &hive_hosts::Host, event: hive_hosts::Event, notice: &str) -> bool {
+    computer()
+        .and_then(|computer| hive_setup::told(&computer, host, notice))
+        .unwrap_or(event != hive_hosts::Event::SessionStart)
+}
+
+pub fn unheard() -> Result<Vec<String>, String> {
+    hive_setup::unheard(&computer()?)
+}
+
 pub fn hook_ran(host: &hive_hosts::Host, event: hive_hosts::Event) -> Result<(), String> {
     hive_setup::hook_ran(&computer()?, host, event)
+}
+
+/// Converts the facts of an old Hive and says what became of them.
+pub fn convert(projects: Option<&Path>) -> Result<(), String> {
+    let read = |file| fs::read_to_string(file).map_err(|e| format!("{}: {e}", Path::display(file)));
+    let projects = projects.map(read).transpose()?.unwrap_or_default();
+    let Some(done) = hive_setup::convert(&computer()?, &projects)? else {
+        println!("There are no old facts.");
+        return Ok(());
+    };
+    println!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
+    println!("Left out {} that no longer held.", done.retired);
+    if !done.secret.is_empty() {
+        println!("Left out because they look like a password or key: {}", done.secret.join(", "));
+    }
+    for (project, count) in &done.homeless {
+        println!("{count} facts belong to a project that is not known here, kept as {project}.");
+    }
+    println!("The old files are in {}.", done.backup.display());
+    Ok(())
 }
 
 pub fn import(file: &Path, yes: bool) -> Result<(), String> {

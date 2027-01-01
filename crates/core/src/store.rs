@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::State;
+use crate::identity::folder_name;
 
 const SCHEMA: u32 = 1;
 
@@ -26,13 +27,10 @@ struct Document<S> {
 impl Store {
     /// The store for the project at `root`, kept under Hive's own folder `home`.
     pub fn new(home: &Path, root: &Path) -> Self {
-        let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy());
-        let name: String =
-            name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        let key = fnv1a(root.to_string_lossy().as_bytes());
+        let name = folder_name(root);
         Self {
-            dir: home.join("projects").join(format!("{name}-{key:016x}")),
-            local: home.join("local").join(format!("{name}-{key:016x}")),
+            dir: home.join("projects").join(&name),
+            local: home.join("local").join(&name),
             root: root.to_owned(),
         }
     }
@@ -86,11 +84,4 @@ impl Store {
 
 fn at(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{}: {error}", path.display())
-}
-
-/// A hash that never changes between Rust versions, unlike the standard library's.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }

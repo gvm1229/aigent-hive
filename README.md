@@ -25,7 +25,7 @@ npm install -g aigent-hive@test
 hive install
 ```
 
-`hive install` adds hooks and skills to the apps it finds, and ends with a check. In Codex, approve Hive's hooks once with `/hooks`; until then Codex ignores them. Codex's sandbox also keeps agents from saving to Hive; the check names the one folder to allow. Run `hive install` again after an update or a change of Node version.
+`hive install` adds hooks and skills to the apps it finds, and ends with a check. In Codex, approve Hive's hooks with `/hooks` after installing and after an update that changes them; until then Codex ignores them. Codex's sandbox also keeps agents from saving to Hive; the check names the one folder to allow. Run `hive install` again after an update or a change of Node version.
 
 Coming from an older Hive? Ask your agent to use the `hive-migrate` skill. Old files are moved to a backup and not deleted.
 
@@ -39,7 +39,7 @@ To leave: `hive uninstall`, then `npm uninstall -g aigent-hive`. Your data stays
 
 ## Privacy
 
-Hive runs on your computer and sends nothing anywhere: no telemetry, no crash reports. It never asks for an API key and never reads a sign-in token. Instructions and work are plain files in `~/.hive`.
+Hive runs on your computer and sends nothing anywhere: no telemetry, no crash reports. It never asks for an API key and never reads a sign-in token. Instructions, work and knowledge are plain files in `~/.hive`. So another app can take over when a limit ends a session, Hive keeps your last five messages per project for a week, on this computer only. `hive recent` shows them and `hive recent --forget` deletes them.
 
 ## More
 

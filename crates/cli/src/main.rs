@@ -3,6 +3,7 @@
 mod args;
 mod checklist;
 mod hook;
+mod knowledge;
 mod setup;
 
 use std::ffi::OsString;
@@ -32,7 +33,8 @@ fn run(command: Command) -> Result<(), String> {
         Command::Question(command) => question(&here()?, command),
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
-        Command::Recent => recent(&here()?),
+        Command::Knowledge(command) => knowledge::run(command),
+        Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
@@ -40,7 +42,8 @@ fn run(command: Command) -> Result<(), String> {
         Command::Install => setup::install(),
         Command::Uninstall => setup::uninstall(),
         Command::Doctor => setup::doctor(),
-        Command::Backup { daily } => setup::backup(daily),
+        Command::Backup { command: Some(command), .. } => setup::old_backups(command),
+        Command::Backup { daily, command: None } => setup::backup(daily),
         Command::Import { file, yes } => setup::import(&file, yes),
         Command::Hook { host, event } => hook::hook(&host, event),
     }
@@ -108,12 +111,19 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
     })
 }
 
-fn recent(store: &Store) -> Result<(), String> {
-    let now = now();
-    for message in hive_core::Recent::read(store.local())?.messages {
-        let minutes = now.saturating_sub(message.at) / 60;
-        let (host, session) = (message.host, message.session);
-        println!("{host}, session {session}, {minutes} minutes ago:\n{}\n", message.text);
+fn recent(store: &Store, forget: bool) -> Result<(), String> {
+    if forget {
+        hive_core::Recent::forget(store.local())?;
+        println!("Forgotten.");
+        return Ok(());
+    }
+    let messages = hive_core::Recent::read(store.local())?.messages;
+    if messages.is_empty() {
+        println!("Hive keeps no messages here.");
+    }
+    for message in messages {
+        let ago = message.ago(now());
+        println!("{}, session {}, {ago}:\n{}\n", message.host, message.session, message.text);
     }
     Ok(())
 }
@@ -210,7 +220,11 @@ fn settings(command: Settings) -> Result<(), String> {
             println!("language: {language}");
             println!("slots: {}", settings.slots);
             println!("backup limit: {} MB", settings.backup_limit_mb);
-            println!("AI attribution in commits: {}", settings.ai_attribution);
+            let place = settings.backup_place.as_deref().unwrap_or(Path::new("default"));
+            println!("backup place: {}", place.display());
+            println!("confidential facts in backups: {}", settings.backup_confidential);
+            let credit = if settings.ai_attribution { "allowed" } else { "refused" };
+            println!("AI credit in commits: {credit}");
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -223,6 +237,30 @@ fn settings(command: Settings) -> Result<(), String> {
         Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots } => settings.slots = slots.into(),
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
+        Settings::BackupPlace { folder } if folder.as_os_str() == "default" => {
+            settings.backup_place = None;
+        }
+        Settings::BackupPlace { folder } => {
+            if !folder.is_absolute() || !folder.is_dir() || folder.starts_with(&home) {
+                return Err("name an existing folder with its full path, outside ~/.hive".into());
+            }
+            println!("New backups go there. The old ones stay where they are.");
+            settings.backup_place = Some(folder);
+        }
+        Settings::BackupConfidential { included } => {
+            settings.backup_confidential = included;
+            println!(
+                "{}",
+                if included {
+                    "Backups hold the confidential facts. Nothing is lost when this computer \
+                     breaks, if the backups are on another drive. Whoever can open that place can \
+                     read them."
+                } else {
+                    "Backups leave the confidential facts out. They cannot leak from there. They \
+                     are lost with this computer, and a restore cannot bring them back."
+                }
+            );
+        }
         Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());

@@ -3,8 +3,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hive_core::{Settings, Store, project_root};
-use hive_setup::{Computer, Finding, Import, backup, backup_due, doctor, install, uninstall};
+use hive_core::{Settings, Store, project_names, project_root};
+use hive_knowledge::Knowledge;
+use hive_setup::{
+    Computer, Finding, Import, backup, backup_due, backups, convert, doctor, install, restore,
+    uninstall,
+};
 use tempfile::TempDir;
 
 /// Runs `test` on a made-up computer that has the given host folders and `hive` on the PATH.
@@ -272,5 +276,123 @@ fn install_and_uninstall_copy_everything_first() {
         assert!(first.join(".hive/knowledge/a.md").exists());
         uninstall(computer).unwrap();
         assert_eq!(kept(computer).len(), 2);
+    });
+}
+
+#[test]
+fn old_facts_become_new_ones_and_the_old_files_go_to_a_backup() {
+    on_computer(&[], |computer| {
+        let app = computer.home.join("app");
+        fs::create_dir_all(&app).unwrap();
+        let claims = computer.hive.join("knowledge/Claims");
+        let old = |folder: &str, name: &str, head: &str, text: &str| {
+            let head = format!("---\nschema_version: 3\nclaim_key: {head}\n---\n\n{text}\n");
+            write(&claims.join(folder).join(format!("{name}.md")), &head);
+        };
+        old("user-root", "a", "Tone.short\nstatus: user-stated", "Answer briefly.");
+        old("user-root", "b", "tone.old\nstatus: superseded", "Answer at length.");
+        old("user-root", "c", "gone\nlifetime:\n  deprecated:\n    at: x", "Old.");
+        old("user-root", "d", "mail\nstatus: observed", "Write to me@mail.com");
+        let names = "deploy\nsubject: release/flow\nlifetime:\n  recorded_at: 2026-12-05T17:44:44Z\n  aliases:\n  - 자동 배포\n  - 'auto'";
+        old("collection-1", "e", names, "Deploys run alone.");
+        old("collection-2", "f", "lost", "Nobody knows where.");
+        let projects = format!(
+            "collections:\n- collection_id: collection-1\n  local_locator: {}\n",
+            app.display()
+        );
+        assert!(problems(computer).iter().any(|p| p.contains("hive knowledge convert")));
+        let done = convert(computer, &projects).unwrap().unwrap();
+        assert_eq!((done.kept, done.confidential, done.retired), (4, 1, 2));
+        assert_eq!(done.homeless.len(), 1);
+        assert!(done.backup.join(".hive/knowledge/Claims/user-root/b.md").is_file());
+        assert!(!claims.exists());
+        assert!(computer.hive.join("private/global/mail.md").is_file());
+
+        let store = Knowledge::new(&computer.hive, project_names(&project_root(&app).unwrap()));
+        let found = store.search("자동 배포", 1, "2027-01-02").unwrap();
+        assert_eq!(found[0].key, "deploy");
+        assert_eq!(found[0].names, ["자동 배포", "auto", "release flow"]);
+        assert_eq!(found[0].added, "2026-12-05");
+        assert_eq!(store.facts("2027-01-02").unwrap().len(), 3);
+        assert_eq!(convert(computer, "").unwrap(), None);
+    });
+}
+
+/// The same computer at another time.
+fn later<'a>(computer: &Computer<'a>, now: u64) -> Computer<'a> {
+    Computer {
+        home: computer.home.clone(),
+        hive: computer.hive.clone(),
+        program: computer.program.clone(),
+        now,
+        ..*computer
+    }
+}
+
+#[test]
+fn a_restore_brings_everything_back_and_keeps_what_was_there() {
+    on_computer(&[".claude"], |computer| {
+        let note = computer.hive.join("knowledge/global/a.md");
+        let extra = computer.hive.join("knowledge/global/b.md");
+        let hooks = computer.home.join(".claude/settings.json");
+        write(&note, "first");
+        write(&hooks, "{}");
+        let first = backup(&later(computer, 100)).unwrap().unwrap();
+        let first = first.file_name().unwrap().to_str().unwrap().to_owned();
+        write(&note, "second");
+        write(&extra, "new");
+        write(&hooks, "{\"a\": 1}");
+
+        let (changed, before) = restore(&later(computer, 200), &first, None).unwrap();
+        assert_eq!(changed, 2);
+        assert_eq!(fs::read_to_string(&note).unwrap(), "first");
+        assert!(!extra.exists());
+        assert!(fs::read_to_string(&hooks).unwrap().contains('a'), "hooks only when named");
+        let before = before.unwrap();
+        assert_eq!(fs::read_to_string(before.join(".hive/knowledge/global/b.md")).unwrap(), "new");
+
+        let second = before.file_name().unwrap().to_str().unwrap();
+        let only = Path::new(".hive/knowledge/global/b.md");
+        restore(&later(computer, 300), second, Some(only)).unwrap();
+        assert!(extra.exists());
+        assert_eq!(fs::read_to_string(&note).unwrap(), "first");
+        for (copy, path) in [("copy-7", None), ("../x", None), (second, Some("../../x"))] {
+            assert!(restore(computer, copy, path.map(Path::new)).is_err());
+        }
+        assert_eq!(backups(computer).unwrap()[0].time, 300);
+    });
+}
+
+#[test]
+fn the_oldest_copy_can_be_restored_when_there_are_as_many_as_allowed() {
+    on_computer(&[], |computer| {
+        let note = computer.hive.join("knowledge/global/a.md");
+        for round in 1..=11 {
+            write(&note, &format!("round {round}"));
+            if round < 11 {
+                backup(&later(computer, round)).unwrap();
+            }
+        }
+        restore(&later(computer, 20), "copy-1", None).unwrap();
+        assert_eq!(fs::read_to_string(&note).unwrap(), "round 1");
+    });
+}
+
+#[test]
+fn backups_go_where_the_user_wants_without_what_they_leave_out() {
+    on_computer(&[], |computer| {
+        let drive = computer.home.join("drive");
+        fs::create_dir(&drive).unwrap();
+        write(&computer.hive.join("private/global/phone.md"), "secret");
+        write(&computer.hive.join("knowledge/global/a.md"), "fact");
+        let mut settings = Settings::default();
+        settings.backup_place = Some(drive.clone());
+        settings.backup_confidential = false;
+        settings.write(&computer.hive).unwrap();
+        let copy = backup(computer).unwrap().unwrap();
+        assert!(copy.starts_with(&drive) && copy.join(".hive/knowledge/global/a.md").exists());
+        assert!(!copy.join(".hive/private").exists());
+        fs::remove_dir_all(&drive).unwrap();
+        assert!(backup(computer).unwrap_err().contains("is its drive connected"));
     });
 }
