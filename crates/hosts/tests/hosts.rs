@@ -14,6 +14,8 @@ fn every_host_answers_every_event_in_its_own_format() {
     for host in ["claude", "codex"] {
         let context = &reply(host, Event::SessionStart)["hookSpecificOutput"];
         assert_eq!(context["additionalContext"], "a \"b\"\nc");
+        let context = &reply(host, Event::Prompt)["hookSpecificOutput"];
+        assert_eq!(context["additionalContext"], "a \"b\"\nc");
         assert_eq!(reply(host, Event::Stop), json!({"decision": "block", "reason": "a \"b\"\nc"}));
         let refusal = &reply(host, Event::PreTool)["hookSpecificOutput"];
         assert_eq!(refusal["permissionDecision"], "deny");
@@ -62,6 +64,22 @@ fn a_shell_command_is_read_and_other_tools_are_not() {
         assert_eq!(command(shell, json!("git status")).unwrap().as_deref(), Some("git status"));
         assert_eq!(command(other, json!("x")).unwrap(), None);
         assert!(command(shell, json!(1)).unwrap_err().contains("did not send"));
+    }
+}
+
+#[test]
+fn only_what_the_user_wrote_is_a_prompt() {
+    for host in all() {
+        let prompt = |text: &str| {
+            let input = json!({
+                "session_id": "s", "conversationId": "s", "cwd": "/p",
+                "prompt": text, "lastUserInput": text,
+            });
+            host.request(Event::Prompt, &input.to_string()).unwrap().prompt
+        };
+        assert_eq!(prompt("fix it").as_deref(), Some("fix it"));
+        let report = prompt("<task-notification>\ndone");
+        assert_eq!(report.is_none(), host.name == "claude");
     }
 }
 

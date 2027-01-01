@@ -11,6 +11,7 @@ const SCHEMA: u32 = 1;
 /// The state of one project on disk. Reading takes no lock. Writers take turns.
 pub struct Store {
     dir: PathBuf,
+    local: PathBuf,
     root: PathBuf,
 }
 
@@ -31,8 +32,14 @@ impl Store {
         let key = fnv1a(root.to_string_lossy().as_bytes());
         Self {
             dir: home.join("projects").join(format!("{name}-{key:016x}")),
+            local: home.join("local").join(format!("{name}-{key:016x}")),
             root: root.to_owned(),
         }
+    }
+
+    /// The folder for what belongs to this computer only. Nothing there is ever copied.
+    pub fn local(&self) -> &Path {
+        &self.local
     }
 
     pub fn read(&self) -> Result<State, String> {

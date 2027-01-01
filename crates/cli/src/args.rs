@@ -22,6 +22,8 @@ pub enum Command {
     /// Your model for each kind of work
     #[command(subcommand)]
     Model(Model),
+    /// Show the user's last messages in this project, from any session
+    Recent,
     /// Show how much of each subscription is used
     Usage,
     /// Show or change your settings
@@ -213,6 +215,7 @@ pub enum LanguageName {
 #[derive(Clone, Copy, ValueEnum)]
 pub enum EventName {
     SessionStart,
+    Prompt,
     PreTool,
     Stop,
 }
