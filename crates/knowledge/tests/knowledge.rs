@@ -122,6 +122,7 @@ fn common_shapes_of_personal_data_and_keys_are_found_and_others_are_not() {
     for text in [
         "Version 0.17.0-test.41 of 2027-01-02",
         "git@github.com:me/app.git",
+        "clone me@host.example:app.git",
         "http://localhost:8080/a@b",
         "Use 1200 by 800 pixels",
         "ports 3000 3001 3002 3003",

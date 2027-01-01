@@ -807,12 +807,16 @@ fn keys_for_discord_are_taken_from_a_person_only_and_private_texts_stay() {
     fs::write(&file, r#"{"webhook": "http://127.0.0.1:9/hook"}"#).unwrap();
     let wedding = "The wedding of Kim is planned for the spring in Busan.";
     computer.ok(&["knowledge", "add", "kim-wedding", wedding, "--confidential"], "");
-    for private in ["Call 010-1234-5678", "Is the wedding of Kim in Busan in the spring?"] {
+    for private in [
+        "Is it kim@gmail.com?",
+        "Call 010-1234-5678",
+        "Is the wedding of Kim in Busan in the spring?",
+    ] {
         let output = computer.hive(&["discord", "send", private], "");
         assert!(String::from_utf8_lossy(&output.stderr).contains("was not sent"), "{private}");
     }
     let asked = computer.ok(&["question", "ask", "Blue or red?", "--option", "Blue"], "");
-    assert!(asked.contains("q1") && asked.contains("did not reach Discord"), "{asked}");
+    assert!(asked.contains("q1") && asked.contains("cannot be answered from Discord"), "{asked}");
     assert!(computer.ok(&["question", "list"], "").contains("Blue or red?"));
     let wait = computer.hive(&["question", "wait"], "");
     assert!(String::from_utf8_lossy(&wait.stderr).contains("need a bot"));
@@ -823,13 +827,21 @@ fn an_answer_from_discord_reaches_the_next_message_once() {
     let computer = Computer::new();
     computer.ok(&["question", "ask", "Blue or red?", "--option", "Blue"], "");
     computer.ok(&["question", "answer", "q1", "Blue"], "");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let local = fs::read_dir(computer.home.path().join(".hive/projects")).unwrap().next();
     let name = local.unwrap().unwrap().file_name();
     let folder = computer.home.path().join(".hive/local").join(name);
     fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("discord.json"), r#"{"answered": [1]}"#).unwrap();
+    fs::write(folder.join("discord.json"), format!(r#"{{"answered": {{"1": {now}}}}}"#)).unwrap();
     assert!(computer.call("claude", "prompt", false).contains("answered in Discord"));
     let input = json!({"session_id": "s1", "cwd": computer.project.path(), "prompt": "and now"});
     let again = computer.ok(&["hook", "claude", "prompt"], &input.to_string());
     assert!(!again.contains("answered in Discord"), "{again}");
+    // After a day it is no news to anybody.
+    fs::write(folder.join("discord.json"), r#"{"answered": {"1": 1000}}"#).unwrap();
+    let input = json!({"session_id": "s2", "cwd": computer.project.path(), "prompt": "hello"});
+    let later = computer.ok(&["hook", "claude", "prompt"], &input.to_string());
+    assert!(!later.contains("answered in Discord"), "{later}");
+    let look = json!({"command": "cat ~/.hive/local/discord.json"});
+    assert!(refused(before(&computer, "Bash", &look)));
 }

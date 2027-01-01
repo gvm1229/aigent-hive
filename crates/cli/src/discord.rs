@@ -7,10 +7,10 @@ use std::thread;
 use std::time::Duration;
 
 use hive_core::{Outcome, Question, Settings, State, Store};
-use hive_discord::{Account, BUSY, Request, Waiting};
+use hive_discord::{Account, BUSY, GONE, REFUSED, Request, Waiting};
 use hive_knowledge::{matching, sensitive};
 
-use crate::{args, hive_home, knowledge, say};
+use crate::{args, hive_home, knowledge, now, say};
 
 /// Seconds between two looks for an answer.
 const PAUSE: u64 = 15;
@@ -38,14 +38,14 @@ pub fn run(command: args::Discord) -> Result<(), String> {
         }
         args::Discord::Send { text } => {
             let account = Account::read(&hive)?.ok_or("Discord is not connected")?;
-            if private(&text)? {
+            if private(&text, &std::env::current_dir().map_err(|e| e.to_string())?)? {
                 return Err(
                     "this may hold something personal or confidential, so it was not sent; \
                             say it without that"
                         .to_owned(),
                 );
             }
-            account.send(&http, &text, &[])?;
+            account.send(&http, &text)?;
             println!("Sent.");
             Ok(())
         }
@@ -60,23 +60,25 @@ fn connect(hive: &Path) -> Result<(), String> {
             .to_owned());
     }
     say!(
-        "1. In Discord open the settings of a channel that only you can see, then Integrations, \
-         Webhooks, New Webhook, Copy Webhook URL."
+        "1. In Discord open the settings of a text channel that only you can see, then \
+         Integrations, Webhooks, New Webhook, Copy Webhook URL."
     );
     let mut account = Account::new(&line("Webhook URL")?)?;
     say!(
-        "2. To answer from Discord you need a bot. On https://discord.com/developers/applications \
-         create an application, open Bot and copy its token. Under OAuth2 choose `bot` with View \
-         Channels, Read Message History and Add Reactions, and open the address to invite it. \
-         Press Enter to go without."
+        "2. To answer from Discord you need a bot. Press Enter to go without.\n\
+         - On https://discord.com/developers/applications press New Application, open Bot, press \
+         Reset Token and copy the token.\n\
+         - Under OAuth2, URL Generator, choose `bot`, then View Channels, Read Message History and \
+         Add Reactions. Open the address below and choose your server.\n\
+         - Add the bot to the channel itself: channel settings, Permissions, Add members or roles."
     );
     let token = line("Bot token")?;
     if token.trim().is_empty() {
-        account.send(&http, &text("Hive is connected."), &[])?;
+        account.send(&http, &text("Hive is connected."))?;
     } else {
         say!("3. Click the check mark under the new message in Discord. Only your clicks count.");
         let mut left = 40;
-        account.connect_bot(
+        let asked = account.connect_bot(
             &http,
             &token,
             &text("Click the check mark to connect Hive."),
@@ -85,7 +87,10 @@ fn connect(hive: &Path) -> Result<(), String> {
                 left -= 1;
                 left > 0
             },
-        )?;
+        );
+        // Sending works all the same, so the first step is not lost.
+        account.write(hive)?;
+        asked?;
     }
     account.write(hive)?;
     say!("Connected. The keys stay on this computer.");
@@ -102,34 +107,47 @@ fn line(name: &str) -> Result<String, String> {
 
 /// A text for the channel in the user's language.
 fn text(english: &str) -> String {
+    if let Some(language) = crate::forced_language() {
+        return hive_core::say(language, english);
+    }
     let language = hive_home().and_then(|hive| Settings::read(&hive)).ok();
     let language = language.and_then(|settings| settings.language);
     hive_core::say(language.unwrap_or_else(crate::system_language), english)
 }
 
-/// Puts a new question into the channel. Without a connection nothing happens.
-pub fn ask(store: &Store, project: &Path, question: &Question) -> Result<(), String> {
-    let Some(account) = Account::read(&hive_home()?)? else { return Ok(()) };
-    let name = project.file_name().unwrap_or_default().to_string_lossy();
+/// Puts a new question into the channel. Without a connection nothing happens. True when the
+/// answer can come from there.
+pub fn ask(store: &Store, project: &Path, question: &Question) -> Result<bool, String> {
+    let Some(account) = Account::read(&hive_home()?)? else { return Ok(false) };
+    let name = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = if private(&name, project)? { String::new() } else { format!("**{name}** · ") };
     let whole = format!("{}\n{}", question.text, question.options.join("\n"));
-    if private(&whole)? {
-        let hint = text(
-            "A question waits for you. It may hold something personal, so it is only in the app.",
-        );
-        account.send(&http, &format!("**{name}** · q{}\n{hint}", question.id), &[])?;
-        return Ok(());
+    if private(&whole, project)? {
+        let hint =
+            "A question waits for you. It may hold something personal, so it is only in the app.";
+        account.send(&http, &format!("{name}q{}\n{}", question.id, text(hint)))?;
+        return Ok(false);
     }
-    let mut message = format!("**{name}** · q{}\n{}", question.id, question.text);
+    let mut message = format!("{name}q{}\n{}", question.id, question.text);
     if let Some(option) = &question.recommended {
         message.push_str(&format!("\n{}: {option}", text("Suggested")));
     }
-    let posted = account.send(&http, &message, &question.options)?;
-    if !posted.options.is_empty() {
-        let mut waiting = Waiting::read(store.local())?;
-        waiting.posted.insert(question.id, posted);
-        waiting.write(store.local())?;
+    let clicks =
+        "Click a number. If no session is open, the agent hears it when you next open one.";
+    let posted = account.question(
+        &http,
+        &message,
+        &question.options,
+        &text(clicks),
+        &text("Answer this one in the app."),
+    )?;
+    let can = !posted.options.is_empty();
+    if can {
+        Waiting::change(store.local(), |waiting| {
+            waiting.posted.insert(question.id, posted);
+        })?;
     }
-    Ok(())
+    Ok(can)
 }
 
 /// Waits until the user answered one of the questions, then says which. An agent runs this in the
@@ -153,6 +171,8 @@ pub fn wait(store: &Store, minutes: u32) -> Result<(), String> {
                 println!("No question waits in Discord any more. See `hive question list`.");
                 return Ok(());
             }
+            // Waiting changes nothing about this.
+            Err(error) if REFUSED.contains(&error.as_str()) => return Err(error),
             // The network may be gone for a while on a computer that sleeps.
             Ok(_) | Err(_) => {}
         }
@@ -177,27 +197,38 @@ pub fn waits(store: &Store) -> bool {
 
 fn collect(store: &Store, account: &Account) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
+    let mut failed = None;
     let state = store.read()?;
     for (id, posted) in Waiting::read(store.local())?.posted {
         let open = state.unanswered().iter().any(|question| question.id == id);
-        let answer = match account.answer(&http, &posted) {
-            Err(error) if error == BUSY => return Ok(found),
-            _ if !open => None,
-            other => other?,
+        let answer = match open.then(|| account.answer(&http, &posted)) {
+            None => None,
+            Some(Ok(None)) => continue,
+            Some(Ok(answer)) => answer,
+            // Somebody deleted the message, and the question still waits in the app.
+            Some(Err(error)) if error == GONE => None,
+            Some(Err(error)) if error == BUSY => break,
+            // Another question may be in a channel that works.
+            Some(Err(error)) => {
+                failed = Some(error);
+                continue;
+            }
         };
         if let Some(answer) = &answer {
             let before = store.update(|state| state.answer(id, answer))?;
             found.push(told(id, answer, before.as_deref()));
+            // Only a sign for the user. The answer counts without it.
+            let _ = account.confirm(&http, &posted);
         }
-        if !open || answer.is_some() {
-            // Read again, since an agent may have asked something new in the meantime.
-            let mut waiting = Waiting::read(store.local())?;
+        Waiting::change(store.local(), |waiting| {
             waiting.posted.remove(&id);
-            waiting.answered.extend(answer.map(|_| id));
-            waiting.write(store.local())?;
-        }
+            waiting.answered.extend(answer.map(|_| (id, now())));
+        })?;
     }
-    Ok(found)
+    match failed {
+        Some(error) if found.is_empty() => Err(error),
+        _ => Ok(found),
+    }
 }
 
 /// What a session hears about answers from Discord, each once.
@@ -206,11 +237,12 @@ pub fn news(
     state: &State,
     mut first: impl FnMut(&str) -> bool,
 ) -> Result<Option<String>, String> {
-    let answered = Waiting::read(store.local())?.answered;
+    let mut answered = Waiting::read(store.local())?.answered;
+    answered.retain(|_, at| now().saturating_sub(*at) < 24 * 60 * 60);
     let lines: Vec<String> = state
         .questions
         .iter()
-        .filter(|question| answered.contains(&question.id))
+        .filter(|question| answered.contains_key(&question.id))
         .filter_map(|question| match &question.outcome {
             Outcome::Answered(answer) if first(&format!("answer q{}", question.id)) => {
                 Some(format!("- q{} {}: {answer}", question.id, question.text))
@@ -228,20 +260,33 @@ fn told(id: u32, answer: &str, before: Option<&str>) -> String {
 }
 
 /// Whether a text looks personal, or says much the same as a confidential fact.
-fn private(text: &str) -> Result<bool, String> {
+fn private(text: &str, folder: &Path) -> Result<bool, String> {
     if sensitive(text).is_some() {
         return Ok(true);
     }
-    let here = std::env::current_dir().map_err(|e| e.to_string())?;
-    let facts = knowledge::open(&here)?.all()?;
+    let facts = knowledge::open(folder)?.all()?;
     let secret: Vec<&str> =
         facts.iter().filter(|fact| fact.confidential).map(|fact| fact.text.as_str()).collect();
     Ok(!matching(text, &secret, 3, 1).is_empty())
 }
 
+/// Sends a request, and again after the pause that Discord asks for.
+fn http(request: &Request) -> Result<(u16, String), String> {
+    for _ in 0..4 {
+        let (status, text) = once(request)?;
+        let pause = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+        let pause = pause["retry_after"].as_f64().unwrap_or(1.0);
+        if status != 429 || pause > 10.0 {
+            return Ok((status, text));
+        }
+        thread::sleep(Duration::from_secs_f64(pause.max(0.1)));
+    }
+    Ok((429, String::new()))
+}
+
 /// Sends a request with curl. The keys go through its input, since every user of the computer
 /// can see the arguments of a program.
-fn http(request: &Request) -> Result<(u16, String), String> {
+fn once(request: &Request) -> Result<(u16, String), String> {
     let quoted = |text: &str| {
         format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
     };

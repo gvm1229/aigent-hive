@@ -180,8 +180,9 @@ fn removable(computer: &Computer, path: &Path) -> Result<(), String> {
     let inside = inside_home(computer, path)?;
     let in_shared = SHARED.iter().any(|shared| inside.starts_with(shared));
     let whole = SHARED.iter().any(|shared| Path::new(shared).starts_with(&inside));
-    let hives =
-        ["projects", "settings.toml"].iter().any(|n| path.starts_with(computer.hive.join(n)));
+    let hives = ["projects", "settings.toml", "local", "private", "checklists", "bin"]
+        .iter()
+        .any(|n| path.starts_with(computer.hive.join(n)));
     if !in_shared || whole || hives || inside.starts_with("hive-backups") {
         return Err(files::at(path, "this may not be removed; name an old Hive file or folder"));
     }
