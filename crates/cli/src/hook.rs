@@ -37,7 +37,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     };
     // A notice says what the agent was told, so it goes along with that or not at all.
     let shown = settings.notices && text.is_some();
-    let language = settings.language.unwrap_or(Language::En);
+    let language = settings.language.unwrap_or_else(crate::system_language);
     let mut lines: Vec<String> =
         answer.notices.iter().filter(|_| shown).map(|notice| notice.line(language)).collect();
     if host.module.is_some() {
@@ -86,7 +86,7 @@ fn fill(answer: &mut Answer, host: &Host, event: Event) -> Result<(), String> {
         Event::SessionStart => session_start(answer, &store, host, &request),
         Event::Prompt => prompt(answer, &store, host, request),
         Event::PreTool => pre_tool(answer, &store, host, &request),
-        Event::Stop => stop(answer, &store, &request),
+        Event::Stop => stop(answer, &store, host, &request),
     }
 }
 
@@ -121,7 +121,7 @@ fn pre_tool(
     Ok(())
 }
 
-fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), String> {
+fn stop(answer: &mut Answer, store: &Store, host: &Host, request: &Request) -> Result<(), String> {
     if !request.may_hold {
         return Ok(());
     }
@@ -139,7 +139,7 @@ fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), Str
         answer.notices.push(Notice::new("athena", "Kept the agent at work", why, result));
     }
     answer.reply = (!parts.is_empty()).then(|| parts.join("\n\n"));
-    usage::start_refresh()?;
+    usage::start_refresh(host)?;
     sync::start()
 }
 
@@ -169,12 +169,15 @@ fn session_start(
                 if let Some(text) = recent.handover(&request.session, now()) {
                     parts.push(text);
                     parts.extend(guard::stands(&request.folder));
-                    answer.notices.push(Notice::new(
-                        "poseidon",
-                        "Passed the work on",
-                        "this session goes on from another one",
-                        "the agent knows your last messages and the note",
-                    ));
+                    // Without work left open this is only background, and no news for the user.
+                    if state.note.is_some() || state.started().next().is_some() {
+                        answer.notices.push(Notice::new(
+                            "poseidon",
+                            "Passed the work on",
+                            "this session goes on from another one",
+                            "the agent knows your last messages and the note",
+                        ));
+                    }
                 }
             }
             Err(error) => problems.push(error),
@@ -246,7 +249,7 @@ fn session_start(
         Err(error) => problems.push(error),
     }
     sync::start().unwrap_or_else(|error| problems.push(format!("sync: {error}")));
-    usage::start_refresh().unwrap_or_else(|error| problems.push(format!("usage: {error}")));
+    usage::start_refresh(host).unwrap_or_else(|error| problems.push(format!("usage: {error}")));
     match discord::news(store, &state, |name| seen.first(&request.session, name)) {
         Ok(Some(text)) => {
             parts.push(text);

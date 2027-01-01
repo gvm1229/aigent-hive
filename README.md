@@ -41,7 +41,7 @@ To leave: `hive uninstall`, then `npm uninstall -g aigent-hive`. Your data stays
 
 - Cloud sessions do not run Hive.
 - No check can read every command, so a file can still be lost in a way Hive does not see coming. It tells you then, and restores the files you protected.
-- Usage is as fresh as the apps allow: Claude's while a session is open, Antigravity's at most every half hour.
+- Usage is as fresh as the apps allow: Claude's while a session is open, Antigravity's while you work there or when you run `hive usage`.
 - `hive doctor` shows what does not work in each app on your computer.
 
 ## Privacy
@@ -53,7 +53,7 @@ It goes online only for this:
 - Once a day it asks npm for the newest version and GitHub for a list of suggested models. That sends nothing about you, and `hive settings update-check false` turns it off.
 - The sync, if you connect a repository. Hive refuses one that others can read. Confidential facts go along unless you turn that off.
 - Discord, if you connect it. What looks personal or confidential is not sent. The keys stay on this computer.
-- Antigravity's own command for usage, if that app is here.
+- Antigravity's own command for usage, while you work there or when you run `hive usage`. It contacts Google.
 
 So another app can take over when a limit ends a session, Hive keeps your last five messages per project for a week, on this computer only. `hive recent` shows them and `hive recent --forget` deletes them.
 

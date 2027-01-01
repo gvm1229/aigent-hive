@@ -48,7 +48,9 @@ impl Buckets {
         if let (Some(left), Some(resets_at)) = (left, resets_at) {
             // A list has no keys, so its entries say their name themselves.
             let own = ["id", "name", "limit"].iter().find_map(|key| value.get(key)?.as_str());
-            let name = own.unwrap_or(name).to_owned();
+            // It goes into what agents read, so only a plain name counts.
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
+            let name: String = own.unwrap_or(name).chars().filter(|c| plain(*c)).take(64).collect();
             found.push(Window { name, used: (1.0 - left) * 100.0, resets_at });
             return;
         }

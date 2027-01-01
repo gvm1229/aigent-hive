@@ -5,7 +5,10 @@ const PAGE: &str = "| `claude-opus-5-6` | `claude-opus-4-8-20260101` | claude-op
 
 fn families(more: &str) -> String {
     let one = |host: &str, id: &str| {
-        format!("[[family]]\nhost = \"{host}\"\nkind = \"hard\"\npage = \"p\"\nid = \"{id}\"\n")
+        format!(
+            "[[family]]\nhost = \"{host}\"\nkind = \"hard\"\npage = \"p\"\nid = \"{id}\"\ndash = {}\n",
+            host == "claude"
+        )
     };
     let all = [one("claude", "claude-opus-{}"), one("antigravity", "gemini-{}-neon")];
     format!("[pages]\np = \"x\"\n{}{}{more}", all.concat(), one("codex", "gpt-{}-sol"))
@@ -24,6 +27,8 @@ fn the_newest_version_of_each_family_is_chosen() {
 fn a_held_family_waits_for_the_version_after_the_skipped_one() {
     let held = families("stay = \"6.1\"\nskip = [\"6.2\"]\n");
     assert!(choose_from(&held, PAGE, "{}").unwrap().0.contains("gpt-6.1-sol"));
+    let patched = format!("{PAGE} gpt-6.2.1-sol");
+    assert!(choose_from(&held, &patched, "{}").unwrap().0.contains("gpt-6.1-sol"));
     let later = format!("{PAGE} gpt-6.3-sol");
     assert!(choose_from(&held, &later, "{}").unwrap().0.contains("gpt-6.3-sol"));
 }

@@ -14,24 +14,27 @@ anthropic = "https://platform.claude.com/docs/en/about-claude/models/overview.md
 openai = "https://developers.openai.com/api/docs/models"
 google = "https://aistudio.google.com/docs/models.md.txt"
 
-# `id` is the name with {} for the version.
+# `id` is the name with {} for the version. `dash` writes 5.6 as 5-6.
 [[family]]
 host = "claude"
 kind = "hard"
 page = "anthropic"
 id = "claude-opus-{}"
+dash = true
 
 [[family]]
 host = "claude"
 kind = "routine"
 page = "anthropic"
 id = "claude-sonnet-{}"
+dash = true
 
 [[family]]
 host = "claude"
 kind = "quick"
 page = "anthropic"
 id = "claude-haiku-{}"
+dash = true
 
 [[family]]
 host = "codex"

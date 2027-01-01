@@ -2,6 +2,7 @@
 
 [[role]]
 name = "athena"
+also = "아테나"
 title = "Athena"
 does = "plans and checks"
 commands = ["hive commitment", "hive work", "hive question", "hive note", "hive discord"]
@@ -9,6 +10,7 @@ skills = ["autonomous-workflow", "interactive-checklist", "outside-review"]
 
 [[role]]
 name = "artemis"
+also = "아르테미스"
 title = "Artemis"
 does = "looks into things and finds causes"
 commands = ["hive doctor"]
@@ -16,6 +18,7 @@ skills = ["research-best-practices"]
 
 [[role]]
 name = "hephaistos"
+also = "Hephaestus, 헤파이스토스"
 title = "Hephaistos"
 does = "builds and cleans up code"
 commands = ["hive model"]
@@ -23,6 +26,7 @@ skills = ["ai-slop-cleaner", "ship-commits"]
 
 [[role]]
 name = "apollon"
+also = "Apollo, 아폴론, 아폴로"
 title = "Apollon"
 does = "remembers and finds knowledge"
 commands = ["hive knowledge"]
@@ -30,6 +34,7 @@ skills = ["knowledge-capture", "knowledge-upkeep"]
 
 [[role]]
 name = "eileithyia"
+also = "에일레이티이아"
 title = "Eileithyia"
 does = "sets Hive up and keeps it current"
 commands = ["hive setup", "hive settings", "hive install", "hive update", "hive backup"]
@@ -37,6 +42,7 @@ skills = ["hive-migrate", "user-setup"]
 
 [[role]]
 name = "poseidon"
+also = "포세이돈"
 title = "Poseidon"
 does = "leads workers and hands work over"
 commands = ["hive orchestrate", "hive recent", "hive sync"]
@@ -44,6 +50,7 @@ skills = ["hive-orchestrate", "wrap-up"]
 
 [[role]]
 name = "demeter"
+also = "데메테르"
 title = "Demeter"
 does = "writes and polishes text"
 commands = []
@@ -51,6 +58,7 @@ skills = ["humanize-kor"]
 
 [[role]]
 name = "aither"
+also = "Aether, 아이테르"
 title = "Aither"
 does = "watches the limits of your subscriptions"
 commands = ["hive usage", "hive settings usage-notice", "hive settings usage-hold"]
@@ -58,6 +66,7 @@ skills = []
 
 [[role]]
 name = "hades"
+also = "하데스"
 title = "Hades"
 does = "removes what may go and guards what must stay"
 commands = ["hive protect", "hive clean", "hive knowledge remove", "hive uninstall"]
@@ -65,6 +74,7 @@ skills = []
 
 [[role]]
 name = "aphrodite"
+also = "아프로디테"
 title = "Aphrodite"
 does = "designs what people look at"
 commands = []

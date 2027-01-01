@@ -17,7 +17,16 @@ fn wanted(computer: &Computer, host: &Host, folder: &Path) -> Vec<(PathBuf, Stri
 }
 
 pub(crate) fn write(computer: &Computer, host: &Host, folder: &Path) -> Result<(), String> {
-    for (file, text) in wanted(computer, host, folder) {
+    let all = wanted(computer, host, folder);
+    // A folder of that name without Hive's own file belongs to somebody else.
+    if let Some((first, text)) = all.first() {
+        let taken = first.ancestors().nth(2).is_some_and(|place| place.exists());
+        let name = text.lines().find(|line| line.contains("\"name\"")).unwrap_or_default();
+        if taken && !files::read(first)?.contains(name) {
+            return Ok(());
+        }
+    }
+    for (file, text) in all {
         if files::read(&file)? != text {
             files::write(&file, &text)?;
         }

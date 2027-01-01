@@ -98,25 +98,17 @@ fn resets(window: &Window) -> String {
     }
 }
 
-/// Asks the commands of hosts whose limits are old. Hive starts this on its own, since it takes
-/// longer than a hook may.
-pub fn refresh() -> Result<(), String> {
-    let hive = hive_home()?;
-    for host in hive_hosts::all() {
-        if here(&host)? && hive_usage::stale(&hive, &host, now()) {
-            hive_usage::ask(&hive, &host, &run)?;
-        }
-    }
-    Ok(())
+/// Asks a host's own command for its limits. Hive starts this on its own, since it takes longer
+/// than a hook may.
+pub fn refresh(host: &str) -> Result<(), String> {
+    hive_usage::ask(&hive_home()?, &hive_hosts::find(host)?, &run)
 }
 
-/// Starts `refresh` if there is something to ask.
-pub fn start_refresh() -> Result<(), String> {
-    let hive = hive_home()?;
-    for host in hive_hosts::all() {
-        if here(&host)? && hive_usage::stale(&hive, &host, now()) {
-            return crate::setup::start_alone(&["refresh-usage"]);
-        }
+/// Starts `refresh` for the host that the user works in. Others are left alone: the command may
+/// start parts of an app that nobody has open.
+pub fn start_refresh(host: &Host) -> Result<(), String> {
+    if hive_usage::stale(&hive_home()?, host, now()) {
+        return crate::setup::start_alone(&["refresh-usage", &host.name]);
     }
     Ok(())
 }
@@ -126,7 +118,10 @@ fn here(host: &Host) -> Result<bool, String> {
 }
 
 fn run(program: &str, arguments: &[String]) -> Result<String, String> {
-    let output = Command::new(program).args(arguments).stdin(Stdio::null()).output();
+    // Not in the project: a host may read settings from the folder it starts in.
+    let mut command = Command::new(program);
+    command.args(arguments).current_dir(hive_home()?);
+    let output = command.stdin(Stdio::null()).output();
     let output = output.map_err(|e| format!("{program}: {e}"))?;
     if !output.status.success() {
         return Err(format!("{program}: {}", String::from_utf8_lossy(&output.stderr).trim()));

@@ -38,6 +38,14 @@ macro_rules! say {
 pub(crate) use say;
 
 fn main() -> ExitCode {
+    // `hive ... | head` closes the pipe early. That is no fault of anybody.
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.to_string().contains("failed printing to stdout") {
+            std::process::exit(0);
+        }
+        usual(info);
+    }));
     let command = Command::try_parse().unwrap_or_else(|error| {
         if language(&io::stdout()) != Language::En {
             let text = local(&error.render().to_string(), &io::stdout());
@@ -56,7 +64,7 @@ fn main() -> ExitCode {
             | Command::Uninstall
             | Command::Doctor
             | Command::Daily
-            | Command::RefreshUsage
+            | Command::RefreshUsage { .. }
             | Command::Hook { .. }
     );
     let done = run(command);
@@ -86,9 +94,8 @@ fn local(text: &str, out: &impl IsTerminal) -> String {
 /// The user's language when a person reads it, and English for an agent. `HIVE_LANGUAGE` decides
 /// where that guess is wrong.
 fn language(out: &impl IsTerminal) -> Language {
-    match env::var("HIVE_LANGUAGE").as_deref() {
-        Ok("ko") => Language::Ko,
-        Ok("en") => Language::En,
+    match forced_language() {
+        Some(language) => language,
         _ if !out.is_terminal() => Language::En,
         _ => {
             let settings = hive_home().and_then(|home| hive_core::Settings::read(&home));
@@ -97,17 +104,27 @@ fn language(out: &impl IsTerminal) -> Language {
     }
 }
 
+fn forced_language() -> Option<Language> {
+    match env::var("HIVE_LANGUAGE").as_deref() {
+        Ok("ko") => Some(Language::Ko),
+        Ok("en") => Some(Language::En),
+        _ => None,
+    }
+}
+
 /// The language of this computer, for a user who has not chosen one.
 fn system_language() -> Language {
-    let korean = sys_locale::get_locale().is_some_and(|name| name.starts_with("ko"));
-    if korean { Language::Ko } else { Language::En }
+    forced_language().unwrap_or_else(|| {
+        let korean = sys_locale::get_locale().is_some_and(|name| name.starts_with("ko"));
+        if korean { Language::Ko } else { Language::En }
+    })
 }
 
 fn notice(role: &str, ran: &str, why: &str, result: &str) -> Result<(), String> {
     let role = hive_core::Role::find(role)?;
     let settings = hive_core::Settings::read(&hive_home()?)?;
     if settings.notices {
-        let language = settings.language.unwrap_or(Language::En);
+        let language = settings.language.unwrap_or_else(system_language);
         println!("{}", role.block(language, ran, why, result));
     } else {
         println!("The user turned notices off. Show none.");
@@ -128,7 +145,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => usage::show(),
-        Command::RefreshUsage => usage::refresh(),
+        Command::RefreshUsage { host } => usage::refresh(&host),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
         Command::Checklist { file, no_open } => checklist::ask(&file, !no_open),
@@ -427,7 +444,8 @@ fn settings(command: Settings) -> Result<(), String> {
             let known = |limit: &String| {
                 let (count, unit) = limit.split_once(' ').unwrap_or_default();
                 // A host may have names of its own, such as `gemini-weekly`.
-                limit.contains('-')
+                let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+                !limit.is_empty() && limit.chars().all(plain)
                     || count.parse::<u32>().is_ok() && ["minutes", "hours", "days"].contains(&unit)
             };
             if limit.as_ref().is_some_and(|limit| !known(limit)) {
