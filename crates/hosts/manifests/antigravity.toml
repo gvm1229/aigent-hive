@@ -5,6 +5,7 @@ gaps = [
   "The documentation does not say that session-start hooks run again after a compaction.",
   "Hive cannot read usage here yet.",
   "Hive cannot show its own errors at a stop or before a command.",
+  "Hive cannot show notices here. It asks the agent to show them.",
   "Hive does not see a commit message that comes from a file, or a pull request made without a shell command.",
 ]
 

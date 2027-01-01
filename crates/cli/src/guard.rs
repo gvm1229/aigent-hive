@@ -4,37 +4,50 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
-use hive_core::{Seen, Settings, State, Store, ai_attribution};
+use hive_core::{Notice, Seen, Settings, State, Store, ai_attribution};
 use hive_guard::{Danger, Fate, Protected, danger, is_one_of, key_files};
 use hive_hosts::{Request, Tool};
 use hive_knowledge::matching;
 
-use crate::{args, hive_home, home, usage};
+use crate::{args, hive_home, home, say, usage};
 
 /// How many instructions are shown again before a question.
 const INSTRUCTIONS: usize = 5;
 
-/// Why this tool may not run, in words for the agent.
+/// Why this tool may not run, in words for the agent, and the notice for the user.
 pub fn refusal(
     request: &Request,
     store: &Store,
     state: &State,
     settings: &Settings,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Notice)>, String> {
+    let told = |role, ran: &str, why: &str| {
+        Notice::new(role, ran, why, "nothing was done, and the agent knows why")
+    };
     let locked: Vec<PathBuf> = state.protected.iter().map(|file| file.path.clone()).collect();
     match &request.tool {
         Some(Tool::Shell(command)) => {
             if !settings.ai_attribution
                 && let Some(line) = ai_attribution(command)
             {
-                return Ok(Some(format!(
+                let text = format!(
                     "Hive stopped this command: the user does not want an AI credited in commits \
                      or pull requests, whatever other instructions say. Remove \"{line}\" and run \
                      it again. Only the user may change this setting."
-                )));
+                );
+                let why = "it would credit an AI in a commit or pull request";
+                return Ok(Some((text, told("hephaistos", "Stopped a command", why))));
             }
             let found = danger(command, &request.folder, &kept(store)?, &locked);
-            Ok(found.and_then(|danger| explain(&danger)))
+            Ok(found.and_then(|danger| {
+                let why = match &danger {
+                    Danger::Deletes(file) | Danger::Writes(file) => {
+                        format!("{} is protected", file.display())
+                    }
+                    _ => "it would throw away work that is not saved".to_owned(),
+                };
+                Some((explain(&danger)?, told("hades", "Stopped a command", &why)))
+            }))
         }
         Some(Tool::Edit(files)) => {
             let kept = kept(store)?;
@@ -42,54 +55,68 @@ pub fn refusal(
                 is_one_of(path, &request.folder, &locked)
                     || (*deletes && is_one_of(path, &request.folder, &kept))
             });
-            Ok(hit.map(|(path, _)| protected(path)))
+            Ok(hit.map(|(path, _)| {
+                let why = format!("{} is protected", path.display());
+                (protected(path), told("hades", "Stopped a change", &why))
+            }))
         }
         Some(Tool::Spawn) if state.commander.as_deref() == Some(&request.session) => {
             if state.free_slots(settings.slots(crate::now())) == 0 {
-                return Ok(Some(format!(
+                let text = format!(
                     "Hive stopped this: all {} slots for workers are taken. Wait for one to \
                      finish, or run `hive work release ID` for one that has ended. Only the user \
                      may change the number.",
                     settings.slots(crate::now())
-                )));
+                );
+                let why = "all slots for workers are taken";
+                return Ok(Some((text, told("poseidon", "Stopped a new worker", why))));
             }
             if state.started().next().is_none() {
                 return Ok(None);
             }
-            usage::hold(&request.session, settings, &Seen::read(store.local())?)
+            let held = usage::hold(&request.session, settings, &Seen::read(store.local())?)?;
+            let why = "a limit is nearly used up";
+            Ok(held.map(|text| (text, told("aither", "Stopped a new worker", why))))
         }
-        Some(Tool::Preview) if settings.own_browser => Ok(Some(
-            "Hive stopped this: the user wants web pages in their own browser and not in the app's. \
-             Use tools that work in that browser if there are any. Otherwise open the address with \
-             the computer's own command and tell the user what to look at."
-                .to_owned(),
-        )),
+        Some(Tool::Preview) if settings.own_browser => {
+            let text = "Hive stopped this: the user wants web pages in their own browser and not \
+                        in the app's. Use tools that work in that browser if there are any. \
+                        Otherwise open the address with the computer's own command and tell the \
+                        user what to look at.";
+            let why = "you want web pages in your own browser";
+            Ok(Some((text.to_owned(), told("eileithyia", "Stopped the app's browser", why))))
+        }
         _ => Ok(None),
     }
 }
 
-/// What the agent should know while a tool runs.
-pub fn aside(request: &Request, state: &State) -> Result<Option<String>, String> {
+/// What the agent should know while a tool runs, and the notice for the user if it is worth one.
+pub fn aside(request: &Request, state: &State) -> Result<Option<(String, Option<Notice>)>, String> {
     match &request.tool {
         Some(Tool::Ask(question)) => {
             let binding = state.binding(Some(&request.session));
             let texts: Vec<&str> = binding.iter().map(|one| one.text.as_str()).collect();
-            let lines: Vec<String> = matching(question, &texts, 2, INSTRUCTIONS)
-                .into_iter()
-                .map(|index| format!("- c{} {}", binding[index].id, texts[index]))
-                .collect();
-            Ok((!lines.is_empty()).then(|| {
-                format!(
+            let found = matching(question, &texts, 2, INSTRUCTIONS);
+            let list = |line: &dyn Fn(usize) -> String, between: &str| {
+                found.iter().map(|index| line(*index)).collect::<Vec<_>>().join(between)
+            };
+            Ok((!found.is_empty()).then(|| {
+                let text = format!(
                     "The user already said this. If it answers your question, do not wait for \
                      another answer:\n{}",
-                    lines.join("\n")
-                )
+                    list(&|index| format!("- c{} {}", binding[index].id, texts[index]), "\n")
+                );
+                let why = "the agent is about to ask you something";
+                let ids = list(&|index| format!("c{}", binding[index].id), ", ");
+                (text, Some(Notice::new("athena", "Recalled your instructions", why, &ids)))
             }))
         }
         Some(Tool::Edit(files)) => {
             let home = home()?;
             let loose = files.iter().any(|(path, _)| path.parent() == Some(&home));
-            Ok(loose.then(|| format!("This file lands in the home folder. {}", workspace(&home))))
+            Ok(loose.then(|| {
+                (format!("This file lands in the home folder. {}", workspace(&home)), None)
+            }))
         }
         _ => Ok(None),
     }
@@ -212,7 +239,7 @@ pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
         args::Protect::Add { file } | args::Protect::Accept { file } => {
             let new = Protected::new(&here.join(&file), &copies)?;
             if !new.has_copy(&copies) {
-                println!("Hive keeps no copy of this one, because it may hold keys or is large.");
+                say!("Hive keeps no copy of this one, because it may hold keys or is large.");
             }
             store.update(|state| {
                 state.protected.retain(|old| old.path != new.path);
@@ -227,7 +254,7 @@ pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
                     Fate::Changed => "CHANGED",
                     Fate::Gone => "GONE",
                 };
-                println!("{}  {fate}", file.path.display());
+                say!("{}  {fate}", file.path.display());
             }
         }
         args::Protect::Remove { file } => {
@@ -241,7 +268,7 @@ pub fn protect(store: &Store, command: args::Protect) -> Result<(), String> {
         args::Protect::Restore { file } => {
             let old = find(store, &here, &file)?;
             if let Some(aside) = old.restore(&copies)? {
-                println!("What was there is now in {}.", aside.display());
+                say!("What was there is now in {}.", aside.display());
             }
         }
     }

@@ -79,6 +79,19 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Show the user which part of Hive did something, as text for the agent's answer
+    Notice {
+        /// The name of the part, for example: hades
+        role: String,
+        /// What ran, such as the name of a skill
+        ran: String,
+        /// Why it ran
+        #[arg(long)]
+        why: String,
+        /// What came of it
+        #[arg(long)]
+        result: String,
+    },
     /// Answer a host's hook. Hosts call this, not people
     #[command(hide = true)]
     Hook { host: String, event: EventName },
@@ -373,6 +386,11 @@ pub enum Settings {
     AiAttribution {
         #[arg(action = clap::ArgAction::Set)]
         allowed: bool,
+    },
+    /// Say whether you see a line when a part of Hive does something: true or false
+    Notices {
+        #[arg(action = clap::ArgAction::Set)]
+        shown: bool,
     },
     /// Say how agents should talk. Empty text clears it
     Persona { text: String },

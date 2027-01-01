@@ -1,0 +1,71 @@
+# The ten parts of Hive that the user can call by name. Each tells the user when it did something.
+
+[[role]]
+name = "athena"
+title = "Athena"
+does = "plans and checks"
+commands = ["hive commitment", "hive work", "hive question", "hive note"]
+skills = ["autonomous-workflow", "interactive-checklist"]
+
+[[role]]
+name = "artemis"
+title = "Artemis"
+does = "looks into things and finds causes"
+commands = ["hive doctor"]
+skills = ["research-best-practices"]
+
+[[role]]
+name = "hephaistos"
+title = "Hephaistos"
+does = "builds and cleans up code"
+commands = ["hive model"]
+skills = ["ai-slop-cleaner", "ship-commits"]
+
+[[role]]
+name = "apollon"
+title = "Apollon"
+does = "remembers and finds knowledge"
+commands = ["hive knowledge"]
+skills = ["knowledge-capture", "knowledge-upkeep"]
+
+[[role]]
+name = "eileithyia"
+title = "Eileithyia"
+does = "sets Hive up and keeps it current"
+commands = ["hive setup", "hive settings", "hive install", "hive backup"]
+skills = ["hive-migrate", "user-setup"]
+
+[[role]]
+name = "poseidon"
+title = "Poseidon"
+does = "leads workers and hands work over"
+commands = ["hive orchestrate", "hive recent"]
+skills = ["hive-orchestrate", "wrap-up"]
+
+[[role]]
+name = "demeter"
+title = "Demeter"
+does = "writes and polishes text"
+commands = []
+skills = ["humanize-kor"]
+
+[[role]]
+name = "aither"
+title = "Aither"
+does = "watches the limits of your subscriptions"
+commands = ["hive usage", "hive settings usage-notice", "hive settings usage-hold"]
+skills = []
+
+[[role]]
+name = "hades"
+title = "Hades"
+does = "removes what may go and guards what must stay"
+commands = ["hive protect", "hive knowledge remove", "hive uninstall"]
+skills = []
+
+[[role]]
+name = "aphrodite"
+title = "Aphrodite"
+does = "designs what people look at"
+commands = []
+skills = ["design-curate"]

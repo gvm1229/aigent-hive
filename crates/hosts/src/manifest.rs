@@ -188,6 +188,15 @@ pub(crate) struct Hook {
     only_if: BTreeMap<String, String>,
 }
 
+/// What the agent is told.
+#[derive(Clone, Copy, Debug)]
+pub enum Text<'a> {
+    /// Context, or why a tool may not run, or why the agent should go on.
+    Reply(&'a str),
+    /// Something to know while the tool runs.
+    Aside(&'a str),
+}
+
 /// What a host said when it called.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
@@ -318,40 +327,45 @@ impl Host {
         fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]).to_string()
     }
 
+    /// Whether the agent can be told something while its tool runs.
+    pub fn hears_asides(&self) -> bool {
+        self.hook(Event::PreTool).context.is_some()
+    }
+
     /// The whole answer to a call: `text` for the agent and `notice` for the user. Where the host
     /// cannot show a notice, the agent is asked to pass it on. Where the agent cannot be told
     /// either, the notice is the error.
     pub fn answer(
         &self,
         event: Event,
-        text: Option<&str>,
+        text: Option<Text>,
         notice: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let Some(notice) = notice else { return Ok(text.map(|text| self.reply(event, text))) };
-        let Some(template) = &self.notice else {
-            if !matches!(event, Event::SessionStart | Event::Prompt) {
-                // A text refuses or holds, which matters more than the notice.
-                return text.map(|text| Some(self.reply(event, text))).ok_or(notice.to_owned());
-            }
-            let notice = format!("Tell the user: {notice}");
-            let text = text.map_or(notice.clone(), |text| format!("{text}\n\n{notice}"));
-            return Ok(Some(self.reply(event, &text)));
+        let hook = self.hook(event);
+        let fill = |template: &str, text: &str| fill(template, &[("$TEXT", Value::from(text))]);
+        // Before a tool and at a stop a text refuses or holds, so a notice alone is no text.
+        let speaks = matches!(event, Event::SessionStart | Event::Prompt) || text.is_some();
+        let pass_on = match notice.filter(|_| self.notice.is_none()) {
+            Some(notice) if !speaks => return Err(notice.to_owned()),
+            notice => notice.map(|notice| format!("Show the user this as it is: {notice}")),
         };
-        let mut answer = fill(template, &[("$TEXT", Value::from(notice))]);
-        if let Some(text) = text {
-            let reply = fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]);
-            if let (Value::Object(answer), Value::Object(reply)) = (&mut answer, reply) {
-                answer.extend(reply);
+        let with = |text: &str| match &pass_on {
+            Some(notice) => format!("{text}\n\n{notice}"),
+            None => text.to_owned(),
+        };
+        let reply = match text {
+            Some(Text::Reply(text)) => Some(fill(&hook.reply, &with(text))),
+            Some(Text::Aside(text)) => hook.context.as_ref().map(|aside| fill(aside, &with(text))),
+            None => pass_on.as_ref().map(|notice| fill(&hook.reply, notice)),
+        };
+        let shown = self.notice.as_ref().zip(notice).map(|(template, text)| fill(template, text));
+        Ok(match (shown, reply) {
+            (Some(Value::Object(mut shown)), Some(Value::Object(reply))) => {
+                shown.extend(reply);
+                Some(Value::Object(shown).to_string())
             }
-        }
-        Ok(Some(answer.to_string()))
-    }
-
-    /// The answer that lets a tool run and tells the agent something. `None` where the host
-    /// cannot do that.
-    pub fn aside(&self, event: Event, text: &str) -> Option<String> {
-        let template = self.hook(event).context.as_ref()?;
-        Some(fill(template, &[("$TEXT", Value::from(text))]).to_string())
+            (shown, reply) => shown.or(reply).map(|answer| answer.to_string()),
+        })
     }
 
     pub(crate) fn hook(&self, event: Event) -> &Hook {

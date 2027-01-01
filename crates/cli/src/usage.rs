@@ -2,10 +2,10 @@
 
 use std::env;
 
-use hive_core::{Seen, Settings};
+use hive_core::{Notice, Seen, Settings};
 use hive_hosts::{Host, Window};
 
-use crate::{hive_home, home, now};
+use crate::{hive_home, home, now, say};
 
 /// Shows every host's limits.
 pub fn show() -> Result<(), String> {
@@ -13,18 +13,19 @@ pub fn show() -> Result<(), String> {
         let windows = windows(&host)?;
         let text =
             if windows.is_empty() { "unknown".to_owned() } else { hive_usage::line(&windows) };
-        println!("{}: {text}", host.title);
+        say!("{}: {text}", host.title);
     }
     Ok(())
 }
 
-/// Tells a session once per limit that it is nearly used up, and what is left elsewhere.
+/// Tells a session once per limit that it is nearly used up, and what is left elsewhere. Also
+/// gives the notice about it.
 pub fn reminder(
     host: &Host,
     session: &str,
     settings: &Settings,
     seen: &mut Seen,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Notice)>, String> {
     let mut high = windows(host)?;
     high.retain(|window| {
         let level = settings.usage.notice(&host.name, &window.name);
@@ -53,7 +54,9 @@ pub fn reminder(
     if !others.is_empty() {
         text.push_str(&format!(" Used in the other apps: {}.", others.join("; ")));
     }
-    Ok(Some(text))
+    let result = lines.join("; ");
+    let notice = Notice::new("aither", "Checked the limits", "a limit reached your level", &result);
+    Ok(Some((text, notice)))
 }
 
 /// Why `session` may not get an extra worker, if its host is above the user's level.

@@ -13,7 +13,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fmt::Write};
+use std::{
+    env,
+    fmt::Write,
+    io::{self, IsTerminal},
+};
 
 use args::{
     Command, Commitment, LanguageName, Model, Orchestrate, Question, Settings, Work, WorkStyleName,
@@ -23,14 +27,64 @@ use hive_core::{
     Ask, Language, Outcome, Scope, State, Status, Store, Trigger, WorkStatus, WorkStyle,
 };
 
+/// Prints a message for people, in their language.
+macro_rules! say {
+    ($($message:tt)*) => {
+        println!("{}", $crate::local(&format!($($message)*), &std::io::stdout()))
+    };
+}
+pub(crate) use say;
+
 fn main() -> ExitCode {
-    match run(Command::parse()) {
+    let command = Command::try_parse().unwrap_or_else(|error| {
+        if language(&io::stdout()) != Language::En {
+            let text = local(&error.render().to_string(), &io::stdout());
+            if error.use_stderr() {
+                eprint!("{text}")
+            } else {
+                print!("{text}")
+            }
+            std::process::exit(error.exit_code());
+        }
+        error.exit()
+    });
+    match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("hive: {message}");
+            eprintln!("{}", local(&format!("hive: {message}"), &io::stderr()));
             ExitCode::FAILURE
         }
     }
+}
+
+fn local(text: &str, out: &impl IsTerminal) -> String {
+    hive_core::say(language(out), text)
+}
+
+/// The user's language when a person reads it, and English for an agent. `HIVE_LANGUAGE` decides
+/// where that guess is wrong.
+fn language(out: &impl IsTerminal) -> Language {
+    match env::var("HIVE_LANGUAGE").as_deref() {
+        Ok("ko") => Language::Ko,
+        Ok("en") => Language::En,
+        _ if !out.is_terminal() => Language::En,
+        _ => {
+            let settings = hive_home().and_then(|home| hive_core::Settings::read(&home));
+            settings.ok().and_then(|settings| settings.language).unwrap_or(Language::En)
+        }
+    }
+}
+
+fn notice(role: &str, ran: &str, why: &str, result: &str) -> Result<(), String> {
+    let role = hive_core::Role::find(role)?;
+    let settings = hive_core::Settings::read(&hive_home()?)?;
+    if settings.notices {
+        let language = settings.language.unwrap_or(Language::En);
+        println!("{}", role.block(language, ran, why, result));
+    } else {
+        println!("The user turned notices off. Show none.");
+    }
+    Ok(())
 }
 
 fn run(command: Command) -> Result<(), String> {
@@ -55,6 +109,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Backup { command: Some(command), .. } => setup::old_backups(command),
         Command::Backup { daily, command: None } => setup::backup(daily),
         Command::Import { file, yes } => setup::import(&file, yes),
+        Command::Notice { role, ran, why, result } => notice(&role, &ran, &why, &result),
         Command::Hook { host, event } => hook::hook(&host, event),
     }
 }
@@ -163,12 +218,12 @@ fn note(store: &Store, text: Option<String>) -> Result<(), String> {
 fn recent(store: &Store, forget: bool) -> Result<(), String> {
     if forget {
         hive_core::Recent::forget(store.local())?;
-        println!("Forgotten.");
+        say!("Forgotten.");
         return Ok(());
     }
     let messages = hive_core::Recent::read(store.local())?.messages;
     if messages.is_empty() {
-        println!("Hive keeps no messages here.");
+        say!("Hive keeps no messages here.");
     }
     for message in messages {
         let ago = message.ago(now());
@@ -266,27 +321,28 @@ fn settings(command: Settings) -> Result<(), String> {
                 Language::En => "en",
                 Language::Ko => "ko",
             });
-            println!("language: {language}");
-            println!("slots: {}", settings.slots(now()));
-            println!("work style: {}", settings.work_style.map_or("not set", WorkStyle::name));
+            say!("language: {language}");
+            say!("slots: {}", settings.slots(now()));
+            say!("work style: {}", settings.work_style.map_or("not set", WorkStyle::name));
             for folder in &settings.knowledge_folders {
-                println!("connected folder: {}", folder.display());
+                say!("connected folder: {}", folder.display());
             }
-            println!("usage notice from: {}%", settings.usage.notice);
+            say!("usage notice from: {}%", settings.usage.notice);
             for (host, levels) in &settings.usage.hosts {
                 for (limit, level) in levels {
-                    println!("usage notice from: {level}% in {host} {limit}");
+                    say!("usage notice from: {level}% in {host} {limit}");
                 }
             }
-            println!("no extra worker from: {}%", settings.usage.hold);
-            println!("backup limit: {} MB", settings.backup_limit_mb);
+            say!("no extra worker from: {}%", settings.usage.hold);
+            say!("backup limit: {} MB", settings.backup_limit_mb);
             let place = settings.backup_place.as_deref().unwrap_or(Path::new("default"));
-            println!("backup place: {}", place.display());
-            println!("confidential facts in backups: {}", settings.backup_confidential);
-            println!("web pages in your own browser: {}", settings.own_browser);
+            say!("backup place: {}", place.display());
+            say!("confidential facts in backups: {}", settings.backup_confidential);
+            say!("web pages in your own browser: {}", settings.own_browser);
             let credit = if settings.ai_attribution { "allowed" } else { "refused" };
-            println!("AI credit in commits: {credit}");
-            println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
+            say!("AI credit in commits: {credit}");
+            say!("notices: {}", settings.notices);
+            say!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
         Settings::Language { language } => {
@@ -329,7 +385,7 @@ fn settings(command: Settings) -> Result<(), String> {
             if !folder.is_absolute() || !folder.is_dir() || folder.starts_with(&home) {
                 return Err("name an existing folder with its full path, outside ~/.hive".into());
             }
-            println!(
+            say!(
                 "New backups go there. The old ones stay where they are. They hold the \
                  confidential facts too, so whoever can open that place can read them. `hive \
                  settings backup-confidential false` leaves those out."
@@ -338,7 +394,7 @@ fn settings(command: Settings) -> Result<(), String> {
         }
         Settings::BackupConfidential { included } => {
             settings.backup_confidential = included;
-            println!(
+            say!(
                 "{}",
                 if included {
                     "Backups hold the confidential facts. Nothing is lost when this computer \
@@ -352,6 +408,7 @@ fn settings(command: Settings) -> Result<(), String> {
         }
         Settings::OwnBrowser { own } => settings.own_browser = own,
         Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
+        Settings::Notices { shown } => settings.notices = shown,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         }

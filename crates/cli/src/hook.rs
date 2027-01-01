@@ -2,8 +2,8 @@
 
 use std::io::{self, Read};
 
-use hive_core::{Message, Recent, Seen, Settings, Store};
-use hive_hosts::{Event, Host, Request};
+use hive_core::{Language, Message, Notice, Recent, Seen, Settings, Store};
+use hive_hosts::{Event, Host, Request, Text};
 use hive_knowledge::{Sensitive, sensitive};
 
 use crate::args::EventName;
@@ -20,100 +20,169 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         EventName::PreTool => Event::PreTool,
         EventName::Stop => Event::Stop,
     };
-    let mut notices = Vec::new();
-    setup::hook_ran(&host, event).unwrap_or_else(|error| notices.push(error));
+    let mut answer = Answer::default();
+    setup::hook_ran(&host, event).unwrap_or_else(|error| answer.problems.push(error));
     // What goes wrong inside Hive is told to the user in this answer. Nobody reads a log.
-    let mut aside = None;
-    let text = answer(&host, event, &mut notices, &mut aside).unwrap_or_else(|error| {
-        notices.push(error);
-        None
-    });
-    let notice = format!("Hive had a problem: {}. Run `hive doctor`.", notices.join("; "));
-    let notice = (!notices.is_empty() && !setup::told(&host, event, &notice)).then_some(notice);
-    if text.is_none()
-        && notice.is_none()
-        && let Some(answer) = aside.and_then(|aside: String| host.aside(event, &aside))
-    {
-        println!("{answer}");
-        return Ok(());
+    if let Err(error) = fill(&mut answer, &host, event) {
+        answer.problems.push(error);
     }
-    if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
+    let settings = settings(&mut answer.problems);
+    let text = match (&answer.reply, &answer.aside) {
+        (Some(text), _) => Some(Text::Reply(text)),
+        (None, Some(text)) if host.hears_asides() => Some(Text::Aside(text)),
+        _ => None,
+    };
+    // A notice says what the agent was told, so it goes along with that or not at all.
+    let shown = settings.notices && text.is_some();
+    let language = settings.language.unwrap_or(Language::En);
+    let mut lines: Vec<String> =
+        answer.notices.iter().filter(|_| shown).map(|notice| notice.line(language)).collect();
+    if !answer.problems.is_empty() {
+        answer.problems.dedup();
+        let problems = answer.problems.join("; ");
+        let problem = format!("Hive had a problem: {problems}. Run `hive doctor`.");
+        if !setup::told(&host, event, &problem) {
+            lines.push(hive_core::say(language, &problem));
+        }
+    }
+    let notice = (!lines.is_empty()).then(|| lines.join("\n"));
+    if let Some(answer) = host.answer(event, text, notice.as_deref())? {
         println!("{answer}");
     }
     Ok(())
 }
 
-/// What the agent is told. Before a tool that is why it may not run, and `aside` is what the
-/// agent should know while it does. Extras that fail become notices, so the rest still arrives.
-fn answer(
-    host: &Host,
-    event: Event,
-    notices: &mut Vec<String>,
-    aside: &mut Option<String>,
-) -> Result<Option<String>, String> {
+/// What Hive answers to one call.
+#[derive(Default)]
+struct Answer {
+    /// What the agent is told. Before a tool that is why it may not run.
+    reply: Option<String>,
+    /// What the agent should know while its tool runs.
+    aside: Option<String>,
+    /// What the user sees about it.
+    notices: Vec<Notice>,
+    /// What went wrong in extras, so that the rest still arrives.
+    problems: Vec<String>,
+}
+
+fn fill(answer: &mut Answer, host: &Host, event: Event) -> Result<(), String> {
     let mut request = host.request(event, &input()?)?;
     // Antigravity has conversations without a folder.
     if request.folder.as_os_str().is_empty() {
         request.folder = home()?;
     }
     let store = store(&request.folder)?;
-    if event == Event::PreTool {
-        let (settings, state) = (settings(notices), store.read()?);
-        if let Some(reason) = guard::refusal(&request, &store, &state, &settings)? {
-            return Ok(Some(reason));
-        }
-        // A long turn has no other moment to hear that a limit is near.
+    match event {
+        Event::SessionStart => session_start(answer, &store, host, &request),
+        Event::Prompt => prompt(answer, &store, host, request),
+        Event::PreTool => pre_tool(answer, &store, host, &request),
+        Event::Stop => stop(answer, &store, &request),
+    }
+}
+
+fn pre_tool(
+    answer: &mut Answer,
+    store: &Store,
+    host: &Host,
+    request: &Request,
+) -> Result<(), String> {
+    let (settings, state) = (settings(&mut answer.problems), store.read()?);
+    if let Some((reason, notice)) = guard::refusal(request, store, &state, &settings)? {
+        answer.reply = Some(reason);
+        answer.notices.push(notice);
+        return Ok(());
+    }
+    let mut parts = Vec::new();
+    if let Some((text, notice)) = guard::aside(request, &state)? {
+        parts.push(text);
+        answer.notices.extend(notice);
+    }
+    // A long turn has no other moment to hear that a limit is near.
+    if host.hears_asides() {
         let mut seen = Seen::read(store.local())?;
-        let near = usage::reminder(host, &request.session, &settings, &mut seen)?;
-        if near.is_some() {
+        if let Some((text, notice)) = usage::reminder(host, &request.session, &settings, &mut seen)?
+        {
+            parts.push(text);
+            answer.notices.push(notice);
             seen.write()?;
         }
-        let parts: Vec<String> = guard::aside(&request, &state)?.into_iter().chain(near).collect();
-        *aside = (!parts.is_empty()).then(|| parts.join("\n\n"));
-        return Ok(None);
     }
-    if event == Event::Prompt {
-        return prompt(&store, host, request, notices);
+    answer.aside = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    Ok(())
+}
+
+fn stop(answer: &mut Answer, store: &Store, request: &Request) -> Result<(), String> {
+    if !request.may_hold {
+        return Ok(());
     }
-    let settings = settings(notices);
+    let (settings, state) = (settings(&mut answer.problems), store.read()?);
+    let result = "the agent looks at it before it stops";
+    let mut parts = Vec::new();
+    if let Some(text) = guard::aftermath(request, store, &state, &settings)? {
+        parts.push(text);
+        let why = "something is not as you left it";
+        answer.notices.push(Notice::new("hades", "Checked what changed", why, result));
+    }
+    if let Some(text) = state.stop_reason(&request.session, &settings, now()) {
+        parts.push(text);
+        let why = "something you asked for is still open";
+        answer.notices.push(Notice::new("athena", "Kept the agent at work", why, result));
+    }
+    answer.reply = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    Ok(())
+}
+
+fn session_start(
+    answer: &mut Answer,
+    store: &Store,
+    host: &Host,
+    request: &Request,
+) -> Result<(), String> {
+    let settings = settings(&mut answer.problems);
     let state = store.read()?;
-    if event == Event::Stop {
-        if !request.may_hold {
-            return Ok(None);
-        }
-        let open = state.stop_reason(&request.session, &settings, now());
-        let broken = guard::aftermath(&request, &store, &state, &settings)?;
-        let parts: Vec<String> = broken.into_iter().chain(open).collect();
-        return Ok((!parts.is_empty()).then(|| parts.join("\n\n")));
-    }
+    let problems = &mut answer.problems;
     let mut parts = vec![state.briefing(&request.session, &settings, now())];
     let mut seen = Seen::read(store.local())?;
     // Whatever this session saw before is gone from its memory now.
     seen.forget(&request.session);
     seen.first(&request.session, &format!("host {}", host.name));
-    let folder = request.folder.clone();
-    guard::start(&store, &folder, &request.session, &mut seen)
-        .unwrap_or_else(|error| notices.push(error));
-    parts.extend(guard::outside_a_project(&folder)?);
+    guard::start(store, &request.folder, &request.session, &mut seen)
+        .unwrap_or_else(|error| problems.push(error));
+    parts.extend(guard::outside_a_project(&request.folder)?);
     // A worker follows its commander, and a cleared conversation starts afresh on purpose.
     let worker = state.commander.as_ref().is_some_and(|leader| *leader != request.session);
     if !worker && !request.cleared {
         match Recent::read(store.local()) {
-            Ok(recent) => parts.extend(recent.handover(&request.session, now())),
-            Err(error) => notices.push(error),
+            Ok(recent) => {
+                if let Some(text) = recent.handover(&request.session, now()) {
+                    parts.push(text);
+                    answer.notices.push(Notice::new(
+                        "poseidon",
+                        "Passed the work on",
+                        "this session goes on from another one",
+                        "the agent knows your last messages and the note",
+                    ));
+                }
+            }
+            Err(error) => problems.push(error),
         }
     }
     if !worker {
-        match knowledge::at_start(&folder) {
+        match knowledge::at_start(&request.folder) {
             Ok(text) => parts.extend(text),
-            Err(error) => notices.push(error),
+            Err(error) => problems.push(error),
         }
     }
     match usage::reminder(host, &request.session, &settings, &mut seen) {
-        Ok(text) => parts.extend(text),
-        Err(error) => notices.push(format!("usage: {error}")),
+        Ok(found) => {
+            if let Some((text, notice)) = found {
+                parts.push(text);
+                answer.notices.push(notice);
+            }
+        }
+        Err(error) => problems.push(format!("usage: {error}")),
     }
-    seen.write().unwrap_or_else(|error| notices.push(error));
+    seen.write().unwrap_or_else(|error| problems.push(error));
     match setup::unhooked() {
         Ok(hosts) if hosts.is_empty() => {}
         Ok(hosts) => parts.push(format!(
@@ -121,7 +190,7 @@ fn answer(
              does not work there. `hive install` adds them.",
             hosts.join(" and ")
         )),
-        Err(error) => notices.push(error),
+        Err(error) => problems.push(error),
     }
     match setup::unheard() {
         Ok(hosts) if hosts.is_empty() => {}
@@ -130,10 +199,11 @@ fn answer(
              they used it since then, it skips the hooks. `hive doctor` says what to do.",
             hosts.join(" and ")
         )),
-        Err(error) => notices.push(error),
+        Err(error) => problems.push(error),
     }
-    setup::start_daily_backup().unwrap_or_else(|e| notices.push(format!("backup: {e}")));
-    Ok(Some(parts.join("\n\n")))
+    setup::start_daily_backup().unwrap_or_else(|e| problems.push(format!("backup: {e}")));
+    answer.reply = Some(parts.join("\n\n"));
+    Ok(())
 }
 
 /// The settings, or the defaults when the file cannot be read.
@@ -145,15 +215,10 @@ fn settings(notices: &mut Vec<String>) -> Settings {
 }
 
 /// Keeps what the user wrote, for a session that has to take over, and finds facts about it.
-fn prompt(
-    store: &Store,
-    host: &Host,
-    request: Request,
-    notices: &mut Vec<String>,
-) -> Result<Option<String>, String> {
-    let Some(text) = request.prompt else { return Ok(None) };
+fn prompt(answer: &mut Answer, store: &Store, host: &Host, request: Request) -> Result<(), String> {
+    let Some(text) = request.prompt else { return Ok(()) };
     if matches!(sensitive(&text), Some(Sensitive::Secret(_))) {
-        return Ok(None);
+        return Ok(());
     }
     let message = Message {
         host: host.title.clone(),
@@ -164,24 +229,34 @@ fn prompt(
     // Five messages are not worth a repair. A file that cannot be read starts again.
     let mut recent = Recent::read(store.local()).unwrap_or_default();
     if !recent.add(message) {
-        return Ok(None);
+        return Ok(());
     }
-    recent.write(store.local()).unwrap_or_else(|error| notices.push(error));
+    recent.write(store.local()).unwrap_or_else(|error| answer.problems.push(error));
     let mut seen = Seen::read(store.local())?;
     let mut facts = knowledge::open(&request.folder)?.related(&text, FACTS, &today())?;
     facts.retain(|fact| seen.first(&request.session, &format!("fact {}", fact.key)));
     let mut parts = Vec::new();
     if !facts.is_empty() {
         parts.push(knowledge::told(&facts));
+        let keys: Vec<&str> = facts.iter().map(|fact| fact.key.as_str()).collect();
+        let why = "your message is about them";
+        answer.notices.push(Notice::new("apollon", "Found facts", why, &keys.join(", ")));
     }
-    match usage::reminder(host, &request.session, &settings(notices), &mut seen) {
-        Ok(text) => parts.extend(text),
-        Err(error) => notices.push(format!("usage: {error}")),
+    let settings = settings(&mut answer.problems);
+    match usage::reminder(host, &request.session, &settings, &mut seen) {
+        Ok(found) => {
+            if let Some((text, notice)) = found {
+                parts.push(text);
+                answer.notices.push(notice);
+            }
+        }
+        Err(error) => answer.problems.push(format!("usage: {error}")),
     }
     if !parts.is_empty() {
         seen.write()?;
     }
-    Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+    answer.reply = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    Ok(())
 }
 
 pub fn status_line(host: &str) -> Result<(), String> {
