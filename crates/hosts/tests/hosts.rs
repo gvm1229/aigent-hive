@@ -123,3 +123,25 @@ fn a_status_line_of_the_users_own_is_kept() {
     let installed = install(&claude, "", "/opt/hive", false).unwrap();
     assert_eq!(parse(&installed)["statusLine"]["command"], "\"/opt/hive\" status-line claude");
 }
+
+#[test]
+fn a_sandbox_that_blocks_hive_is_named_with_its_setting() {
+    let folder = Path::new("/home/me/.hive/projects");
+    let codex = find("codex").unwrap();
+    for blocked in [
+        "",
+        "sandbox_mode = 'workspace-write'",
+        "[sandbox_workspace_write]\nwritable_roots = ['/tmp']",
+    ] {
+        let error = codex.may_write(blocked, folder).unwrap_err();
+        assert!(error.contains("writable_roots") && error.contains("/home/me/.hive/projects"));
+    }
+    for open in [
+        "sandbox_mode = 'danger-full-access'",
+        "[sandbox_workspace_write]\nwritable_roots = ['/home/me/.hive']",
+    ] {
+        codex.may_write(open, folder).unwrap();
+    }
+    assert!(codex.may_write("not toml", folder).is_err());
+    find("claude").unwrap().may_write("", folder).unwrap();
+}
