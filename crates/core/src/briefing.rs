@@ -27,7 +27,7 @@ impl State {
                 self.status(settings.slots)
             ));
         }
-        let commitments = self.binding(Some(session)).into_iter().map(commitment);
+        let commitments = self.binding(Some(session)).into_iter().map(|c| commitment(c, session));
         parts.extend(section("Instructions in force, strongest first", commitments, "commitment"));
         let mine = self.owned(session).map(work);
         parts.extend(section("Work you started", mine, "work"));
@@ -75,13 +75,14 @@ impl State {
 
     fn unfinished(&self, session: &str) -> Option<String> {
         let due = self.binding(Some(session)).into_iter();
-        let due = due.filter(|c| c.trigger == Trigger::BeforeStop).map(commitment);
+        let due = due.filter(|c| c.trigger == Trigger::BeforeStop && !c.met(session));
+        let due = due.map(|c| commitment(c, session));
         let started = self.owned(session).filter(|w| self.waits_for(w).is_empty()).map(work);
         let lines: Vec<String> = due.chain(started).collect();
         (!lines.is_empty()).then(|| {
             format!(
-                "This is still open:\n{}\nFinish it and run `hive commitment done ID` or `hive work \
-                 done ID`. If only the user can unblock it, run `hive question ask --holds ID`. If you \
+                "This is still open:\n{}\nFinish it and run `hive commitment done ID --session {session}` or \
+                 `hive work done ID`. If only the user can unblock it, run `hive question ask --holds ID`. If you \
                  cannot finish, tell the user what is missing and why.",
                 lines.join("\n")
             )
@@ -106,8 +107,9 @@ fn section(title: &str, lines: impl Iterator<Item = String>, command: &str) -> O
     Some(format!("{title}:\n{}", lines.join("\n")))
 }
 
-fn commitment(item: &Commitment) -> String {
+fn commitment(item: &Commitment, session: &str) -> String {
     let mark = match item.trigger {
+        _ if item.met(session) => " (met in this session)",
         Trigger::Always => "",
         Trigger::BeforeStop => " (before you stop)",
     };

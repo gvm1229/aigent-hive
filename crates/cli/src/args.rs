@@ -82,10 +82,13 @@ pub enum Commitment {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Mark an instruction as met
+    /// Mark an instruction as met. One for the whole project then still binds other sessions
     Done {
         #[arg(value_parser = commitment_id)]
         id: u32,
+        /// Your session
+        #[arg(long)]
+        session: Option<String>,
     },
     /// Take an instruction back. Only the user decides this
     Withdraw {

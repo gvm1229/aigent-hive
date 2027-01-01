@@ -77,7 +77,8 @@ fn a_commitment_is_shown_at_the_start_and_holds_a_stop_until_done() {
         }
         assert_eq!(computer.call(host, "stop", true), "", "{host} must not loop");
     }
-    computer.ok(&["commitment", "done", id.trim()], "");
+    assert!(!computer.hive(&["commitment", "done", id.trim()], "").status.success());
+    computer.ok(&["commitment", "done", id.trim(), "--session", "s1"], "");
     for host in HOSTS {
         assert_eq!(computer.call(host, "stop", false), "");
     }
