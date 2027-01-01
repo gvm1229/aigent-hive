@@ -4,7 +4,7 @@
 name = "athena"
 title = "Athena"
 does = "plans and checks"
-commands = ["hive commitment", "hive work", "hive question", "hive note"]
+commands = ["hive commitment", "hive work", "hive question", "hive note", "hive discord"]
 skills = ["autonomous-workflow", "interactive-checklist", "outside-review"]
 
 [[role]]

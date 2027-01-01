@@ -109,6 +109,11 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
     keeping.push(json!({"id": "sync-confidential", "suggest": "yes",
         "title": say("If you sync: also sync confidential facts, such as your address?", "함께 쓴다면 주소 같은 기밀 지식도 맞출까요?"),
         "detail": now("Yes: you have them on every computer. Whoever gets into that account can read them. No: they cannot leak from there, and your other computers do not get them.", "예: 모든 컴퓨터에서 쓸 수 있습니다. 대신 그 계정에 들어온 사람은 읽을 수 있습니다. 아니요: 거기서 새지 않지만, 다른 컴퓨터에서는 쓸 수 없습니다.", &yes_no(settings.sync_confidential))}));
+    let discord = hive_discord::Account::read(&hive_home().unwrap_or_default());
+    let discord = discord.is_ok_and(|account| account.is_some());
+    safety.push(json!({"id": "discord",
+        "title": say("Get questions and notices in Discord?", "질문과 알림을 Discord로도 받을까요?"),
+        "detail": now("Yes: you can answer from your phone. What looks personal or confidential is not sent. You connect it yourself with `hive discord connect`, so no agent sees the keys.", "예: 휴대폰에서 답할 수 있습니다. 개인정보나 기밀로 보이는 내용은 보내지 않습니다. 에이전트가 키를 보지 않도록 `hive discord connect`로 직접 연결하시면 됩니다.", &yes_no(discord))}));
     safety.push(json!({"id": "update-check", "suggest": "yes",
         "title": say("Look for a new version of Hive once a day?", "하루에 한 번 새 버전이 있는지 확인할까요?"),
         "detail": now("Hive asks npm for the newest version number and GitHub for its list of suggested models. It sends nothing about you and never installs by itself.", "npm에서 최신 버전 번호를, GitHub에서 추천 모델 목록을 받아 옵니다. 사용자에 관한 것은 보내지 않고, 저절로 설치하지도 않습니다.", &yes_no(settings.update_check))}));
@@ -221,6 +226,13 @@ fn for_the_agent(answers: &Answers, hosts: &[Host]) -> Vec<String> {
     let mut after = Vec::new();
     if said(answers, "sync") == Some(true) && !crate::sync::connected().unwrap_or(false) {
         after.push("Set up the sync as the user-setup skill says.".to_owned());
+    }
+    if said(answers, "discord") == Some(true) {
+        after.push(
+            "Tell the user to run `hive discord connect` in their own terminal. Never ask for the \
+             keys."
+                .to_owned(),
+        );
     }
     for host in hosts {
         if let Some(memory) = &host.memory

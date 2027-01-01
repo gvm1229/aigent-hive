@@ -18,4 +18,5 @@ The user leaves and expects to find everything done that could be done.
 5. A stop condition that the user set wins over this skill. It stops what it names, and the rest goes on.
 6. When something fails, find the cause. After two failed tries of the same idea, try another one. Never skip or weaken a check to get past it.
 7. Do not end your turn only to report. End it when nothing is left that you can do alone, or while work you started is still running.
-8. At the end say what was done and how it was checked, what failed or was not checked, what you decided on your own, and then ask all open questions together with the interactive-checklist skill. Never hand the user a step that you can do.
+8. If `hive discord status` says that Discord is connected, your questions are there too. Run `hive question wait` in the background; it ends when the user answers. Send `hive discord send "..."` once when everything is done.
+9. At the end say what was done and how it was checked, what failed or was not checked, what you decided on your own, and then ask all open questions together with the interactive-checklist skill. Never hand the user a step that you can do.
