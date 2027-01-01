@@ -67,9 +67,9 @@ pub fn start_daily_backup() -> Result<(), String> {
 
 /// Whether the user already knows this. When that cannot be stored, only the start of a
 /// session may say it, so it does not come back with every command.
-pub fn told(event: hive_hosts::Event, notice: &str) -> bool {
+pub fn told(host: &hive_hosts::Host, event: hive_hosts::Event, notice: &str) -> bool {
     computer()
-        .and_then(|computer| hive_setup::told(&computer, notice))
+        .and_then(|computer| hive_setup::told(&computer, host, notice))
         .unwrap_or(event != hive_hosts::Event::SessionStart)
 }
 

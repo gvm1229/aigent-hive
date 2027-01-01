@@ -67,10 +67,10 @@ pub fn unheard(computer: &Computer) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
-/// Whether the user was told exactly this within the hour. A lasting problem would otherwise
+/// Whether the user was told exactly this in this host within the hour. A lasting problem would otherwise
 /// come back with every command.
-pub fn told(computer: &Computer, notice: &str) -> Result<bool, String> {
-    let file = folder(computer).join("notice");
+pub fn told(computer: &Computer, host: &Host, notice: &str) -> Result<bool, String> {
+    let file = file(computer, host, "notice");
     let recent =
         changed(&file).is_some_and(|last| computer.now.saturating_sub(seconds(last)) < FRESH);
     if recent && files::read(&file)? == notice {

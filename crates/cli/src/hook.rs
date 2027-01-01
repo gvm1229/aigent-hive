@@ -26,7 +26,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         None
     });
     let notice = format!("Hive had a problem: {}. Run `hive doctor`.", notices.join("; "));
-    let notice = (!notices.is_empty() && !setup::told(event, &notice)).then_some(notice);
+    let notice = (!notices.is_empty() && !setup::told(&host, event, &notice)).then_some(notice);
     if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
         println!("{answer}");
     }
