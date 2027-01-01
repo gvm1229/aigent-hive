@@ -7,6 +7,7 @@ Code is a liability: every feature and every line has to earn its place.
 
 - Authority: `docs/plans/active/rewrite-from-scratch.md`. If an instruction conflicts
   with it, ask which wins once, then edit the plan.
+- Purpose and limits: `docs/principles.md`. Releases: `docs/release.md`.
 - Work items and progress: GitHub issues and milestones. Keep no state, progress or
   decision-log files in the repository.
 - Old code: the `legacy` branch, for reference only. Never copy a file from it. Write a
