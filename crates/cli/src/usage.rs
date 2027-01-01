@@ -119,8 +119,10 @@ fn here(host: &Host) -> Result<bool, String> {
 
 fn run(program: &str, arguments: &[String]) -> Result<String, String> {
     // Not in the project: a host may read settings from the folder it starts in.
+    let place = hive_home()?;
+    std::fs::create_dir_all(&place).map_err(|e| format!("{}: {e}", place.display()))?;
     let mut command = Command::new(program);
-    command.args(arguments).current_dir(hive_home()?);
+    command.args(arguments).current_dir(place);
     let output = command.stdin(Stdio::null()).output();
     let output = output.map_err(|e| format!("{program}: {e}"))?;
     if !output.status.success() {

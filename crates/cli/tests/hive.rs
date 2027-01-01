@@ -757,6 +757,7 @@ fn a_fact_reaches_the_next_computer_and_the_handover_says_how_git_stands() {
     let (one, two, remote) = (Computer::new(), Computer::new(), Computer::new());
     git(&remote, &["init", "-q", "--bare"]);
     let address = remote.project.path().to_str().unwrap();
+    assert!(!two.home.path().join(".hive").exists(), "the second computer is new");
     one.ok(&["knowledge", "add", "tea", "Green tea.", "--global"], "");
     one.ok(&["sync", "connect", address], "");
     two.ok(&["sync", "connect", address], "");

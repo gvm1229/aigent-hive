@@ -82,6 +82,8 @@ impl<'a> Sync<'a> {
                     .to_owned(),
             );
         }
+        // Nothing was saved yet on a new computer.
+        fs::create_dir_all(&self.hive).map_err(|e| at(&self.hive, e))?;
         private::check(address, &self.hive, self.git)?;
         let copy = self.copy();
         fs::create_dir_all(&copy).map_err(|e| at(&copy, e))?;
