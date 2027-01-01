@@ -42,6 +42,8 @@ pub struct Host {
     pub gaps: Vec<String>,
     pub(crate) config: Config,
     input: Input,
+    /// `None` when an agent's commands may write to the home folder.
+    pub(crate) sandbox: Option<Sandbox>,
     /// Where this host leaves its limits. `None` when Hive cannot read them.
     pub usage_source: Option<Source>,
     #[serde(default)]
@@ -65,6 +67,20 @@ pub(crate) struct Config {
     /// Put before a quoted program in a shell command on Windows.
     #[serde(default)]
     pub windows_prefix: String,
+}
+
+/// Settings that decide where an agent's commands may write.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Sandbox {
+    /// A TOML file in the host's folder.
+    pub file: String,
+    /// The key that names the mode, and the mode without a sandbox.
+    pub mode: String,
+    pub open_mode: String,
+    /// The table and the key in it that list more folders to write to.
+    pub table: String,
+    pub folders: String,
 }
 
 #[derive(Debug, Deserialize)]

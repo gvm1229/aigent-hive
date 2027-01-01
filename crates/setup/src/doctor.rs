@@ -32,6 +32,12 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
     }
     for (host, folder) in &hosts {
         let title = &host.title;
+        if let Some(file) = host.sandbox_file(folder) {
+            let projects = computer.hive.join("projects");
+            let writes = files::read(&file)
+                .and_then(|text| host.may_write(&text, &projects).map_err(|e| files::at(&file, e)));
+            check(&format!("{title}: agents can save to Hive"), writes);
+        }
         let file = host.hooks_file(folder);
         let hooks = files::read(&file).and_then(|text| {
             let program = computer.program.to_string_lossy();

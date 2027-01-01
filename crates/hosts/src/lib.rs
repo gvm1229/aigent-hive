@@ -3,6 +3,7 @@
 
 mod config;
 mod manifest;
+mod sandbox;
 mod usage;
 
 pub use config::{install, uninstall, verify};

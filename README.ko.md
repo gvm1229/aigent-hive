@@ -23,7 +23,7 @@ npm install -g aigent-hive@test
 hive install
 ```
 
-`hive install`은 설치된 앱에 훅과 스킬을 넣고 마지막에 점검합니다. Codex에서는 `/hooks`로 Hive 훅을 한 번 승인해야 합니다. 승인하기 전에는 Codex가 훅을 무시합니다. Hive를 업데이트하거나 Node 버전을 바꾼 뒤에는 `hive install`을 다시 실행하세요.
+`hive install`은 설치된 앱에 훅과 스킬을 넣고 마지막에 점검합니다. Codex에서는 `/hooks`로 Hive 훅을 한 번 승인해야 합니다. 승인하기 전에는 Codex가 훅을 무시합니다. Codex의 샌드박스는 에이전트가 Hive에 저장하는 것도 막습니다. 허용할 폴더 하나를 점검 결과가 알려 줍니다. Hive를 업데이트하거나 Node 버전을 바꾼 뒤에는 `hive install`을 다시 실행하세요.
 
 옛 Hive를 쓰고 있었다면 에이전트에게 `hive-migrate` 스킬을 써 달라고 하세요. 옛 파일은 지우지 않고 백업 폴더로 옮깁니다.
 

@@ -64,6 +64,7 @@ fn write(path: &Path, text: &str) {
 fn install_makes_doctor_green_and_uninstall_leaves_nothing() {
     on_computer(&ALL, |computer| {
         write(&computer.home.join(".claude/settings.json"), "{\n  \"model\": \"opus\"\n}\n");
+        write(&computer.home.join(".codex/config.toml"), "sandbox_mode = 'danger-full-access'");
         let before = snapshot(computer);
         assert!(!problems(computer).is_empty());
         install(computer).unwrap();

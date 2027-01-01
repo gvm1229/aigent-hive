@@ -23,7 +23,7 @@ npm install -g aigent-hive@test
 hive install
 ```
 
-`hive install` adds hooks and skills to the apps it finds, and ends with a check. In Codex, approve Hive's hooks once with `/hooks`; until then Codex ignores them. Run `hive install` again after an update or a change of Node version.
+`hive install` adds hooks and skills to the apps it finds, and ends with a check. In Codex, approve Hive's hooks once with `/hooks`; until then Codex ignores them. Codex's sandbox also keeps agents from saving to Hive; the check names the one folder to allow. Run `hive install` again after an update or a change of Node version.
 
 Coming from an older Hive? Ask your agent to use the `hive-migrate` skill. Old files are moved to a backup and not deleted.
 

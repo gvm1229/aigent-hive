@@ -19,6 +19,14 @@ session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
 
+# Codex runs an agent's commands in a sandbox that cannot write to the home folder.
+[sandbox]
+file = "config.toml"
+mode = "sandbox_mode"
+open_mode = "danger-full-access"
+table = "sandbox_workspace_write"
+folders = "writable_roots"
+
 # Codex writes its limits into every session log. This format is not documented.
 [usage_source.session_logs]
 logs = "sessions"
