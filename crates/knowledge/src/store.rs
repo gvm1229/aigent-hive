@@ -86,14 +86,17 @@ impl Knowledge {
     }
 
     /// Saves a fact. One with the same key is replaced. What the new one does not say, its
-    /// names, its source and where it holds, stays as it was.
+    /// names, where it holds and that it is confidential, stays as it was.
     pub fn add(&self, mut new: New, today: &str) -> Result<Added, String> {
         new.text = new.text.replace("\r\n", "\n").trim().to_owned();
         let before = self.all()?.into_iter().find(|fact| fact.key == new.key);
         if let Some(before) = before {
             new.everywhere |= self.is_global(&new.key);
-            new.confidential |= before.confidential && !new.not_personal;
-            new.from = new.from.or(before.from);
+            // Only removing it makes a confidential fact an ordinary one.
+            new.confidential |= before.confidential;
+            if before.text == new.text {
+                new.from = new.from.or(before.from);
+            }
             new.title = new.title.or(before.title);
             if new.names.is_empty() {
                 new.names = before.names;
@@ -150,6 +153,9 @@ impl Knowledge {
     pub fn remove(&self, key: &str, because: Option<&str>, today: &str) -> Result<String, String> {
         let places = self.places(key);
         let path = places.first().ok_or_else(|| format!("there is no fact {key}"))?;
+        if because.is_some_and(|because| because.contains('\n') || sensitive(because).is_some()) {
+            return Err("a reason is one line without personal data, passwords or keys".to_owned());
+        }
         let text = read(path)?.text;
         history::note(&self.history(path), key, today, "removed", because, &text)?;
         for path in &places {

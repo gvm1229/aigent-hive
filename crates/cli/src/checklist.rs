@@ -12,11 +12,12 @@ use hive_core::{Language, Settings};
 use crate::hive_home;
 
 pub fn ask(file: &Path, open: bool) -> Result<(), String> {
-    show(file, open, Settings::read(&hive_home()?)?.language.unwrap_or(Language::En))
+    show(file, open, Settings::read(&hive_home()?)?.language.unwrap_or(Language::En))?;
+    Ok(())
 }
 
 /// Serves the page until the user presses the finish button.
-pub fn show(file: &Path, open: bool, language: Language) -> Result<(), String> {
+pub fn show(file: &Path, open: bool, language: Language) -> Result<Sheet, String> {
     // The page shows where the answers are, so the path must make sense anywhere.
     let file = &std::path::absolute(file).map_err(|e| e.to_string())?;
     let list = Checklist::read(file)?;
@@ -38,7 +39,7 @@ pub fn show(file: &Path, open: bool, language: Language) -> Result<(), String> {
         sheet.count(Choice::No),
         sheet.count(Choice::Postponed)
     );
-    Ok(())
+    Ok(sheet)
 }
 
 fn random() -> u64 {

@@ -261,7 +261,7 @@ M measured, D documented by the vendor and not run, I inferred.
   Without a browser the same questions are printed for the terminal. Work style is one setting and one briefing line.
 - 6.2 user-setup skill for changes by talking.
 - 6.4 A host installed after Hive has no hooks. The next session elsewhere, and every `hive` command, says "found Codex; run `hive install`".
-- 6.3 `slots N --for 4h` returns by itself, on its own.
+- 6.3 `slots N --hours 4` returns by itself, on its own.
 
 #### Phase 7. Safety of data and updates (about 500)
 - 7.1 Backup list and restore, present state copied first.

@@ -26,6 +26,13 @@ pub struct Checklist {
     yes: Option<String>,
     #[serde(default)]
     no: Option<String>,
+    /// Other words for the end of the page: beside the finish button, on it, and after it.
+    #[serde(default)]
+    rule: Option<String>,
+    #[serde(default)]
+    finish: Option<String>,
+    #[serde(default)]
+    ended: Option<String>,
     /// Whether each question has room for a reason.
     #[serde(default = "yes")]
     notes: bool,
@@ -61,6 +68,9 @@ struct Item {
     /// A field to fill in, instead of yes and no.
     #[serde(default)]
     input: Option<Input>,
+    /// The largest number that fits a field for one. The smallest is 1.
+    #[serde(default)]
+    max: Option<u32>,
     /// The option or the content of the field that the agent suggests.
     #[serde(default)]
     suggest_value: Option<String>,
@@ -149,11 +159,14 @@ impl Checklist {
     }
 
     /// Whether an answer fits its question.
-    fn takes(&self, id: &str, answer: &Answer) -> bool {
+    pub fn takes(&self, id: &str, answer: &Answer) -> bool {
         let item = self.groups.iter().flat_map(|g| &g.items).find(|item| item.id == id);
         item.is_some_and(|item| match (&answer.value, item.input) {
             (None, _) => answer.choice != Choice::Yes || item.plain(),
-            (Some(value), Some(Input::Number)) => value.parse::<u32>().is_ok(),
+            (Some(_), _) if answer.choice != Choice::Yes => false,
+            (Some(value), Some(Input::Number)) => value
+                .parse()
+                .is_ok_and(|number| (1..=item.max.unwrap_or(u32::MAX)).contains(&number)),
             (Some(value), Some(Input::Text)) => !value.trim().is_empty(),
             (Some(value), None) => item.options.iter().any(|option| option.value == *value),
         })
@@ -182,6 +195,8 @@ impl Sheet {
             Err(error) => return Err(at(&path, error)),
         };
         answers.finished = false;
+        // The questions may have changed since.
+        answers.answers.retain(|id, answer| list.takes(id, answer));
         for id in list.ids() {
             answers.answers.entry(id.to_owned()).or_default();
         }

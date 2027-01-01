@@ -668,3 +668,37 @@ fn the_user_sees_which_part_of_hive_did_something_and_why() {
     assert!(!ask("claude", "s9").contains("systemMessage"));
     assert!(computer.ok(&block, "").contains("turned notices off"));
 }
+
+#[test]
+fn setup_leaves_out_what_does_not_fit_and_keeps_what_changed_meanwhile() {
+    let computer = Computer::new();
+    let own = computer.home.path().join(".hive");
+    computer.ok(&["settings", "slots", "6", "--hours", "4"], "");
+    let mut setup = Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(["setup", "--terminal", "--language", "en"])
+        .current_dir(computer.project.path())
+        .env("HOME", computer.home.path())
+        .env("USERPROFILE", computer.home.path())
+        .env_remove("HIVE_HOME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The questions stand when the first line of the answer to them arrives.
+    let mut first = [0; 1];
+    std::io::Read::read_exact(setup.stdout.as_mut().unwrap(), &mut first).unwrap();
+    computer.ok(&["settings", "persona", "Kind"], "");
+    // Language, style, tone, workers (0 does not fit), two levels (500 does not fit), notes.
+    let typed = format!("2\n\n\n0\n\n500\n70\n\n{}\n", own.display());
+    setup.stdin.take().unwrap().write_all(typed.as_bytes()).unwrap();
+    let output = setup.wait_with_output().unwrap();
+    let told = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success() && told.contains("does not fit"), "{told}");
+    assert!(told.contains("holds Hive's own data") || told.contains("Hive 자료"), "{told}");
+    let shown = computer.ok(&["settings", "show"], "");
+    for part in ["language: ko", "persona: Kind", "slots: 6", "notice from: 70%"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    assert!(!shown.contains("connected folder"));
+}

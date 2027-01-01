@@ -1,6 +1,7 @@
 name = "claude"
 title = "Claude Code"
 notice = '{"systemMessage":"$TEXT"}'
+credit_off = '''set `attribution` to {"commit": "", "pr": ""} in ~/.claude/settings.json'''
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
   "Usage is only known from terminal sessions, through the status line.",

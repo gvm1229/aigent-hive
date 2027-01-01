@@ -45,6 +45,8 @@ pub struct Host {
     /// What this host cannot do, in words for the user.
     pub gaps: Vec<String>,
     pub(crate) config: Config,
+    /// How this host is kept from crediting itself in commits, in words for the agent.
+    pub credit_off: Option<String>,
     /// What this host remembers by itself, where that can be turned off.
     pub memory: Option<Memory>,
     /// The JSON that shows text to the user and not to the agent, where the host has one.

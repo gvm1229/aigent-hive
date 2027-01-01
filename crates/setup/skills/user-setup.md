@@ -31,7 +31,7 @@ Only when the user said yes to it, here or in `hive setup`.
 1. Read the files that `hive setup` named. Never change or delete them.
 2. Leave out what the knowledge-capture skill would not save, and what points at something that is gone.
 3. For each one that is left, run `hive knowledge search` on its subject.
-   - Hive has nothing: save it, with `--from "APP memory, DATE"`.
+   - Hive has nothing: save it, with `--from "APP memory, DATE"`. A memory that belongs to one project is saved from that project's folder; one about the user gets `--global`.
    - Both say the same: nothing to do.
    - They differ: compare the dates, the file's for the app and `added` in `hive knowledge show` for Hive. The newer one wins. Use the same key with `--because`.
    - The dates do not settle it: collect it.

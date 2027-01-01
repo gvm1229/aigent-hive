@@ -6,27 +6,45 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use hive_core::{Language, Settings, WorkStyle};
+use hive_checklist::{Answer, Checklist, Choice};
+use hive_core::{Language, Settings, WorkStyle, say};
 use hive_hosts::Host;
 use serde_json::{Value, json};
 
-use crate::{checklist, hive_home, home};
+use crate::{checklist, hive_home, home, system_language};
 
-type Answers = BTreeMap<String, Value>;
+type Answers = BTreeMap<String, Answer>;
 
 pub fn run(language: Option<Language>, terminal: bool) -> Result<(), String> {
     let hive = hive_home()?;
-    let mut settings = Settings::read(&hive)?;
-    let language = language.or(settings.language).unwrap_or(Language::En);
+    let settings = Settings::read(&hive)?;
+    let language = language.or(settings.language).unwrap_or_else(system_language);
     let hosts = hosts()?;
     let list = questions(&settings, language, &hosts);
     let answers =
         if terminal { type_them(&list, language)? } else { click_them(&list, &hive, language)? };
-    let after = apply(&answers, &mut settings, &hosts)?;
+    // Something else may have changed the settings while the page was open.
+    let mut settings = Settings::read(&hive)?;
+    let problems = apply(&answers, &mut settings, &hive);
     settings.write(&hive)?;
     println!("{}", language.pick("Your settings are saved.", "설정을 저장했습니다."));
+    if !problems.is_empty() {
+        println!(
+            "{}",
+            language.pick(
+                "Except for these, which stay as they were:",
+                "다음은 바꾸지 않고 그대로 두었습니다:"
+            )
+        );
+        problems.iter().for_each(|line| println!("- {}", say(language, line)));
+    }
+    let after = for_the_agent(&answers, &hosts);
     if !after.is_empty() {
-        println!("\nFor the agent, because the user said yes to this:");
+        println!("\n{}", language.pick(
+            "If you run this yourself, ask your agent to do the following, for example by pasting it:",
+            "직접 실행하셨다면 아래 내용을 에이전트에게 붙여 넣어 부탁하세요:",
+        ));
+        println!("For the agent, because the user said yes to this:");
         after.iter().for_each(|line| println!("- {line}"));
     }
     Ok(())
@@ -51,47 +69,58 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
         WorkStyle::Together => language.pick("together", "함께하기"),
         WorkStyle::Short => language.pick("short sessions", "짧은 세션"),
     });
-    let place = settings.backup_place.as_ref().map(|place| place.display().to_string());
+    let place = settings.backup_place.clone();
+    let place = place.or_else(|| Some(home().ok()?.join("hive-backups"))).unwrap_or_default();
+    let place = place.display().to_string();
+    let folders: Vec<String> =
+        settings.knowledge_folders.iter().map(|folder| folder.display().to_string()).collect();
+    let folders = if folders.is_empty() { say("none", "없음") } else { folders.join("; ") };
+    let yes_no = |on: bool| if on { say("yes", "예") } else { say("no", "아니요") };
     let mut keeping = vec![json!({"id": "folders", "input": "text",
             "title": say("Should Hive also look into folders with notes of your own?", "직접 정리한 노트 폴더도 Hive가 찾아보게 할까요?"),
-            "detail": say("Optional. Write the full path of a folder with Markdown files, one per line. Hive only reads it, and you can change this at any time. Leave it empty to skip.", "선택 사항입니다. Markdown 파일이 있는 폴더의 전체 경로를 한 줄에 하나씩 적으세요. Hive는 읽기만 하고, 언제든 바꿀 수 있습니다. 건너뛰려면 비워 두세요.")})];
+            "detail": now("Optional. Write the full path of a folder with Markdown files. Put ; between two folders. Hive only reads them, and you can change this at any time. Leave it empty to skip.", "선택 사항입니다. Markdown 파일이 있는 폴더의 전체 경로를 적으세요. 여러 개면 ;으로 나누세요. Hive는 읽기만 하고, 언제든 바꿀 수 있습니다. 건너뛰려면 비워 두세요.", &folders)})];
     for host in hosts {
         if let Some(memory) = &host.memory {
             let title = &host.title;
             keeping.push(json!({"id": format!("memory-{}", host.name), "suggest": "yes",
                 "title": format!("{title}: {}", say("move its own memory into Hive and turn it off?", "앱 자체 기억을 Hive로 옮기고 끌까요?")),
                 "detail": say("Your agent compares both, keeps the newer fact and asks you where it cannot tell. The old files stay where they are.", "에이전트가 둘을 비교해 더 새로운 쪽을 남기고, 판단할 수 없는 것만 여쭙니다. 원래 파일은 그대로 둡니다."),
-                "why": format!("{} ({})", say("Two memories drift apart, and one of them is lost when you change apps", "기억이 두 곳에 있으면 서로 어긋나고, 앱을 바꾸면 한쪽을 잃습니다"), memory.off)}));
+                "why": format!("{} ({})", say("Two memories drift apart, and one of them is lost when you change apps", "기억이 두 곳에 있으면 서로 어긋나고, 앱을 바꾸면 한쪽을 잃습니다"), hive_core::say(language, &memory.off))}));
         }
     }
     let mut safety = vec![
         json!({"id": "ai-credit", "suggest": "yes",
-        "title": say("Keep AI credits out of your commits and pull requests?", "커밋과 PR에 AI 표시가 들어가지 않게 할까요?"),
-        "detail": now("Lines such as \"Co-Authored-By: Claude\" are refused.", "\"Co-Authored-By: Claude\" 같은 줄을 막습니다.", if settings.ai_attribution {
-                language.pick("allowed", "허용")
-            } else {
-                language.pick("refused", "막음")
-            })}),
+        "title": say("Stop agents from crediting an AI in your commits?", "커밋에 AI 표시를 넣지 못하게 할까요?"),
+        "detail": now("Yes: Hive refuses commands that add a line such as \"Co-Authored-By: NAME OF AN AI\", and looks at new commits again when the agent stops. It cannot see what is added in the cloud.", "예: \"Co-Authored-By: AI 이름\" 같은 줄을 넣는 명령을 막고, 에이전트가 멈출 때 새 커밋을 다시 확인합니다. 클라우드에서 붙는 것은 볼 수 없습니다.", &yes_no(!settings.ai_attribution))}),
         json!({"id": "backup-place", "input": "text",
             "title": say("Where should backups go?", "백업을 어디에 둘까요?"),
-            "detail": now("Write the full path of a folder, such as one on another drive. Empty keeps the present place.", "다른 드라이브처럼 원하는 폴더의 전체 경로를 적으세요. 비워 두면 지금 위치를 유지합니다.", place.as_deref().unwrap_or("hive-backups"))}),
+            "detail": now("Write the full path of a folder, such as one on another drive. Empty keeps the present place.", "다른 드라이브처럼 원하는 폴더의 전체 경로를 적으세요. 비워 두면 지금 위치를 유지합니다.", &place)}),
+        json!({"id": "backup-limit", "input": "number", "max": 1_000_000,
+            "title": say("How much space may backups take, in MB?", "백업에 몇 MB까지 쓸까요?"),
+            "detail": now("The oldest go first. The newest always stays.", "넘으면 오래된 것부터 지웁니다. 최신 백업은 늘 남깁니다.", &settings.backup_limit_mb.to_string()),
+            "suggest_value": "200"}),
         json!({"id": "backup-confidential", "suggest": "yes",
             "title": say("Put confidential facts, such as your address, into backups?", "주소 같은 기밀 지식도 백업에 넣을까요?"),
-            "detail": say("Yes: they survive when this computer breaks, if the backups are on another drive. Whoever can open that place can read them. No: they cannot leak from there, and are lost with this computer.", "예: 백업이 다른 드라이브에 있으면 이 컴퓨터가 고장 나도 남습니다. 대신 그곳을 열 수 있는 사람은 읽을 수 있습니다. 아니요: 백업에서 새지 않지만, 이 컴퓨터와 함께 사라집니다.")}),
+            "detail": now("Yes: they survive when this computer breaks, if the backups are on another drive. Whoever can open that place can read them. No: they cannot leak from there, and are lost with this computer.", "예: 백업이 다른 드라이브에 있으면 이 컴퓨터가 고장 나도 남습니다. 대신 그곳을 열 수 있는 사람은 읽을 수 있습니다. 아니요: 백업에서 새지 않지만, 이 컴퓨터와 함께 사라집니다.", &yes_no(settings.backup_confidential))}),
     ];
-    if hosts.iter().any(|host| host.has_preview()) {
+    for host in hosts.iter().filter(|host| host.has_preview()) {
+        let title = &host.title;
         safety.push(json!({"id": "own-browser",
-            "title": say("Open web pages in your own browser instead of the one in Claude's app?", "Claude 앱의 내장 브라우저 대신 평소 쓰는 브라우저로 웹 페이지를 열까요?"),
-            "detail": say("Works only in Claude's desktop app.", "Claude 데스크톱 앱에서만 작동합니다.")}));
+            "title": format!("{title}: {}", say("open web pages in your own browser instead of the one in the app?", "앱 내장 브라우저 대신 평소 쓰는 브라우저로 웹 페이지를 열까요?")),
+            "detail": now("Yes: pages open where you are signed in. No: the agent can look at a page inside the app, next to the conversation.", "예: 로그인해 둔 브라우저에서 열립니다. 아니요: 앱 안에서 대화 옆에 열립니다.", &yes_no(settings.own_browser))}));
     }
     json!({
         "schema": 1,
         "notes": false,
+        "rule": say("Nothing changes until you press the button. What you leave open stays as it is.", "버튼을 눌러야 설정이 바뀝니다. 답하지 않은 것은 지금 그대로 둡니다."),
+        "finish": say("Save settings", "설정 저장"),
+        "ended": say("Your answers are with Hive, which saves them now. Something that could not be saved is named where you started this. You can close this page.", "답변을 Hive에 넘겼고, 지금 저장합니다. 저장하지 못한 것이 있으면 설정을 시작한 곳에 나옵니다. 이 페이지는 닫아도 됩니다."),
         "title": say("Set up Hive", "Hive 설정"),
-        "intro": say("These choices hold in every app. What you leave open stays as it is. To change something later, tell your agent or open this page again.", "여기서 고른 것은 모든 앱에서 똑같이 적용됩니다. 답하지 않은 것은 지금 그대로 둡니다. 나중에 바꾸려면 에이전트에게 말하거나 이 페이지를 다시 여세요."),
+        "intro": say("These choices hold in every app. What you leave open stays as it is. To change something later, tell your agent or run `hive setup` again.", "여기서 고른 것은 모든 앱에서 똑같이 적용됩니다. 답하지 않은 것은 지금 그대로 둡니다. 나중에 바꾸려면 에이전트에게 말하거나 `hive setup`을 다시 실행하세요."),
         "groups": [
             {"title": say("How agents work with you", "에이전트와 일하는 방식"), "items": [
                 json!({"id": "language", "title": say("Which language should agents speak with you?", "에이전트가 어떤 언어로 말할까요?"),
+                    "detail": now("", "", settings.language.map_or(unset.as_str(), |one| one.pick("English", "한국어"))).trim(),
                     "options": [{"value": "en", "title": "English"}, {"value": "ko", "title": "한국어"}]}),
                 json!({"id": "work-style",
                     "title": say("How do you want to work together?", "어떻게 함께 일할까요?"),
@@ -106,17 +135,17 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
                     "title": say("How should agents talk?", "에이전트가 어떤 말투로 말할까요?"),
                     "detail": now("In your own words.", "편하게 적으세요.", settings.persona.as_deref().unwrap_or(&unset)),
                     "suggest_value": say("Short and direct. Name problems plainly.", "짧고 직접적으로. 문제는 분명하게 말하기.")}),
-                json!({"id": "slots", "input": "number",
+                json!({"id": "slots", "input": "number", "max": 100,
                     "title": say("How many workers may run at once?", "작업자를 동시에 몇까지 쓸까요?"),
-                    "detail": now("More is faster and uses your limits sooner.", "많을수록 빠르지만 사용 한도도 빨리 닳습니다.", &settings.slots.to_string()),
+                    "detail": now("A worker is another AI session that does a part of a large task at the same time. More is faster and uses your limits sooner.", "작업자는 큰 일을 나눠 동시에 맡는 다른 AI 세션입니다. 많을수록 빠르지만 사용 한도도 빨리 닳습니다.", &settings.slots(crate::now()).to_string()),
                     "suggest_value": "3"}),
             ]},
             {"title": say("Limits of your subscriptions", "구독 사용 한도"), "items": [
-                json!({"id": "usage-notice", "input": "number",
+                json!({"id": "usage-notice", "input": "number", "max": 100,
                     "title": say("From what percent should agents tell you that a limit is near?", "한도를 몇 % 썼을 때 알릴까요?"),
-                    "detail": now("You can always use all of it.", "알려만 드리고, 100%까지 다 쓰실 수 있습니다.", &settings.usage.notice.to_string()),
+                    "detail": now("You can always use all of it. Your agent can set another level for one app or one limit.", "알려만 드리고, 100%까지 다 쓰실 수 있습니다. 앱이나 한도마다 다르게 하려면 에이전트에게 말하세요.", &settings.usage.notice.to_string()),
                     "suggest_value": "80"}),
-                json!({"id": "usage-hold", "input": "number",
+                json!({"id": "usage-hold", "input": "number", "max": 100,
                     "title": say("From what percent should no extra worker start?", "몇 %부터 추가 작업자를 시작하지 않을까요?"),
                     "detail": now("Work that runs goes on.", "하던 일은 계속합니다.", &settings.usage.hold.to_string()),
                     "suggest_value": "90"}),
@@ -127,27 +156,11 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
     })
 }
 
-fn apply(
-    answers: &Answers,
-    settings: &mut Settings,
-    hosts: &[Host],
-) -> Result<Vec<String>, String> {
-    let value = |id: &str| answers.get(id).and_then(|answer| answer["value"].as_str());
-    let yes = |id: &str| match answers.get(id).and_then(|answer| answer["choice"].as_str()) {
-        Some("yes") => Some(true),
-        Some("no") => Some(false),
-        _ => None,
-    };
-    let percent = |id: &str| -> Result<Option<u8>, String> {
-        let Some(text) = value(id) else { return Ok(None) };
-        let number = text.parse().ok().filter(|number| (1..=100).contains(number));
-        number.map(Some).ok_or_else(|| format!("{text} is no percent between 1 and 100"))
-    };
-    let folder = |text: &str| -> Result<PathBuf, String> {
-        let folder = PathBuf::from(text.trim().trim_matches('"'));
-        let fits = folder.is_absolute() && folder.is_dir();
-        fits.then_some(folder).ok_or_else(|| format!("{text} is not the full path of a folder"))
-    };
+/// Changes what was answered. What does not fit is left out and named.
+fn apply(answers: &Answers, settings: &mut Settings, hive: &Path) -> Vec<String> {
+    let value = |id: &str| answers.get(id).and_then(|answer| answer.value.as_deref());
+    let folder = |text: &str| PathBuf::from(text.trim().trim_matches('"'));
+    let mut problems = Vec::new();
     match value("language") {
         Some("en") => settings.language = Some(Language::En),
         Some("ko") => settings.language = Some(Language::Ko),
@@ -159,37 +172,57 @@ fn apply(
     if let Some(persona) = value("persona") {
         settings.persona = Some(persona.trim().to_owned());
     }
-    if let Some(slots) = value("slots") {
-        let number = slots.parse().ok().filter(|number| (1..=100).contains(number));
-        settings.slots = number.ok_or_else(|| format!("{slots} is no number of workers"))?;
+    // The questions only take numbers that fit.
+    if let Some(slots) = value("slots").and_then(|text| text.parse().ok()) {
+        problems.extend(settings.set_slots(slots).err());
     }
-    settings.usage.notice = percent("usage-notice")?.unwrap_or(settings.usage.notice);
-    settings.usage.hold = percent("usage-hold")?.unwrap_or(settings.usage.hold);
-    if let Some(folders) = value("folders") {
-        for line in folders.lines().filter(|line| !line.trim().is_empty()) {
-            let folder = folder(line)?;
-            if !settings.knowledge_folders.contains(&folder) {
-                settings.knowledge_folders.push(folder);
-            }
-        }
+    let percent = |id: &str| value(id).and_then(|text| text.parse().ok());
+    settings.usage.notice = percent("usage-notice").unwrap_or(settings.usage.notice);
+    settings.usage.hold = percent("usage-hold").unwrap_or(settings.usage.hold);
+    let limit = value("backup-limit").and_then(|text| text.parse().ok());
+    settings.backup_limit_mb = limit.unwrap_or(settings.backup_limit_mb);
+    let folders = value("folders").unwrap_or_default();
+    for one in folders.split(['\n', ';']).filter(|line| !line.trim().is_empty()) {
+        problems.extend(settings.connect(&folder(one), hive).err());
     }
     if let Some(place) = value("backup-place") {
-        settings.backup_place = Some(folder(place)?);
+        problems.extend(settings.set_backup_place(&folder(place), hive).err());
     }
     settings.backup_confidential =
-        yes("backup-confidential").unwrap_or(settings.backup_confidential);
-    settings.ai_attribution = yes("ai-credit").map_or(settings.ai_attribution, |block| !block);
-    settings.own_browser = yes("own-browser").unwrap_or(settings.own_browser);
-    let moved = hosts.iter().filter(|host| yes(&format!("memory-{}", host.name)) == Some(true));
-    Ok(moved
-        .filter_map(|host| {
-            let memory = host.memory.as_ref()?;
-            Some(format!(
+        said(answers, "backup-confidential").unwrap_or(settings.backup_confidential);
+    settings.ai_attribution =
+        said(answers, "ai-credit").map_or(settings.ai_attribution, |block| !block);
+    settings.own_browser = said(answers, "own-browser").unwrap_or(settings.own_browser);
+    problems
+}
+
+fn said(answers: &Answers, id: &str) -> Option<bool> {
+    match answers.get(id)?.choice {
+        Choice::Yes => Some(true),
+        Choice::No => Some(false),
+        Choice::Postponed => None,
+    }
+}
+
+/// What the user agreed to and only an agent can do.
+fn for_the_agent(answers: &Answers, hosts: &[Host]) -> Vec<String> {
+    let mut after = Vec::new();
+    for host in hosts {
+        if let Some(memory) = &host.memory
+            && said(answers, &format!("memory-{}", host.name)) == Some(true)
+        {
+            after.push(format!(
                 "Move {}'s own memory into Hive as the user-setup skill says. It is in {}. Then {}.",
                 host.title, memory.place, memory.off
-            ))
-        })
-        .collect())
+            ));
+        }
+        if let Some(off) = &host.credit_off
+            && said(answers, "ai-credit") == Some(true)
+        {
+            after.push(format!("So that {} does not even try to add a credit, {off}.", host.title));
+        }
+    }
+    after
 }
 
 fn click_them(list: &Value, hive: &Path, language: Language) -> Result<Answers, String> {
@@ -197,21 +230,23 @@ fn click_them(list: &Value, hive: &Path, language: Language) -> Result<Answers, 
     let at = |error: io::Error| format!("{}: {error}", file.display());
     fs::create_dir_all(hive.join("checklists")).map_err(at)?;
     fs::write(&file, list.to_string()).map_err(at)?;
-    // Old answers would look like new ones.
+    // Answers from a page that was closed halfway come back. Finished ones were applied already.
     let answers = file.with_extension("answers.json");
-    match fs::remove_file(&answers) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(at(error)),
-        _ => {}
+    let finished =
+        fs::read_to_string(&answers).is_ok_and(|text| text.contains("\"finished\": true"));
+    if finished {
+        fs::remove_file(&answers).map_err(at)?;
     }
     println!("No browser here? Run `hive setup --terminal` instead.");
-    checklist::show(&file, true, language)?;
-    let text = fs::read_to_string(&answers).map_err(at)?;
-    let all: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    serde_json::from_value(all["answers"].clone()).map_err(|e| e.to_string())
+    let sheet = checklist::show(&file, true, language)?;
+    // They may hold paths and names, and nobody needs them any more.
+    fs::remove_file(&file).and_then(|()| fs::remove_file(&answers)).map_err(at)?;
+    Ok(sheet.answers.answers)
 }
 
 /// The same questions for a computer without a browser. An empty line skips one.
 fn type_them(list: &Value, language: Language) -> Result<Answers, String> {
+    let check: Checklist = serde_json::from_value(list.clone()).map_err(|e| e.to_string())?;
     let mut answers = Answers::new();
     let mut lines = io::stdin().lock().lines();
     let empty = Vec::new();
@@ -222,6 +257,19 @@ fn type_them(list: &Value, language: Language) -> Result<Answers, String> {
         let options = item["options"].as_array().unwrap_or(&empty);
         for (index, option) in options.iter().enumerate() {
             println!("  {}. {}", index + 1, text(option, "title"));
+        }
+        let suggested = match (text(item, "suggest"), text(item, "suggest_value")) {
+            ("yes", _) => "y".to_owned(),
+            ("no", _) => "n".to_owned(),
+            (_, value) => options
+                .iter()
+                .position(|option| option["value"] == value)
+                .map_or(value.to_owned(), |index| (index + 1).to_string()),
+        };
+        if !suggested.is_empty() {
+            let why = text(item, "why");
+            let why = if why.is_empty() { String::new() } else { format!(". {why}") };
+            println!("  {}: {suggested}{why}", language.pick("Suggested", "추천"));
         }
         let hint = match (options.is_empty(), item["input"].is_null()) {
             (false, _) => language.pick("number, or Enter to skip", "번호, 건너뛰려면 Enter"),
@@ -239,22 +287,24 @@ fn type_them(list: &Value, language: Language) -> Result<Answers, String> {
                 break;
             }
             let chosen = line.parse::<usize>().ok().and_then(|n| options.get(n.wrapping_sub(1)));
-            let answer = match (options.is_empty(), item["input"].as_str(), line) {
-                (false, _, _) => {
-                    chosen.map(|option| json!({"choice": "yes", "value": option["value"]}))
+            let plain = options.is_empty() && item["input"].is_null();
+            let answer = match line {
+                "y" | "Y" if plain => Answer { choice: Choice::Yes, ..Answer::default() },
+                "n" | "N" if plain => Answer { choice: Choice::No, ..Answer::default() },
+                _ => {
+                    let value = chosen.map_or(line, |option| text(option, "value")).to_owned();
+                    Answer { choice: Choice::Yes, value: Some(value), ..Answer::default() }
                 }
-                (true, Some("number"), _) => {
-                    line.parse::<u32>().ok().map(|_| json!({"choice": "yes", "value": line}))
-                }
-                (true, Some(_), _) => Some(json!({"choice": "yes", "value": line})),
-                (true, None, "y" | "Y") => Some(json!({"choice": "yes"})),
-                (true, None, "n" | "N") => Some(json!({"choice": "no"})),
-                (true, None, _) => None,
             };
-            if let Some(answer) = answer {
-                answers.insert(text(item, "id").to_owned(), answer);
+            let id = text(item, "id");
+            if check.takes(id, &answer) {
+                answers.insert(id.to_owned(), answer);
                 break;
             }
+            println!(
+                "  {}",
+                language.pick("That does not fit here.", "여기에는 맞지 않는 답입니다.")
+            );
         }
     }
     Ok(answers)
