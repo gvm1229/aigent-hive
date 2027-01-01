@@ -77,19 +77,19 @@ The default is out. A feature is built only if it is on this list. Anything else
 | --- | --- |
 | Install, doctor, backup, import | One command to a green `hive doctor`. Storage cleanup folds into doctor |
 | Automatic backup | Added by the maintainer on 2027-01-01. Once a day and before install, uninstall, import and update. At most 10 copies and 200 MB (a setting); the newest always stays. Things that import moved away are the only copy, so Hive never removes them |
-| Setup: language, persona, features | One settings schema |
+| Setup: language, persona, features | One settings schema. `hive setup` asks on the checklist page, so an agent cannot fall back to plain text |
 | Projections for three hosts | Generated from one source by host manifests (section 9) |
 | Skills | Each of the 34 is re-judged by the same rule. A host-native equivalent wins only when every host has one |
 | Commitments, intent store, question queue | Core model. Replaces run checkpoints, handoff prose and the decision log |
 | Orchestrator and worker slots | Slots and status in code. The commander only decides |
-| Session workspace | Kept, hook-enforced where the host allows |
-| Usage monitor | A sensor and a notice. No stop logic |
-| Model table | Kept |
-| Knowledge as Markdown with prompt injection | Kept. Text search only |
-| Project sync | Kept |
-| Discord notices | Ported after core |
+| Session workspace | Kept. Reports, does not block |
+| Usage monitor | A sensor, notices at levels the user sets, and one limit: above the level no extra worker starts. The session's own work is never stopped |
+| Model table | Kept. Defaults live in this repository, are checked every day against the providers' lists and reach users without a Hive release. The user's choice wins; the maintainer can hold a family back for one version |
+| Knowledge as Markdown with prompt injection | Kept, with the rules against stale memory. Text search first; meaning search joins if the search test falls short (phase 3) |
+| Discord notices and answers | Ported after core |
 | Korean language core | A message catalog |
 | Interactive checklist | Added by the maintainer on 2027-01-01. A skill and `hive checklist`: questions as a page with buttons, every click saved to JSON, no answer means postponed |
+| Added by the maintainer on 2027-01-02, feature by feature | Confidential knowledge, knowledge sync through the user's private Git repository, file protection, AI co-author block, handover between hosts, ten callable names, visible notices with a coloured box in Claude, `hive update`, restore, removal of old Hive files from projects. Section 12 has the shape of each |
 
 Not built:
 
@@ -97,10 +97,11 @@ Not built:
 | --- | --- |
 | `orchestration` envelopes (4k lines) | No activation path today |
 | Role messages and mediation (14k), judge quorum (3k) | Experimental. The intent store and question queue cover the need |
-| Custom agents (3k) | Hosts have native ones |
-| File-protection policy hooks (5k) | Hosts have permission systems |
-| Vector search, RAG, cloud sync to Neon, MongoDB and Supabase | With knowledge, 128k lines, 30% of the code. No shown user need yet |
-| Usage thresholds, permits and `authorize` | Left over from stopping the user's work, which was already removed |
+| Custom agents (3k) | Later, not never: a user's own helpers are tied to one host today |
+| Vector database, cloud sync to Neon, MongoDB and Supabase | With knowledge, 128k lines, 30% of the code |
+| Project sync and per-project setup | Hive writes no files into projects. A team's rules belong in its own AGENTS.md |
+| Background usage monitor | Hooks inside a session give the moment to speak |
+| Usage permits and `authorize` | Left over from stopping the user's work, which was already removed |
 | Old-version recovery and baselines (34k lines, 3,750 files) | Clean install |
 | `hive loop` | Already deleted on develop (ADR-0037) |
 
@@ -152,7 +153,7 @@ Steps 1, 5, 6 and 7 are hard to undo and run only on the maintainer's word. A ru
 
 ## 10. CI, build and release
 
-- **One toolchain.** Tooling is `cargo xtask`. No Python scripts.
+- **One toolchain.** Tooling is `cargo xtask`. No Python scripts. One exception: a single JavaScript file without a build step for Claude's own interface, counted in the line budget.
 - **Release tool.** npm packaging is a small `cargo xtask` step. cargo-dist 0.34.0 does not support npm trusted publishing, which this repository uses instead of a stored token (checked in step 2). One distribution channel first: npm.
 - Fast checks on a PR. `develop` requires them on an up-to-date branch, so each PR is tested on the merged result. A merge queue is not possible: GitHub offers it only to repositories owned by an organization (maintainer decision, 2026-12-31).
 - One release workflow: build once, test those bytes, publish. Cut from a pinned commit.
@@ -177,8 +178,125 @@ Steps 1, 5, 6 and 7 are hard to undo and run only on the maintainer's word. A ru
 4. Widen the core model: work items, question queue, intent store, settings schema.
 5. Install, doctor, import and the agent migration skill.
 6. Orchestrator, usage monitor and model table. First numbered test.
-7. The rest of the keep list, one feature per numbered test.
+7. The rest of the keep list, in the phases below, with a numbered test at the end of each.
 8. Real-host acceptance per feature, automated where the host allows.
+
+### Phases to stable 0.17.0 (decided 2027-01-02)
+
+The maintainer judged 78 old features one by one. Stable needs every item below. Progress is the milestone "Stable 0.17.0", one issue per item. Every item says what happens on a host without the feature, and is checked on a real host: Claude Code and Codex by an agent, Antigravity by the maintainer. A new field in a stored file is optional with a default, and old files are kept as test fixtures. Secrets and values of one computer live in a file that sync and backup never read. Sizes are guesses in product lines.
+
+### Facts that shape it
+
+M measured, D documented by the vendor and not run, I inferred.
+
+| Fact | Source |
+| --- | --- |
+| A deny from a pre-tool hook holds on Claude with all permissions bypassed | D |
+| The same on Codex (`never` + full access) and Antigravity (Turbo) is likely, not stated | I |
+| Hooks fail open on all hosts. Only Claude has `onFailure: "block"`. Antigravity ignores exit code 2; only exit 0 with JSON denies. Codex needs a reason in the deny | D, vendor issues |
+| Codex reports limit windows by duration; `primary` is not always 5 hours. Our manifest assumes it is, so it can mislabel today | D, M |
+| Claude desktop: a mod can read usage (`$.session.usage()`) and draw coloured boxes | D |
+| Antigravity CLI gives `quota` to a status line command. Its app has no documented source | D |
+| Codex has no local switch for AI co-author lines and may tell the agent to ignore the user's instruction | vendor source |
+| An instruction alone failed in the past: an AI co-author line reached `main` of another repository | M (old record) |
+| Old facts: 1,265 files with YAML front matter, 739 active, 526 retired. Project folders carry only a hash; the 12 names are in an old backup of `collections.yml` | M |
+| Preview browser: Claude desktop was solved with deny entries; the Codex app failed with instruction, command and hook | M (old record) |
+| Old search records: words alone found 78 to 80% of reworded and cross-language questions, meaning search 93 to 97%. It cost a 3 second query and a Python helper, and was never used for showing facts automatically. The later work on stale memory fixed most of the harm without it: facts shown automatically were right for 35 of 44 questions instead of 15, and contradictions fell from 4 of 10 to 0. What still failed was rewording and Korean against English | M (old records) |
+
+#### Phase 0. Documents and the recorded bug
+- 0.0 Done in #931: the key principle in the plan, principles, AGENTS and both READMEs, and the two lines that contradicted it.
+- 0.1 Plan section 6 and `principles.md`: move file protection, cloud sync and usage levels to the keep list; drop project sync; "sends nothing" becomes "sends nothing except to places the user set up (sync remote, Discord) and one daily version check that can be turned off"; the "never holds a key" line gets the Discord webhook exception; "one toolchain" gets the one-file Claude module exception.
+- 0.2 Codex usage windows by duration.
+
+#### Phase 1. Gate: two new hook events (about 350)
+- 1.1 `prompt` and `pre-tool` in the manifests. Tool names are grouped as data: `edit`, `shell`, `spawn`, `ask`. The core returns nothing, context, or deny with reason. Antigravity has no prompt event, so `PreInvocation` runs it when the user input changed.
+- 1.2 Hook failures: an error inside Hive is told to the user in the same reply. Nothing fails closed, because one Hive bug would then block every edit. A hook that never ran is caught by 1.3.
+- 1.3 "Last ran" stamp per host and event, compared with the time the hook file last changed, because Codex silently skips changed hooks until approval. Written at most once an hour. Doctor and every `hive` command report "not running since the last change", which covers the Codex approval check and silent failures on every host.
+- **Stop point:** deny, context and notice proven on each host in its most open mode, with a measured time limit per tool call. If one host cannot deny, that host gets recovery only and says so.
+
+#### Phase 2. What the user sees (about 800)
+- 2.1 Messages in Korean and English for what people read: doctor, install, errors, help. Agent-facing hook text stays English. Early, because every later string uses it.
+- 2.2 One notice: name, role, what ran, why, result. Sent in the host's user-visible field where there is one, otherwise printed by the command. Text-only skills call `hive notice`, so they show it too.
+- 2.3 The ten names: one data table and ten generated short skills, so `/hades` works and the user can say the name. One short line of description each. A skill name that already belongs to someone else is skipped and reported; today it aborts the whole install. Names are checked against host built-ins (`ship` exists in Claude Code).
+- 2.4 Claude module, one plain JavaScript file without a build step, delivered as a Claude plugin: usage in the desktop app first, then the coloured box. Everything works without it.
+
+#### Phase 3. Knowledge (about 950)
+- 3.0 Before any file is written: folder layout (shared, private) and project identity across computers (same first commit and same origin, otherwise one question). ASCII file names, title inside the file.
+- 3.1 Store and text search. One Markdown file per fact. Scope is project or global.
+- 3.1b Rules against stale memory, all proven in the old records: not saving is the default; a changed fact replaces the old one under the same key; an instruction with an end date expires; a fact that the repository already states is not saved; no note that says "this was deleted"; Korean word endings are ignored; up to three other names per fact in Korean and English; a fact is shown automatically only when two words match; near-duplicates fold into the newest.
+- 3.2 Convert the old files once, after a backup, and delete the reader later: retired ones go to the backup, respect visibility, take the 12 project names from the backup, tolerate a wrong digest. Codex's sandbox check also covers the knowledge folder.
+- 3.3 Confidential is a place: `~/.hive/private/`. It may sync to one destination only, the user's own private knowledge repository, and the sync refuses when that repository is not private. Never to Discord, project repositories or anywhere else. Two settings, sync and backup of confidential facts, both on, each shown with what the user gains and risks either way. `add` refuses text that looks like personal data unless the caller says confidential or not personal. Doctor fails if the folder is inside a project's Git work tree.
+- 3.4 Show related facts on each prompt: at most 5, a length limit and a score floor.
+- 3.5 Capture skill.
+- 3.6 Host memory: setup asks. Recommend moving what is there into Hive once, then off, where a switch exists (Claude, Codex). Where none is documented (Antigravity), both stay, and the agent is reminded to move new host memories into Hive. The agent changes the setting on a yes. Each old memory is compared with Hive's facts on the same subject: the newer one wins by date and the older is retired, a memory that points at something gone is dropped, and what the dates cannot settle goes to the user on one checklist page. Nothing is lost: retired text goes to the backup.
+- 3.7 The search test, before stable: 60 real questions, half Korean, a third reworded or in the other language, automatic showing measured apart from agent search. **If fewer than 90% of the reworded and cross-language ones are found, meaning search comes into 0.17.0.** With about 1,300 facts it needs no vector database: one small local model and a plain comparison.
+
+#### Phase 4. Guard checks on the gate (about 900, 4.1 on its own)
+- 4.1 File protection. Prevention: deny edits of protected paths, and shell commands that name them delete a folder above them, or run `git clean -x`. `git reset --hard` and similar are refused only when uncommitted changes would be lost at that moment. Recovery on every host: a comparison at stop and a loud report; files the user protects by name also get a copy and `hive protect restore`, refreshed only when the user accepts a change. Secret files such as `.env*` keep a fingerprint only: loss is reported, but Hive never stores their content. Default list: `.env*`, Hive's state and settings, the hosts' hook files. Honest promise: detection always, restore for files the user names, prevention mostly.
+- 4.2 AI co-author lines: deny a commit command that contains one, and at stop remind once about commits made on this branch since the session began. Amend only the last, unpushed commit; otherwise tell the user. Text that cloud sessions add to pull requests is out of reach and is said so. The block is on by default for everyone and can be turned off. Claude's own `attribution` setting is offered in setup.
+- 4.3 Worker limit at the moment a worker starts, commander session only.
+- 4.4 Show the matching instructions before the agent asks a question.
+- 4.5 Workspace: outside a project, results go to a dated folder; report, do not block.
+- 4.7 Claude desktop: a rule that blocks the built-in preview browser when the user prefers their own. The Codex app is a stated limit.
+- 4.6 Likely conflicts when an instruction is added: show similar ones, the agent asks.
+
+#### Phase 5. Usage (about 350)
+- 5.0 The reading is cached for a minute. An unknown reading never counts as over the level.
+- 5.1 Warning levels per host and window. 80 is only the recommended value.
+- 5.2 Reminder inside a session, once per window, at prompt and pre-tool.
+- 5.3 Advice computed by code. Above the user's hold level a new extra worker is refused. The session's own work is never stopped.
+- Never for usage: reading a sign-in token or calling an undocumented address.
+- 5.4 Claude desktop through 2.4, Antigravity through `agy usage`, its documented read-only command, the only `agy` command Hive may run. Whether the app shows the same numbers needs a check.
+- 5.6 Model table that stays current without a Hive release. Defaults live in one file in this repository. A daily GitHub Action compares it with the providers' official model lists and updates it. Hive fetches it with the daily version check. The user's own choice always wins. The maintainer can hold a family back: "GPT stays at 6.1, skip 6.2" holds until a version after 6.2 appears, then updates resume.
+- 5.5 Each notice names what is left on the other hosts.
+
+#### Phase 6. Setup without typing (about 350)
+- 6.1 `hive setup` builds the questions from the settings and opens the checklist page, so the agent cannot fall back to plain text. The page gets choices and numbers. Covers language, style, work style, levels, memory, backup place, attribution.
+  Without a browser the same questions are printed for the terminal. Work style is one setting and one briefing line.
+- 6.2 user-setup skill for changes by talking.
+- 6.4 A host installed after Hive has no hooks. The next session elsewhere, and every `hive` command, says "found Codex; run `hive install`".
+- 6.3 `slots N --for 4h` returns by itself, on its own.
+
+#### Phase 7. Safety of data and updates (about 500)
+- 7.1 Backup list and restore, present state copied first.
+- 7.2 Backup place and limits chosen by the user.
+- 7.3 Space used in doctor and cleanup of Hive's leftovers.
+- 7.4 `hive update`: backup, install, check. Windows cannot replace a running program, so this is tested first on Windows.
+- 7.5 New version notice, once a day, can be turned off.
+- 7.6 Remove old Hive's files from a project the user names: marked blocks only, edited files kept, list shown first, knowledge moved into the store, nothing deleted. Uses the import file that exists today.
+
+#### Phase 8. Skills (about 300 plus text)
+- 8.1 autonomous-workflow, wrap-up, ship, research-best-practices. Skills name capabilities, not host tools.
+- 8.2 Upstream lock: repository, commit, licence, hash. Fetched from upstream, never from legacy. `cargo xtask upstream check|update` opens a PR for review.
+  Hive's own rules sit in a separate file per skill and win over the upstream text.
+- 8.3 humanize-kor on im-not-ai. 8.4 ai-slop-cleaner on oh-my-claudecode and hallmark. 8.5 design-curate on four sources.
+
+#### Phase 9. Changing hosts and computers (about 700)
+- 9.1 Handover that is always ready, so nobody has to stop early. While working, the agent keeps a short note (done, next, why) on the work item, or one per project. Hive keeps the user's last five messages per project on this computer only. It never blocks or ends a session because of usage: the user can go on to 100%. At the level it says once that the work can move at any time. The next host shows the note, also for work another session held, and can take it over. Today that is refused. Branch, changed files and last commit are read from Git at that moment, never stored. The text says: do not ask again, do not start over, check what is already done.
+- 9.2 Review by another provider: a work item with a note, described in a skill: only the diff, only faults against the request, breakage and things that must not be published, at most two rounds, and say openly when no review happened. No new mechanism, no automatic start.
+- 9.3 Sync through a private Git repository. The agent sets it up after one yes, credentials stay with Git. Runs in the background, one fact per file, both versions kept on conflict, never a forced push. Knowledge, instructions and shared settings sync; values of one computer, secrets and the last messages do not. The personal-data check runs before each push.
+
+#### Phase 10. Discord, then release
+- 10.1 Notices through a webhook (about 200).
+- 10.2 Answers by emoji, in 0.17.0. The bot token stays on this computer. `hive question wait` runs in the background of a session and ends when the answer arrives, which wakes the agent where the host supports that. A session that already ended sees the answer when it next opens. Hive says so.
+- 10.3 Stable release path, notes for 0.16.1 users, a trial by the maintainer, then the explicit approval.
+
+Order: 7.1 to 7.3 come before 3.2 and 4.1, which rely on restore. These need no gate and run beside phase 1 while it waits for host checks: 0.2, 2.1, 3.0 to 3.3, 4.6, 7, 8.1, 8.2, 9.1.
+
+It works when:
+
+| Phase | It works when |
+| --- | --- |
+| 1 | On each host in its most open mode, an edit of a protected test file is refused and the user sees why. A changed, unapproved Codex hook is reported |
+| 2 | The same function gives the same notice text on all three hosts, in Korean and English |
+| 3 | A fact saved in Claude Code shows up in the first prompt of a Codex session. One with a phone number is refused without a flag |
+| 4 | A protected file deleted in a way the gate cannot see is named at stop. No copy of `.env` exists under `~/.hive` or the backups |
+| 5 | The reminder appears once. A second worker is refused and the first keeps running |
+| 6 | The settings match every click, with no agent turn between |
+| 7 | Restore brings old settings back and keeps a copy of the newer ones. Update works on Windows with another session open |
+| 8 | One changed byte in an upstream file fails the check |
+| 9 | Work and its note from a closed Claude session are taken over in Codex. A fact from computer A is on B after one session start; a confidential one is not |
+| 10 | A question reaches Discord without confidential text |
 
 Remaining work is derived from behaviour specs, not from the old todo. The 74 open proof items covered old code and are void.
 
@@ -226,7 +344,7 @@ Old proof is void on new code. Each becomes an automated acceptance test where a
 
 ## 14. Risks and unknowns
 
-- The keep list cuts features some users may rely on, chiefly vector search and cloud sync. Their data stays importable as Markdown.
+- The keep list cuts features some users may rely on, chiefly custom agents. Their data stays importable as Markdown.
 - The 20k line budget is a guess.
 - Hook capability differs per host. Step 3 exists to find out early.
 - Cause labels for the 57 corrections are one reviewer's judgment.
