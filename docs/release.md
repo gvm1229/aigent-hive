@@ -5,7 +5,7 @@ One workflow builds, tests, publishes and installs: `.github/workflows/release-p
 ## What the names mean
 
 - **Numbered test** (`0.17.0-test.41`, npm tag `test`): good enough to use every day. Install and every check must pass.
-- **Stable** (npm tag `latest`): needs the maintainer's approval for that exact version. The workflow refuses stable versions until the stable path is built.
+- **Stable** (npm tag `latest`): needs the maintainer's approval for that exact version. The workflow takes one only from `main` and only with the maintainer's own words for that version.
 - Only the maintainer starts a new major version.
 
 ## Steps for a numbered test
@@ -16,6 +16,16 @@ One workflow builds, tests, publishes and installs: `.github/workflows/release-p
 4. Install it on a real computer and run `hive install`. Doctor must show no problem.
 
 A published version is never changed or removed. A bad one is followed by the next number.
+
+## Steps for a stable version
+
+1. The last numbered test was used every day without a serious problem, and every issue of the milestone is closed.
+2. Write `docs/releases/VERSION.md`. Update both READMEs to install without `@test`.
+3. Raise the version on `develop` and merge when green.
+4. The maintainer approves with the words `VERSION 안정판 배포 승인`. Nobody else writes them, and no earlier yes counts.
+5. Open a pull request from `develop` to `main` and merge it when green, without squashing.
+6. Run the workflow on `main` with `publish` off, then with `publish` on and the approval. It installs from npm on three systems and checks that `latest` points to the new version.
+7. Run the workflow "Models" once. Its daily schedule starts when it is on `main`.
 
 ## Publishing without a stored password
 

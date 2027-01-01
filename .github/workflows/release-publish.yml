@@ -13,6 +13,10 @@ on:
         required: true
         type: boolean
         default: false
+      approval:
+        description: For a stable version only. The maintainer's own words, "VERSION 안정판 배포 승인"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,19 +27,30 @@ concurrency:
 
 env:
   VERSION: ${{ inputs.version }}
+  # npm gives `latest` to everyone who names no version.
+  TAG: ${{ contains(inputs.version, '-test.') && 'test' || 'latest' }}
 
 jobs:
   plan:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The version matches the source and is a numbered test
+      - name: The version matches the source and may ship from here
+        env:
+          APPROVAL: ${{ inputs.approval }}
         run: |
           test "$(cargo xtask version)" = "$VERSION"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]; then
-            echo "Only numbered tests ship from here. Stable needs the maintainer's approval." >&2
-            exit 1
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]; then exit 0; fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$VERSION is neither a numbered test nor a stable version" >&2; exit 1
           fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "A stable version ships from main only" >&2; exit 1
+          fi
+          if [ "$APPROVAL" != "$VERSION 안정판 배포 승인" ]; then
+            echo "The maintainer has not approved exactly this version" >&2; exit 1
+          fi
+          test -s "docs/releases/$VERSION.md"
 
   build:
     needs: plan
@@ -111,6 +126,9 @@ jobs:
       contents: write
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: docs/releases
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -129,7 +147,7 @@ jobs:
             name=$(tar -xzOf "$1" package/package.json | jq -r .name)
             # A second run after a partial failure continues where the first one stopped.
             if visible "$name"; then echo "$name is already there"; return; fi
-            npm publish "./$1" --access public --provenance --tag test
+            npm publish "./$1" --access public --provenance --tag "$TAG"
           }
           visible() { curl -sf -o /dev/null "https://registry.npmjs.org/${1/\//%2f}/$VERSION"; }
           wait_for() {
@@ -145,8 +163,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$TAG" = latest ]; then
+            notes=(--latest --notes-file "docs/releases/$VERSION.md")
+          else
+            notes=(--prerelease --generate-notes)
+          fi
           gh release create "v$VERSION" tarballs/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Aigent Hive $VERSION" --generate-notes
+            --title "Aigent Hive $VERSION" "${notes[@]}"
 
   accept:
     needs: publish
@@ -169,3 +192,4 @@ jobs:
             test "$attempt" -lt 10 && sleep 30
           done
           test "$(hive --version)" = "hive $VERSION"
+          if [ "$TAG" = latest ]; then test "$(npm view aigent-hive@latest version)" = "$VERSION"; fi
