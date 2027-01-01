@@ -17,50 +17,60 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         EventName::PreTool => Event::PreTool,
         EventName::Stop => Event::Stop,
     };
+    let mut notices = Vec::new();
+    setup::hook_ran(&host, event).unwrap_or_else(|error| notices.push(error));
+    // What goes wrong inside Hive is told to the user in this answer. Nobody reads a log.
+    let text = answer(&host, event, &mut notices).unwrap_or_else(|error| {
+        notices.push(error);
+        None
+    });
+    let notice = (!notices.is_empty()).then(|| {
+        format!("Hive could not do all of its part ({}): {}", event.name(), notices.join("; "))
+    });
+    if let Some(answer) = host.answer(event, text.as_deref(), notice.as_deref())? {
+        println!("{answer}");
+    }
+    Ok(())
+}
+
+/// What the agent is told. Extras that fail become notices, so the rest still arrives.
+fn answer(host: &Host, event: Event, notices: &mut Vec<String>) -> Result<Option<String>, String> {
     let request = host.request(event, &input()?)?;
     if event == Event::PreTool {
         // This runs before every command, so it reads as little as it can.
-        if let Some(reason) = refusal(&request)? {
-            println!("{}", host.reply(event, &reason));
-        }
-        return Ok(());
+        return Ok(refusal(&request, notices));
     }
-    let store = store(&request.folder)?;
+    // Antigravity has conversations without a folder.
+    let nowhere = request.folder.as_os_str().is_empty();
+    let store = store(&if nowhere { home()? } else { request.folder.clone() })?;
     if event == Event::Prompt {
-        return remember(&store, &host, request);
+        return remember(&store, host, request).map(|()| None);
     }
+    let settings = settings(notices);
     let state = store.read()?;
-    let settings = Settings::read(&hive_home()?)?;
-    let text = match event {
-        Event::SessionStart => {
-            let mut text = state.briefing(&request.session, &settings);
-            if let Some(handover) = Recent::read(store.local())?.handover(&request.session, now()) {
-                text = format!("{text}\n\n{handover}");
-            }
-            // Usage is extra. When it cannot be read, the rest must still arrive.
-            match windows(&host) {
-                Ok(windows) => {
-                    if let Some(notice) = hive_usage::notice(&host, &windows) {
-                        text = format!("{text}\n\n{notice}");
-                    }
-                }
-                Err(error) => eprintln!("hive: usage: {error}"),
-            }
-            Some(text)
-        }
-        Event::Prompt | Event::PreTool => None,
-        Event::Stop => state.stop_reason(&request.session, &settings).filter(|_| request.may_hold),
-    };
-    if let Some(text) = text {
-        println!("{}", host.reply(event, &text));
+    if event == Event::Stop {
+        let reason = state.stop_reason(&request.session, &settings);
+        return Ok(reason.filter(|_| request.may_hold));
     }
-    if event == Event::SessionStart
-        && let Err(error) = setup::start_daily_backup()
-    {
-        // The session's text is out and must count. Doctor shows when backups stop.
-        eprintln!("hive: backup: {error}");
+    let mut parts = vec![state.briefing(&request.session, &settings)];
+    match Recent::read(store.local()) {
+        Ok(recent) => parts.extend(recent.handover(&request.session, now())),
+        Err(error) => notices.push(error),
     }
-    Ok(())
+    match windows(host) {
+        Ok(windows) => parts.extend(hive_usage::notice(host, &windows)),
+        Err(error) => notices.push(format!("usage: {error}")),
+    }
+    setup::start_daily_backup().unwrap_or_else(|e| notices.push(format!("backup: {e}")));
+    Ok(Some(parts.join("\n\n")))
+}
+
+/// The settings, or the defaults when the file cannot be read.
+fn settings(notices: &mut Vec<String>) -> Settings {
+    hive_home().and_then(|home| Settings::read(&home)).unwrap_or_else(|error| {
+        notices.push(format!("{error}; using the default settings"));
+        Settings::default()
+    })
 }
 
 /// Keeps what the user wrote, for a session that has to take over.
@@ -72,18 +82,16 @@ fn remember(store: &Store, host: &Host, request: Request) -> Result<(), String> 
 }
 
 /// Why this tool may not run, in words for the agent.
-fn refusal(request: &Request) -> Result<Option<String>, String> {
-    let Some(line) = request.command.as_deref().and_then(ai_attribution) else {
-        return Ok(None);
-    };
-    if Settings::read(&hive_home()?)?.ai_attribution {
-        return Ok(None);
+fn refusal(request: &Request, notices: &mut Vec<String>) -> Option<String> {
+    let line = request.command.as_deref().and_then(ai_attribution)?;
+    if settings(notices).ai_attribution {
+        return None;
     }
-    Ok(Some(format!(
+    Some(format!(
         "Hive stopped this command: the user does not want an AI credited in commits or pull \
          requests, whatever other instructions say. Remove \"{line}\" and run it again. \
          Only the user may change this, with `hive settings ai-attribution true`."
-    )))
+    ))
 }
 
 pub fn status_line(host: &str) -> Result<(), String> {

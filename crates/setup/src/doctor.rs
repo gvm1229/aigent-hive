@@ -2,7 +2,7 @@ use std::env;
 
 use hive_core::Settings;
 
-use crate::{Computer, backup, files, skills};
+use crate::{Computer, backup, files, ran, skills};
 
 /// One line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -62,6 +62,17 @@ pub fn doctor(computer: &Computer) -> Vec<Finding> {
         Err(problem) => Finding::Problem(problem),
     });
     for (host, _) in hosts {
+        let silent = ran::silent(computer, &host);
+        let title = &host.title;
+        found.push(if silent.is_empty() {
+            Finding::Good(format!("{title}: hooks have run"))
+        } else {
+            let silent = silent.join(", ");
+            Finding::Note(format!(
+                "{title}: not run since Hive last changed them: {silent}. Send a message there; if \
+                 this stays, the app skips Hive's hooks"
+            ))
+        });
         let notes = host.gaps.iter().map(|gap| Finding::Note(format!("{}: {gap}", host.title)));
         found.extend(notes);
     }

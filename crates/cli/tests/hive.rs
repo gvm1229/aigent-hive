@@ -54,6 +54,7 @@ impl Computer {
             "stop_hook_active": continued,
             "continuationActive": continued,
             "terminationReason": "NO_TOOL_CALL",
+            "prompt": "go on",
         });
         self.ok(&["hook", host, event], &input.to_string())
     }
@@ -85,12 +86,42 @@ fn a_commitment_is_shown_at_the_start_and_holds_a_stop_until_done() {
 }
 
 #[test]
-fn a_broken_hook_call_fails_loudly() {
+fn a_hook_that_goes_wrong_tells_the_user() {
     let computer = Computer::new();
-    let output = computer.hive(&["hook", "claude", "stop"], "{}");
-    assert_eq!(output.status.code(), Some(1));
+    let broken = computer.ok(&["hook", "claude", "stop"], "{}");
+    let broken: Value = serde_json::from_str(&broken).unwrap();
+    assert!(broken["systemMessage"].as_str().unwrap().contains("did not send"));
+    assert!(broken.get("decision").is_none(), "an error of Hive never holds the agent");
+    let output = computer.hive(&["hook", "antigravity", "stop"], "{}");
+    assert_eq!(output.status.code(), Some(1), "this host cannot show a notice at a stop");
     assert!(String::from_utf8(output.stderr).unwrap().contains("did not send"));
-    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn settings_that_cannot_be_read_do_not_silence_the_hooks() {
+    let computer = Computer::new();
+    computer.ok(&["commitment", "add", "Keep it small"], "");
+    fs::write(computer.home.path().join(".hive/settings.toml"), "schema = 99").unwrap();
+    let told: Value =
+        serde_json::from_str(&computer.call("claude", "session-start", false)).unwrap();
+    let context = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(context.contains("Keep it small"));
+    assert!(told["systemMessage"].as_str().unwrap().contains("schema 99"));
+    let told = computer.call("antigravity", "session-start", false);
+    assert!(told.contains("Keep it small") && told.contains("Tell the user"));
+}
+
+#[test]
+fn doctor_says_which_hooks_a_host_has_not_run() {
+    let computer = Computer::new();
+    fs::create_dir(computer.home.path().join(".claude")).unwrap();
+    let doctor = |command: &str| String::from_utf8(computer.hive(&[command], "").stdout).unwrap();
+    assert!(doctor("install").contains("last changed them: session-start, prompt, stop"));
+    computer.call("claude", "session-start", false);
+    assert!(doctor("doctor").contains("last changed them: prompt, stop"));
+    computer.call("claude", "prompt", false);
+    computer.call("claude", "stop", false);
+    assert!(doctor("install").contains("Claude Code: hooks have run"), "nothing changed");
 }
 
 #[test]

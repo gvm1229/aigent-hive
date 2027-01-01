@@ -1,5 +1,6 @@
 name = "codex"
 title = "Codex"
+notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Codex skips new or changed hooks until you approve them with /hooks.",
   "Cloud tasks do not run local hooks.",

@@ -45,6 +45,8 @@ pub struct Host {
     /// What this host cannot do, in words for the user.
     pub gaps: Vec<String>,
     pub(crate) config: Config,
+    /// The JSON that shows text to the user and not to the agent, where the host has one.
+    notice: Option<String>,
     input: Input,
     tool: ToolInput,
     /// `None` when an agent's commands may write to the home folder.
@@ -244,6 +246,35 @@ impl Host {
     /// a reason to go on at a stop.
     pub fn reply(&self, event: Event, text: &str) -> String {
         fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]).to_string()
+    }
+
+    /// The whole answer to a call: `text` for the agent and `notice` for the user. Where the host
+    /// cannot show a notice, the agent is asked to pass it on. Where the agent cannot be told
+    /// either, the notice is the error.
+    pub fn answer(
+        &self,
+        event: Event,
+        text: Option<&str>,
+        notice: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let Some(notice) = notice else { return Ok(text.map(|text| self.reply(event, text))) };
+        let Some(template) = &self.notice else {
+            if !matches!(event, Event::SessionStart | Event::Prompt) {
+                // A text refuses or holds, which matters more than the notice.
+                return text.map(|text| Some(self.reply(event, text))).ok_or(notice.to_owned());
+            }
+            let notice = format!("Tell the user: {notice}");
+            let text = text.map_or(notice.clone(), |text| format!("{text}\n\n{notice}"));
+            return Ok(Some(self.reply(event, &text)));
+        };
+        let mut answer = fill(template, &[("$TEXT", Value::from(notice))]);
+        if let Some(text) = text {
+            let reply = fill(&self.hook(event).reply, &[("$TEXT", Value::from(text))]);
+            if let (Value::Object(answer), Value::Object(reply)) = (&mut answer, reply) {
+                answer.extend(reply);
+            }
+        }
+        Ok(Some(answer.to_string()))
     }
 
     pub(crate) fn hook(&self, event: Event) -> &Hook {
