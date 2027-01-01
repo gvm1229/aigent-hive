@@ -197,7 +197,20 @@ pub enum Knowledge {
     Add {
         /// Names the subject, for example: commit-language
         key: String,
-        text: String,
+        #[arg(required_unless_present = "file")]
+        text: Option<String>,
+        /// Read the text from a file
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        /// Who said it and when, or the file or link that shows it
+        #[arg(long, value_name = "SOURCE")]
+        from: Option<String>,
+        /// Make it a topic page with this title, which sums up other facts
+        #[arg(long, value_name = "TITLE")]
+        page: Option<String>,
+        /// Why the older text with this key no longer holds
+        #[arg(long, value_name = "REASON")]
+        because: Option<String>,
         /// Another word for the subject, such as the same in Korean or English. At most three
         #[arg(long = "name", value_name = "WORDS")]
         names: Vec<String>,
@@ -231,8 +244,25 @@ pub enum Knowledge {
         #[arg(required = true)]
         names: Vec<String>,
     },
-    /// Delete a fact
-    Remove { key: String },
+    /// Show one fact in full, with its source and links
+    Show { key: String },
+    /// Show what a fact said before
+    History { key: String },
+    /// List what should be looked at: ended, double, unclear, broken. It changes nothing
+    Check,
+    /// Delete a fact. Its text goes to the history
+    Remove {
+        key: String,
+        #[arg(long, value_name = "REASON")]
+        because: Option<String>,
+        /// Delete it from the history too
+        #[arg(long, conflicts_with = "because")]
+        forget: bool,
+    },
+    /// Let searches also look into a folder of Markdown of your own. Hive only reads it
+    Connect { folder: PathBuf },
+    /// Stop looking into a folder
+    Disconnect { folder: PathBuf },
     /// Turn the facts of an old Hive into new ones. The old files go to a backup
     Convert {
         /// The old `collections.yml`, which says where the projects were

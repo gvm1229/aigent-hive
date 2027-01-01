@@ -12,6 +12,10 @@ pub struct Fact {
     pub added: String,
     /// The last day on which it holds.
     pub until: Option<String>,
+    /// Who said it and when, or the file or link that shows it.
+    pub from: Option<String>,
+    /// The title of a topic page, which sums up other facts.
+    pub title: Option<String>,
     pub text: String,
     /// It is about a person. The folder says so, not the file.
     pub confidential: bool,
@@ -36,6 +40,8 @@ impl Fact {
                     fact.names = names.map(str::to_owned).collect();
                 }
                 "added" => value.clone_into(&mut fact.added),
+                "from" if !value.is_empty() => fact.from = Some(value.to_owned()),
+                "title" if !value.is_empty() => fact.title = Some(value.to_owned()),
                 "until" if is_date(value) => fact.until = Some(value.to_owned()),
                 _ => {}
             }
@@ -46,6 +52,9 @@ impl Fact {
 
     pub(crate) fn print(&self) -> String {
         let mut text = "---\n".to_owned();
+        if let Some(title) = &self.title {
+            let _ = writeln!(text, "title: {title}");
+        }
         if !self.names.is_empty() {
             let _ = writeln!(text, "names: {}", self.names.join(", "));
         }
@@ -55,8 +64,24 @@ impl Fact {
         if let Some(until) = &self.until {
             let _ = writeln!(text, "until: {until}");
         }
+        if let Some(from) = &self.from {
+            let _ = writeln!(text, "from: {from}");
+        }
         let _ = writeln!(text, "---\n{}", self.text);
         text
+    }
+
+    /// The keys in `[[key]]` links, each once. A link may have other words after a bar.
+    pub fn links(&self) -> Vec<&str> {
+        let mut links = Vec::new();
+        for part in self.text.split("[[").skip(1) {
+            let Some((link, _)) = part.split_once("]]") else { continue };
+            let key = link.split('|').next().unwrap_or(link).trim();
+            if !key.is_empty() && !links.contains(&key) {
+                links.push(key);
+            }
+        }
+        links
     }
 
     pub(crate) fn holds(&self, today: &str) -> bool {

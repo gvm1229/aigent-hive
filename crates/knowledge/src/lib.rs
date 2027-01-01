@@ -3,11 +3,16 @@
 
 mod date;
 mod fact;
+mod folder;
+mod history;
 mod sensitive;
 mod store;
+mod upkeep;
 mod words;
 
 pub use date::today;
 pub use fact::Fact;
+pub use folder::{Found, search_folders};
 pub use sensitive::{Sensitive, sensitive};
 pub use store::{Added, Knowledge, New};
+pub use upkeep::Concern;

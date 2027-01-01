@@ -359,3 +359,34 @@ fn a_message_brings_the_facts_that_matter_once() {
     computer.call("claude", "session-start", false);
     assert!(say("로그인 쿠키 다시").contains("login-cookie"), "its memory was lost");
 }
+
+#[test]
+fn a_topic_page_is_known_from_the_start_and_opened_when_needed() {
+    let computer = Computer::new();
+    let draft = computer.project.path().join("draft.md");
+    fs::write(&draft, "Releases run from the workflow. See [[release-day]].").unwrap();
+    let page = ["--page", "How releases work", "--file", draft.to_str().unwrap()];
+    computer.ok(&[&["knowledge", "add", "releases"][..], &page].concat(), "");
+    let told = computer.call("codex", "session-start", false);
+    assert!(told.contains("releases: How releases work") && !told.contains("run from the"));
+    assert!(computer.ok(&["knowledge", "show", "releases"], "").contains("run from the workflow"));
+    let found = computer.ok(&["knowledge", "search", "releases"], "");
+    assert!(found.contains("see also: release-day"));
+    assert!(computer.ok(&["knowledge", "check"], "").contains("link to nothing: releases"));
+}
+
+#[test]
+fn a_folder_is_connected_only_when_the_user_says_so() {
+    let computer = Computer::new();
+    let notes = tempfile::tempdir().unwrap();
+    fs::write(notes.path().join("tea.md"), "# Green tea\n\nWater at 70 degrees.").unwrap();
+    let search = || computer.ok(&["knowledge", "search", "tea"], "");
+    assert_eq!(search(), "");
+    let folder = notes.path().to_str().unwrap();
+    computer.ok(&["knowledge", "connect", folder], "");
+    assert!(search().contains("Green tea") && search().contains("Read only"));
+    computer.ok(&["knowledge", "disconnect", folder], "");
+    assert_eq!(search(), "");
+    let own = computer.home.path().to_str().unwrap().to_owned();
+    assert!(!computer.hive(&["knowledge", "connect", &own], "").status.success());
+}

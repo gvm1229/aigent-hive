@@ -36,6 +36,9 @@ pub struct Settings {
     /// Whether backups hold the confidential facts.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub backup_confidential: bool,
+    /// Folders of Markdown of the user's own that a search also looks into. Never changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_folders: Vec<PathBuf>,
     /// When usage is high enough to say or do something.
     #[serde(default, skip_serializing_if = "Usage::is_default")]
     pub usage: Usage,
@@ -102,6 +105,7 @@ impl Default for Settings {
             persona: None,
             slots: default_slots(),
             backup_limit_mb: default_backup_limit(),
+            knowledge_folders: Vec::new(),
             usage: Usage::default(),
             backup_place: None,
             backup_confidential: true,

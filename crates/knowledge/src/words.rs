@@ -179,6 +179,15 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
     long.starts_with(short) && length >= least && long.chars().count() - length <= longer
 }
 
+/// The beginning that every word `same` as this one has.
+pub(crate) fn shortest(word: &str) -> String {
+    let length = word.chars().count();
+    let korean = Kind::of(word.chars().next().unwrap_or(' ')) == Kind::Korean;
+    let least =
+        if korean { 2.max(length.saturating_sub(4)) } else { 4.max(length.saturating_sub(3)) };
+    word.chars().take(least).collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Korean,

@@ -131,6 +131,11 @@ fn parse(text: &str) -> Option<Fact> {
         names: others.chain(subject).map(|name| name.replace(',', " ")).collect(),
         added: day("recorded_at:").or_else(|| day("verified_at:")).unwrap_or_default(),
         until: day("expires_at:"),
+        from: value("source_kind:").map(|kind| match kind.as_str() {
+            "user-statement" => "the user, in an old Hive".to_owned(),
+            _ => format!("{kind}, in an old Hive"),
+        }),
+        title: None,
         text: body.trim().to_owned(),
         confidential: false,
     })

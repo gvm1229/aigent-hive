@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use hive_knowledge::{Knowledge, New, Sensitive, sensitive, today};
+use hive_knowledge::{Concern, Knowledge, New, Sensitive, search_folders, sensitive, today};
 
 const DAY: &str = "2027-01-02";
 
@@ -29,9 +29,9 @@ fn a_changed_fact_replaces_the_old_one_wherever_it_was() {
     assert_eq!(facts.len(), 1);
     assert_eq!(facts[0].text, "Deploy on Monday.");
     assert!(home.path().join("knowledge/global/deploy-day.md").is_file());
-    assert_eq!(store.remove("deploy-day").unwrap(), "Deploy on Monday.");
+    assert_eq!(store.remove("deploy-day", None, DAY).unwrap(), "Deploy on Monday.");
     assert!(store.facts(DAY).unwrap().is_empty());
-    assert!(store.remove("deploy-day").is_err());
+    assert!(store.remove("deploy-day", None, DAY).is_err());
 }
 
 #[test]
@@ -189,4 +189,92 @@ fn keys_and_dates_are_checked() {
     assert_eq!(today(0), "1970-01-01");
     assert_eq!(today(1_798_848_000), "2027-01-02");
     assert_eq!(today(951_782_400), "2000-02-29");
+}
+
+#[test]
+fn the_history_keeps_what_changed_until_it_is_forgotten() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    store.add(new("deploy-day", "Friday.\n## not a head"), DAY).unwrap();
+    let change = New { because: Some("new team rule".into()), ..new("deploy-day", "Monday.") };
+    store.add(change, DAY).unwrap();
+    store.add(new("other", "Stays."), DAY).unwrap();
+    store.remove("deploy-day", Some("no more deploys"), "2027-02-01").unwrap();
+    store.remove("other", None, DAY).unwrap();
+    let past = store.past("deploy-day").unwrap();
+    assert_eq!(past.len(), 2);
+    assert!(past[0].contains("Friday.") && past[0].contains("Reason: new team rule"));
+    assert!(past[1].contains("2027-02-01 removed") && past[1].contains("Monday."));
+    store.forget("deploy-day").unwrap();
+    assert!(store.past("deploy-day").unwrap().is_empty());
+    assert_eq!(store.past("other").unwrap().len(), 1);
+    assert!(store.facts(DAY).unwrap().is_empty(), "the history is no fact");
+}
+
+#[test]
+fn a_confidential_fact_leaves_its_history_in_the_confidential_place() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let phone = New { confidential: true, ..new("my-phone", "010-1234-5678") };
+    store.add(phone, DAY).unwrap();
+    store.remove("my-phone", None, DAY).unwrap();
+    assert!(home.path().join("private/history/app-1.md").is_file());
+    assert!(!home.path().join("knowledge").exists());
+}
+
+#[test]
+fn upkeep_names_what_a_person_should_look_at() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let full = |key: &str, name: &str, text: &str| New {
+        names: vec![name.into()],
+        from: Some("the user, 2027-01-02".into()),
+        ..new(key, text)
+    };
+    store.add(full("commit-a", "message", "Write commit messages in English."), DAY).unwrap();
+    store.add(full("commit-b", "text", "Write all commit messages in English."), DAY).unwrap();
+    store.add(full("deploy-day", "release day", "Ship on Friday."), DAY).unwrap();
+    store.add(full("day-deploy", "release day", "Nothing goes out before Monday."), DAY).unwrap();
+    store.add(full("linked", "chain", "See [[deploy-day]] and [[nowhere|this]]."), DAY).unwrap();
+    store
+        .add(New { until: Some("2027-01-05".into()), ..new("freeze", "No deploys.") }, DAY)
+        .unwrap();
+    store.add(new("bare", "Something else entirely."), DAY).unwrap();
+    let found = store.concerns("2027-01-09").unwrap();
+    for wanted in [
+        Concern::Double("commit-a".into(), "commit-b".into()),
+        Concern::Differ("day-deploy".into(), "deploy-day".into()),
+        Concern::Broken("linked".into(), "nowhere".into()),
+        Concern::Ended("freeze".into()),
+        Concern::NoSource("bare".into()),
+        Concern::Unnamed("bare".into()),
+    ] {
+        assert!(found.contains(&wanted), "{wanted:?} in {found:?}");
+    }
+    assert_eq!(found.len(), 6, "{found:?}");
+}
+
+#[test]
+fn connected_folders_are_searched_and_never_touched() {
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let file = folder.path().join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    write("deep/tea.md", "---\ntitle: \"Green tea\"\n---\n\nWater at 70 degrees.");
+    write("coffee.md", "# Coffee\n\nWater at 93 degrees.");
+    write(".hidden/tea.md", "tea tea tea");
+    write("tea.txt", "tea");
+    let gone = folder.path().join("gone");
+    let folders = [folder.path().to_owned(), gone];
+    let (found, problems) = search_folders(&folders, "tea", 5);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].title.as_str(), found[0].start.as_str()),
+        ("Green tea", "Water at 70 degrees.")
+    );
+    assert!(found[0].file.ends_with("deep/tea.md"));
+    assert_eq!(problems.len(), 1);
+    assert_eq!(search_folders(&folders, "degrees", 5).0.len(), 2);
 }
