@@ -4,6 +4,8 @@
 
 A small harness for Claude Code, Codex and Antigravity. It keeps agents from forgetting your instructions, losing track of work and stalling on choices.
 
+**Change apps whenever you like.** Hive uses what each app offers but depends on none of them. Your preferences, instructions and work live in Hive, so they are there when you open another app, with nothing to import.
+
 > Hive was rebuilt from scratch for 0.17.0. Only numbered tests of it exist. npm's default version, 0.16.1, is still the old code.
 
 ## What it does

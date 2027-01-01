@@ -2,13 +2,27 @@
 
 These statements outlive any version of the code. They come from the maintainer's decisions in the old Hive and were checked against the [plan](plans/active/rewrite-from-scratch.md) on 2027-01-01. Only the maintainer changes them.
 
+## The key principle: use every host, depend on none
+
+The maintainer's words, 2027-01-02:
+
+> Hive utilizes the tools each providers like Claude Code, Codex, and Antigravity provides, but never relies on them. The reason being that the user might change providers at any given moment. In which case, hive must help the user to retain their preferences and workflow without having to worry about importing stuff or anything. For that, hive must be independent.
+
+The test for every feature: the user closes one host today and opens another tomorrow. Nothing they set, taught or started is lost, and there is nothing to import.
+
+- **What the user would miss lives in Hive**: preferences, instructions, knowledge, work in progress, and the skills their workflow is built on. A host may hold a copy, never the only one.
+- **Host features are a way to deliver, or an extra.** Hive uses a hook, a panel or a setting where it exists. Where it does not, the same content arrives in a plainer way, and Hive says what is missing.
+- **"The host already does that" is no reason to leave something out.** It is one only when every supported host does it and the user loses nothing by moving.
+
+This principle wins over every other one here when they disagree.
+
 ## The goal
 
 The maintainer's words:
 
 > trust the AI agent that it'll get the job done on its own, while asking critical questions when it's done with what it can do on its own
 
-Host apps change all the time. When a change breaks this goal, Hive fills the gap. When a host does the job itself, Hive leaves it to the host: "We must not reinvent the wheel".
+Host apps change all the time. When a change breaks this goal, Hive fills the gap. When every host does the job itself and nothing is lost by changing hosts, Hive leaves it to them: "We must not reinvent the wheel".
 
 ## Six promises Hive works towards
 
