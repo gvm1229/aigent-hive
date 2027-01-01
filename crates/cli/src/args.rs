@@ -75,6 +75,9 @@ pub enum Command {
     /// Carry facts, instructions and settings between your computers, through a private Git
     /// repository of your own. Alone it syncs now
     Sync {
+        /// Many facts are gone here because you deleted them. Delete them everywhere
+        #[arg(long)]
+        deletions: bool,
         #[command(subcommand)]
         command: Option<Sync>,
     },
@@ -136,7 +139,7 @@ pub enum Discord {
 
 #[derive(Subcommand)]
 pub enum Sync {
-    /// Start with this repository. Hive refuses one that others can read
+    /// Start with this repository. Hive refuses one that anyone can read
     Connect { address: String },
     /// Show the repository and how the last sync went
     Status,
@@ -439,7 +442,7 @@ pub enum Settings {
         #[arg(action = clap::ArgAction::Set)]
         allowed: bool,
     },
-    /// Say whether confidential facts sync to your private repository: true or false
+    /// Say whether this computer sends confidential facts to your private repository: true or false
     SyncConfidential {
         #[arg(action = clap::ArgAction::Set)]
         sent: bool,

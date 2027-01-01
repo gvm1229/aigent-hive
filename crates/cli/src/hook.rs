@@ -238,11 +238,9 @@ fn session_start(
         Err(error) => problems.push(error),
     }
     seen.write().unwrap_or_else(|error| problems.push(error));
-    match sync::problem() {
+    match sync::news() {
         Ok(Some(problem)) if seen.first("any", &format!("sync {} {problem}", today())) => {
-            parts.push(format!(
-                "Tell the user once: the sync with their private repository failed: {problem}"
-            ));
+            parts.push(format!("Tell the user once: {problem}."));
             seen.write().unwrap_or_else(|error| problems.push(error));
         }
         Ok(_) => {}

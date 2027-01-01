@@ -138,8 +138,8 @@ pub fn clean(project: &Path, yes: bool) -> Result<(), String> {
         return Ok(());
     }
     let (backup, facts) = hive_setup::clean(&computer, &project)?;
-    if facts.kept > 0 {
-        say!("Kept {} facts, {} of them as confidential.", facts.kept, facts.confidential);
+    if facts.kept + facts.retired + facts.secret.len() > 0 {
+        tell(&facts);
     }
     say!("Done. Backup: {}", backup.display());
     Ok(())
@@ -230,6 +230,15 @@ pub fn convert(projects: Option<&Path>) -> Result<(), String> {
         say!("There are no old facts.");
         return Ok(());
     };
+    tell(&done);
+    for (project, count) in &done.homeless {
+        say!("{count} facts belong to a project that is not known here, kept as {project}.");
+    }
+    say!("The old files are in {}.", done.backup.display());
+    Ok(())
+}
+
+fn tell(done: &hive_setup::Converted) {
     say!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
     say!("Left out {} that no longer held.", done.retired);
     if !done.secret.is_empty() {
@@ -239,11 +248,6 @@ pub fn convert(projects: Option<&Path>) -> Result<(), String> {
             done.secret.join(", ")
         );
     }
-    for (project, count) in &done.homeless {
-        say!("{count} facts belong to a project that is not known here, kept as {project}.");
-    }
-    say!("The old files are in {}.", done.backup.display());
-    Ok(())
 }
 
 pub fn import(file: &Path, yes: bool) -> Result<(), String> {

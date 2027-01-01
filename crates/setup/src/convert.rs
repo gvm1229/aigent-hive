@@ -137,7 +137,9 @@ fn parse(text: &str) -> Option<Fact> {
     let gone = value("status:").is_some_and(|status| status == "superseded")
         || head.contains("\n  deprecated:")
         || head.contains("\nscan_metadata:");
-    let key: String = value("claim_key:")?
+    // Pages in a project only had an id.
+    let key: String = value("claim_key:")
+        .or_else(|| value("id:"))?
         .to_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })

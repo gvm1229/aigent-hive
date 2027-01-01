@@ -51,7 +51,7 @@ Hive runs on your computer. No telemetry, no crash reports, no model of its own.
 It goes online only for this:
 
 - Once a day it asks npm for the newest version and GitHub for a list of suggested models. That sends nothing about you, and `hive settings update-check false` turns it off.
-- The sync, if you connect a repository. Hive refuses one that others can read. Confidential facts go along unless you turn that off.
+- The sync, if you connect a repository. Hive refuses one that anyone can read. Confidential facts go along unless you turn that off.
 - Discord, if you connect it. What looks personal or confidential is not sent. The keys stay on this computer.
 - Antigravity's own command for usage, while you work there or when you run `hive usage`. It contacts Google.
 

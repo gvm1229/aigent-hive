@@ -208,8 +208,11 @@ impl Settings {
         self.clone().with_own(&Self::default())
     }
 
-    /// These choices with the folders and hours of one computer from `own`.
+    /// These choices with what belongs to one computer from `own`: folders, hours, and what of the
+    /// confidential facts leaves it.
     pub fn with_own(mut self, own: &Self) -> Self {
+        self.sync_confidential = own.sync_confidential;
+        self.backup_confidential = own.backup_confidential;
         self.more_slots = own.more_slots;
         own.backup_place.clone_into(&mut self.backup_place);
         own.knowledge_folders.clone_into(&mut self.knowledge_folders);

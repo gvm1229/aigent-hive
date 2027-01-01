@@ -239,6 +239,12 @@ fn check(new: &New, today: &str) -> Result<(), String> {
             new.key
         ));
     }
+    // Windows keeps these names for devices, and a fact may have to go there.
+    let device = ["con", "prn", "aux", "nul"].contains(&new.key.as_str())
+        || new.key.len() == 4 && ["com", "lpt"].iter().any(|name| new.key.starts_with(name));
+    if device {
+        return Err(format!("Windows cannot store a file named `{}`; use another key", new.key));
+    }
     if new.text.trim().is_empty() {
         return Err("a fact needs text".to_owned());
     }

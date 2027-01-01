@@ -6,6 +6,8 @@ use hive_core::{Language, Scope, Settings, Store, Trigger};
 use hive_sync::{Sync, instructions_for};
 use tempfile::TempDir;
 
+const NOW: u64 = 1_798_848_000;
+
 /// Two computers, a project that both have, and a repository between them.
 struct World {
     folder: TempDir,
@@ -36,11 +38,11 @@ impl World {
     }
 
     fn connect(&self, computer: &str) {
-        Sync::new(&self.hive(computer), &git).connect(&self.remote()).unwrap();
+        Sync::new(&self.hive(computer), &git, NOW).connect(&self.remote()).unwrap();
     }
 
     fn round(&self, computer: &str) -> hive_sync::Round {
-        Sync::new(&self.hive(computer), &git).round().unwrap()
+        Sync::new(&self.hive(computer), &git, NOW).round(false).unwrap()
     }
 
     fn write(&self, computer: &str, path: &str, text: &str) {
@@ -190,9 +192,7 @@ fn confidential_facts_and_secrets_stay_when_they_should() {
     world.connect("b");
     let mut settings = Settings::default();
     settings.sync_confidential = false;
-    for computer in ["a", "b"] {
-        settings.write(&world.hive(computer)).unwrap();
-    }
+    settings.write(&world.hive("a")).unwrap();
     // What was sent before is neither sent again nor deleted anywhere.
     world.write("a", "private/global/home.md", "Street 2\n");
     world.write("a", "knowledge/global/phone.md", "Call 010-9999-5678.\n");
@@ -201,9 +201,19 @@ fn confidential_facts_and_secrets_stay_when_they_should() {
     assert_eq!(world.read("b", "private/global/home.md").unwrap(), "Street 1\n");
     assert!(world.read("b", "knowledge/global/phone.md").unwrap().contains("1234"));
     assert_eq!(world.read("b", "knowledge/history/global.md"), None);
+    // What others send still comes, and the choice of one computer does not reach another.
+    world.write("b", "private/global/car.md", "Blue\n");
+    world.round("b");
+    world.round("a");
+    world.round("a");
+    assert_eq!(world.read("a", "private/global/car.md").unwrap(), "Blue\n");
+    world.round("b");
+    assert!(world.read("b", "private/global/car.md").is_some());
+    assert!(!Settings::read(&world.hive("a")).unwrap().sync_confidential);
+    assert!(Settings::read(&world.hive("b")).unwrap().sync_confidential);
 
     world.write("a", "knowledge/global/key.md", &format!("ghp_{}\n", "a1".repeat(20)));
-    let error = Sync::new(&world.hive("a"), &git).round().unwrap_err();
+    let error = Sync::new(&world.hive("a"), &git, NOW).round(false).unwrap_err();
     assert!(error.contains("nothing was sent") && error.contains("key.md"), "{error}");
     world.round("b");
     assert_eq!(world.read("b", "knowledge/global/key.md"), None);
@@ -218,10 +228,123 @@ fn a_repository_that_strangers_can_read_is_refused() {
             assert!(arguments.contains(&"ls-remote"), "nothing happens before the answer");
             reply.clone()
         };
-        Sync::new(&world.hive("a"), &git).connect(address).unwrap_err()
+        Sync::new(&world.hive("a"), &git, NOW).connect(address).unwrap_err()
     };
     assert!(ask(Ok("abc HEAD".into())).contains("can be read by anyone"));
     assert!(ask(Err("Could not resolve host".into())).contains("could not make sure"));
-    assert!(Sync::new(&world.hive("a"), &git).address().is_none());
-    assert!(Sync::new(&world.hive("a"), &git).connect("--upload-pack=x").is_err());
+    assert!(Sync::new(&world.hive("a"), &git, NOW).address().is_none());
+    assert!(Sync::new(&world.hive("a"), &git, NOW).connect("--upload-pack=x").is_err());
+    for key in
+        ["https://me:pass@github.com/me/n.git", "https://ghp_a1b2a1b2a1b2a1b2a1b2a1@github.com/n"]
+    {
+        let error = Sync::new(&world.hive("a"), &git, NOW).connect(key).unwrap_err();
+        assert!(error.contains("password or key") && !error.contains("ghp_"), "{error}");
+    }
+}
+
+#[test]
+fn a_first_sync_that_stopped_halfway_deletes_nothing() {
+    let world = World::new();
+    for number in 0..40 {
+        world.write("a", &format!("knowledge/global/fact-{number}.md"), "Something.\n");
+    }
+    world.write("b", "knowledge/global/mine.md", "My own.\n");
+    world.connect("a");
+    // Git works until the merge, and then this computer is switched off.
+    let stops = |folder: &Path, arguments: &[&str]| {
+        let after =
+            arguments[0] == "diff" && arguments.contains(&"--name-only") && arguments.len() == 5;
+        if after { Err("switched off".to_owned()) } else { git(folder, arguments) }
+    };
+    let hive = world.hive("b");
+    fs::create_dir_all(hive.join("local/sync")).unwrap();
+    let copy = hive.join("local/sync");
+    for arguments in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "x"],
+        &["config", "user.email", "x"],
+        &["remote", "add", "origin", &world.remote()],
+    ] {
+        git(&copy, arguments).unwrap();
+    }
+    assert!(Sync::new(&hive, &stops, NOW).round(false).unwrap_err().contains("switched off"));
+    world.write("b", "knowledge/global/fact-1.md", "Something.\n");
+    world.round("b");
+    world.round("a");
+    let count = |computer: &str| {
+        fs::read_dir(world.hive(computer).join("knowledge/global")).unwrap().count()
+    };
+    assert_eq!((count("a"), count("b")), (41, 41));
+}
+
+#[test]
+fn a_computer_that_lost_its_facts_does_not_delete_them_elsewhere() {
+    let world = World::new();
+    for number in 0..20 {
+        world.write("a", &format!("knowledge/global/fact-{number}.md"), "Something.\n");
+    }
+    world.connect("a");
+    world.connect("b");
+    fs::remove_dir_all(world.hive("a").join("knowledge")).unwrap();
+    let error = Sync::new(&world.hive("a"), &git, NOW).round(false).unwrap_err();
+    assert!(error.contains("20 of 20 facts are gone"), "{error}");
+    Sync::new(&world.hive("a"), &git, NOW).disconnect().unwrap();
+    world.connect("a");
+    assert!(world.read("a", "knowledge/global/fact-7.md").is_some(), "they come back");
+
+    fs::remove_dir_all(world.hive("a").join("knowledge")).unwrap();
+    Sync::new(&world.hive("a"), &git, NOW).round(true).unwrap();
+    world.round("b");
+    assert_eq!(world.read("b", "knowledge/global/fact-7.md"), None);
+    // What went away because of another computer can still be read.
+    let history = world.read("b", "knowledge/history/global.md").unwrap();
+    assert!(history.contains("## fact-7 2027-01-02 removed") && history.contains("Something."));
+}
+
+#[test]
+fn what_this_version_does_not_know_stays_as_it_is() {
+    let world = World::new();
+    let (_, a) = world.project("a");
+    world.project("b");
+    a.update(|s| s.commit("Korean", Scope::Project, Trigger::Always, None)).unwrap();
+    world.write("a", "knowledge/global/tea.md", "Green.\n");
+    world.connect("a");
+    // A newer Hive, or the user, put other things there.
+    let other = world.folder.path().join("other");
+    git(world.folder.path(), &["clone", "-q", "-b", "main", &world.remote(), "other"]).unwrap();
+    let project = fs::read_dir(other.join("instructions")).unwrap().next().unwrap().unwrap().path();
+    let strange = [
+        "knowledge/NOTES.md".to_owned(),
+        "knowledge/global/deep/old.md".to_owned(),
+        "knowledge/global/picture.txt".to_owned(),
+        "knowledge/history/h.md".to_owned(),
+        "settings.toml".to_owned(),
+        format!("instructions/{}/x.json", project.file_name().unwrap().to_str().unwrap()),
+    ];
+    for path in &strange {
+        let file = other.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = if path.ends_with(".toml") {
+            "schema = 1\nfuture_thing = true\n"
+        } else {
+            r#"{"text": "x", "trigger": "before-push", "open": true}"#
+        };
+        fs::write(file, text).unwrap();
+    }
+    git(&other, &["add", "-A"]).unwrap();
+    git(&other, &["-c", "user.name=x", "-c", "user.email=x", "commit", "-qm", "newer"]).unwrap();
+    git(&other, &["push", "-q"]).unwrap();
+    Settings::default().write(&world.hive("a")).unwrap();
+    let round = world.round("a");
+    assert_eq!(round.strange.len(), 2, "{round:?}");
+    world.write("a", "knowledge/global/dog.md", "Brown.\n");
+    world.round("a");
+    world.round("a");
+    git(&other, &["pull", "-q"]).unwrap();
+    for path in &strange {
+        assert!(other.join(path).is_file(), "{path}");
+    }
+    assert!(fs::read_to_string(other.join("settings.toml")).unwrap().contains("future_thing"));
+    assert!(other.join("knowledge/global/dog.md").is_file());
+    assert_eq!(world.read("a", "knowledge/NOTES.md"), None);
 }

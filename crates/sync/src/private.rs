@@ -43,9 +43,9 @@ fn web_address(address: &str) -> Option<String> {
         };
     }
     let (place, path) = address.split_once(':')?;
-    // One letter is a drive of Windows.
-    (place.len() > 1 && !place.contains(['/', '\\']))
-        .then(|| format!("https://{}/{path}", host(place)))
+    // `C:\notes` is a folder, and `c:notes` a host with a short name.
+    let drive = place.len() == 1 && path.starts_with(['/', '\\']);
+    (!drive && !place.contains(['/', '\\'])).then(|| format!("https://{}/{path}", host(place)))
 }
 
 #[cfg(test)]
@@ -63,6 +63,7 @@ mod tests {
             let web = web_address(address).unwrap();
             assert_eq!(web, "https://github.com/me/notes.git", "{address}");
         }
+        assert_eq!(web_address("g:me/notes.git").unwrap(), "https://g/me/notes.git");
         for folder in ["C:\\notes", "D:/notes", "/mnt/nas/notes.git", "file:///mnt/notes"] {
             assert_eq!(web_address(folder), None, "{folder}");
         }

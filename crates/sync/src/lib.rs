@@ -3,7 +3,8 @@
 //!
 //! Each round writes what is here as a commit, merges what the others sent, brings that here and
 //! then pushes, never with force. A round that stops halfway starts again from the last state
-//! that was complete on this computer, so it never takes something missing for deleted.
+//! that was complete on this computer, so it never takes something missing for deleted. What goes
+//! here because another computer removed it stays in the history of the knowledge.
 
 mod private;
 mod shared;
@@ -31,6 +32,8 @@ pub struct Sync<'a> {
     /// Hive's own folder.
     hive: PathBuf,
     git: Git<'a>,
+    /// Seconds since 1970.
+    now: u64,
 }
 
 /// What a round did.
@@ -42,11 +45,15 @@ pub struct Round {
     pub double: Vec<String>,
     /// Facts that stay here because they look personal and confidential facts do not sync.
     pub held: Vec<String>,
+    /// Files that this version of Hive cannot read. They stay in the repository as they are.
+    pub strange: Vec<String>,
+    /// The shared settings of the repository now hold here.
+    pub settings: bool,
 }
 
 impl<'a> Sync<'a> {
-    pub fn new(hive: &Path, git: Git<'a>) -> Self {
-        Self { hive: hive.to_owned(), git }
+    pub fn new(hive: &Path, git: Git<'a>, now: u64) -> Self {
+        Self { hive: hive.to_owned(), git, now }
     }
 
     /// The address of the repository, if one is connected.
@@ -56,7 +63,7 @@ impl<'a> Sync<'a> {
         line.map(str::to_owned)
     }
 
-    /// Connects a repository after making sure that nobody else can read it.
+    /// Connects a repository after making sure that not everybody can read it.
     pub fn connect(&self, address: &str) -> Result<Round, String> {
         if let Some(old) = self.address() {
             return Err(format!("{old} is connected; run `hive sync disconnect` first"));
@@ -64,6 +71,19 @@ impl<'a> Sync<'a> {
         if address.starts_with('-') || address.contains(char::is_whitespace) {
             return Err(format!("{address} is no address of a repository"));
         }
+        // It would stand in a file and on the screen.
+        let account = address.split_once("://").and_then(|(_, rest)| rest.split_once('@'));
+        let key = account.is_some_and(|(who, _)| who.contains(':'))
+            || matches!(sensitive(address), Some(Sensitive::Secret(_)));
+        if key {
+            return Err(
+                "this address has a password or key in it; use the plain address, and let \
+                        Git ask for the sign-in once"
+                    .to_owned(),
+            );
+        }
+        // Nothing was saved yet on a new computer.
+        fs::create_dir_all(&self.hive).map_err(|e| at(&self.hive, e))?;
         private::check(address, &self.hive, self.git)?;
         let copy = self.copy();
         fs::create_dir_all(&copy).map_err(|e| at(&copy, e))?;
@@ -80,7 +100,7 @@ impl<'a> Sync<'a> {
                 self.run(&["config", name, value])?;
             }
             self.run(&["remote", "add", "origin", address])?;
-            self.round()
+            self.round(false)
         };
         start().inspect_err(|_: &String| {
             // Nothing half connected stays behind. It holds only copies.
@@ -97,8 +117,9 @@ impl<'a> Sync<'a> {
         fs::remove_dir_all(&copy).map_err(|e| at(&copy, e))
     }
 
-    /// Sends what changed here and brings what changed elsewhere.
-    pub fn round(&self) -> Result<Round, String> {
+    /// Sends what changed here and brings what changed elsewhere. Where many facts are gone at
+    /// once, `deletions` says that this was wanted.
+    pub fn round(&self, deletions: bool) -> Result<Round, String> {
         let address = self.address().ok_or("no repository is connected")?;
         let lock = self.hive.join("local").join("sync.lock");
         let lock = File::create(&lock).map_err(|e| at(&lock, e))?;
@@ -119,7 +140,7 @@ impl<'a> Sync<'a> {
             if self.run(&["rev-parse", "-q", "--verify", APPLIED]).is_ok() {
                 self.run(&["reset", "-q", "--hard", APPLIED])?;
             }
-            round.held = shared::export(&self.hive, &self.copy(), &settings)?;
+            round.held = shared::export(&self.hive, &self.copy(), &settings, deletions)?;
             self.run(&["add", "-A"])?;
             let fresh = self.run(&["rev-parse", "-q", "--verify", "HEAD"]).is_err();
             if fresh || !self.run(&["diff", "--cached", "--name-only"])?.is_empty() {
@@ -128,6 +149,8 @@ impl<'a> Sync<'a> {
             }
             let here = self.run(&["rev-parse", "HEAD"])?.trim().to_owned();
             let first = self.run(&["rev-parse", "-q", "--verify", APPLIED]).is_err();
+            // This commit is exactly what is here. If this round stops, the next one starts from it.
+            self.run(&["update-ref", APPLIED, &here])?;
             let far = self.run(&["ls-remote", "--heads", "origin", BRANCH])?;
             if !far.trim().is_empty() {
                 self.run(&["fetch", "-q", "origin", BRANCH])?;
@@ -135,8 +158,9 @@ impl<'a> Sync<'a> {
                 let changed = self.run(&["diff", "--name-only", "-z", &here, "HEAD"])?;
                 let changed: Vec<&str> = changed.split('\0').filter(|p| !p.is_empty()).collect();
                 let before = |path: &str| self.run(&["show", &format!("{here}:{path}")]).ok();
-                round.came +=
-                    shared::bring(&self.hive, &self.copy(), &changed, &before, &settings)?;
+                let day = hive_knowledge::today(self.now);
+                let here = shared::Here { hive: &self.hive, copy: &self.copy(), day: &day };
+                shared::bring(&here, &changed, &before, &mut round)?;
             }
             self.run(&["update-ref", APPLIED, "HEAD"])?;
             let new = if far.trim().is_empty() {
@@ -161,7 +185,7 @@ impl<'a> Sync<'a> {
 
     /// Joins both sides. Where both changed one file, nothing is thrown away.
     fn merge(&self, first: bool, round: &mut Round) -> Result<(), String> {
-        let merge = ["merge", "-q", "--no-edit", "--allow-unrelated-histories", "FETCH_HEAD"];
+        let merge = ["merge", "-q", "-m", "Merge", "--allow-unrelated-histories", "FETCH_HEAD"];
         let Err(error) = self.run(&merge) else { return Ok(()) };
         let open = self.run(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
         let open: Vec<&str> = open.split('\0').filter(|path| !path.is_empty()).collect();
@@ -177,11 +201,8 @@ impl<'a> Sync<'a> {
                 }
                 // A new computer has nothing to say about settings yet.
                 (Some(ours), Some(theirs)) if path == shared::SETTINGS => {
-                    if first {
-                        theirs
-                    } else {
-                        ours
-                    }
+                    // Nor does this version about settings that only a newer one understands.
+                    if first || Settings::parse(&theirs).is_err() { theirs } else { ours }
                 }
                 (Some(ours), Some(theirs)) => {
                     let other = shared::free_name(&file);
