@@ -126,6 +126,34 @@ fn a_search_finds_korean_words_with_endings_and_other_names() {
 }
 
 #[test]
+fn a_fact_can_get_its_names_later() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    store.add(new("release-flow", "Releases run from the workflow only."), DAY).unwrap();
+    assert!(store.search("배포", 5, DAY).unwrap().is_empty());
+    store.name("release-flow", vec!["자동 배포".into()]).unwrap();
+    let found = store.search("배포", 5, DAY).unwrap();
+    assert_eq!(
+        (found[0].text.as_str(), found[0].added.as_str()),
+        ("Releases run from the workflow only.", DAY)
+    );
+    assert!(store.name("release-flow", vec!["a, b".into()]).is_err());
+    assert!(store.name("nothing", vec!["a".into()]).is_err());
+}
+
+#[test]
+fn a_fact_about_the_subject_comes_before_one_that_mentions_it() {
+    let home = tempfile::tempdir().unwrap();
+    let store = at(home.path());
+    let long = "The report lists colors, tables, authors, dates, sources and, at the end, fonts.";
+    store.add(new("report-parts", long), DAY).unwrap();
+    store
+        .add(New { names: vec!["font".into()], ..new("typeface", "Use Pretendard.") }, DAY)
+        .unwrap();
+    assert_eq!(keys(&store.search("font", 5, DAY).unwrap()), ["typeface", "report-parts"]);
+}
+
+#[test]
 fn nothing_is_shown_unasked_for_one_chance_word() {
     let home = tempfile::tempdir().unwrap();
     let store = at(home.path());

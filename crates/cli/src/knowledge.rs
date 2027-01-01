@@ -42,7 +42,12 @@ pub fn run(command: args::Knowledge) -> Result<(), String> {
         args::Knowledge::Search { words } => {
             show(&store.search(&words.join(" "), FOUND, &today)?);
         }
-        args::Knowledge::List => show(&store.facts(&today)?),
+        args::Knowledge::List { unnamed } => {
+            let mut facts = store.facts(&today)?;
+            facts.retain(|fact| !unnamed || fact.names.is_empty());
+            show(&facts);
+        }
+        args::Knowledge::Name { key, names } => store.name(&key, names)?,
         args::Knowledge::Convert { .. } => {}
         args::Knowledge::Remove { key } => println!("Removed: {}", store.remove(&key)?),
     }

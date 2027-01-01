@@ -14,7 +14,7 @@ Not saving is the default. A wrong or needless fact is shown to every later sess
 
 An instruction to follow, such as "always" or "never", is not a fact. Use `hive commitment add` for it.
 
-1. Look first: `hive knowledge search WORDS`. If a fact on the same subject exists, use its key again, and the new text replaces the old one. Never add a second key for a change.
+1. Look first: `hive knowledge search` with the subject in Korean and English and its synonyms. If a fact on the same subject exists, use its key again, and the new text replaces the old one. Never add a second key for a change.
 2. Save: `hive knowledge add KEY "TEXT" --name "OTHER WORDS"`.
    - `KEY` names the subject in small English letters and dashes: `commit-language`, not `user-wants-korean-commits`.
    - `TEXT` is one or two sentences that make sense alone in a year. Write real dates, never "today". Give the reason if the user gave one.

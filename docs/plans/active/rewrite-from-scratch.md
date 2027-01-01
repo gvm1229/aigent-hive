@@ -85,7 +85,7 @@ The default is out. A feature is built only if it is on this list. Anything else
 | Session workspace | Kept. Reports, does not block |
 | Usage monitor | A sensor, notices at levels the user sets, and one limit: above the level no extra worker starts. The session's own work is never stopped |
 | Model table | Kept. Defaults live in this repository, are checked every day against the providers' lists and reach users without a Hive release. The user's choice wins; the maintainer can hold a family back for one version |
-| Knowledge as Markdown with prompt injection | Kept, with the rules against stale memory. Text search first; meaning search joins if the search test falls short (phase 3) |
+| Knowledge as Markdown with prompt injection | Kept, with the rules against stale memory. Text search with words the agent chooses; a test on real facts showed that meaning search does not help |
 | Discord notices and answers | Ported after core |
 | Korean language core | A message catalog |
 | Interactive checklist | Added by the maintainer on 2027-01-01. A skill and `hive checklist`: questions as a page with buttons, every click saved to JSON, no answer means postponed |
@@ -229,7 +229,7 @@ M measured, D documented by the vendor and not run, I inferred.
 - 3.4 Show related facts on each prompt: at most 5, a length limit and a score floor.
 - 3.5 Capture skill.
 - 3.6 Host memory: setup asks. Recommend moving what is there into Hive once, then off, where a switch exists (Claude, Codex). Where none is documented (Antigravity), both stay, and the agent is reminded to move new host memories into Hive. The agent changes the setting on a yes. Each old memory is compared with Hive's facts on the same subject: the newer one wins by date and the older is retired, a memory that points at something gone is dropped, and what the dates cannot settle goes to the user on one checklist page. Nothing is lost: retired text goes to the backup.
-- 3.7 The search test, before stable: 60 real questions, half Korean, a third reworded or in the other language, automatic showing measured apart from agent search. **If fewer than 90% of the reworded and cross-language ones are found, meaning search comes into 0.17.0.** With about 1,300 facts it needs no vector database: one small local model and a plain comparison.
+- 3.7 The search test. Done on 2027-01-02, see [search-test.md](../../research/search-test.md): words that an agent chooses find 35 of 40 reworded or cross-language questions, small models for meaning search find 18 and do not help when added. So no meaning search. Agents are told to search with their own words, and facts get names in both languages.
 
 #### Phase 4. Guard checks on the gate (about 900, 4.1 on its own)
 - 4.1 File protection. Prevention: deny edits of protected paths, and shell commands that name them delete a folder above them, or run `git clean -x`. `git reset --hard` and similar are refused only when uncommitted changes would be lost at that moment. Recovery on every host: a comparison at stop and a loud report; files the user protects by name also get a copy and `hive protect restore`, refreshed only when the user accepts a change. Secret files such as `.env*` keep a fingerprint only: loss is reported, but Hive never stores their content. Default list: `.env*`, Hive's state and settings, the hosts' hook files. Honest promise: detection always, restore for files the user names, prevention mostly.
