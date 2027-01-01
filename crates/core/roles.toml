@@ -32,7 +32,7 @@ skills = ["knowledge-capture", "knowledge-upkeep"]
 name = "eileithyia"
 title = "Eileithyia"
 does = "sets Hive up and keeps it current"
-commands = ["hive setup", "hive settings", "hive install", "hive backup"]
+commands = ["hive setup", "hive settings", "hive install", "hive update", "hive backup"]
 skills = ["hive-migrate", "user-setup"]
 
 [[role]]
@@ -60,7 +60,7 @@ skills = []
 name = "hades"
 title = "Hades"
 does = "removes what may go and guards what must stay"
-commands = ["hive protect", "hive knowledge remove", "hive uninstall"]
+commands = ["hive protect", "hive clean", "hive knowledge remove", "hive uninstall"]
 skills = []
 
 [[role]]

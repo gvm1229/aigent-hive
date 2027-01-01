@@ -43,12 +43,8 @@ pub fn doctor() -> Result<(), String> {
     if problems == 0 { Ok(()) } else { Err(format!("{problems} to fix")) }
 }
 
-pub fn backup(daily: bool) -> Result<(), String> {
-    let computer = computer()?;
-    if daily && !hive_setup::backup_due(&computer)? {
-        return Ok(());
-    }
-    match hive_setup::backup(&computer)? {
+pub fn backup() -> Result<(), String> {
+    match hive_setup::backup(&computer()?)? {
         Some(folder) => say!("{}", folder.display()),
         None => say!("There is nothing to copy yet."),
     }
@@ -84,14 +80,90 @@ pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the daily backup on its own, because copying can take longer than a hook may.
-pub fn start_daily_backup() -> Result<(), String> {
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Installs the newest version. The new program then sets the hooks and skills up again.
+pub fn update() -> Result<(), String> {
     let computer = computer()?;
-    if !hive_setup::backup_due(&computer)? {
+    hive_setup::check(&computer, VERSION, &npm)?;
+    let Some(newest) = hive_setup::news(&computer, VERSION) else {
+        say!("You have the newest version, {VERSION}.");
+        return Ok(());
+    };
+    say!("Installing {newest} in place of {VERSION}.");
+    let program = hive_setup::update(&computer, &newest, &npm)?;
+    let done = Command::new(program).arg("install").status().map_err(|e| e.to_string())?;
+    done.success()
+        .then_some(())
+        .ok_or_else(|| "the new version is there, and its check found something to fix".to_owned())
+}
+
+/// The newer version, if the last daily check found one.
+pub fn news() -> Result<Option<String>, String> {
+    Ok(hive_setup::news(&computer()?, VERSION))
+}
+
+fn npm(arguments: &[&str]) -> Result<String, String> {
+    let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let output = Command::new(name).args(arguments).stdin(Stdio::null()).output();
+    let output = output.map_err(|e| format!("npm: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("npm: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn clean(project: &Path, yes: bool) -> Result<(), String> {
+    let (project, computer) =
+        (env::current_dir().map_err(|e| e.to_string())?.join(project), computer()?);
+    let found = hive_setup::leftovers(&computer, &project)?;
+    if found.old.is_empty() && found.blocks.is_empty() {
+        say!("There is nothing of an old Hive in this project.");
+        return Ok(());
+    }
+    for path in &found.old {
+        say!("move to the backup: {}", path.display());
+    }
+    for (file, _) in &found.blocks {
+        say!("cut Hive's block out of {}", file.display());
+    }
+    for path in &found.edited {
+        say!("stays, because it was changed: {}", path.display());
+    }
+    if !yes {
+        say!("Nothing has changed yet. Add --yes to do this.");
+        return Ok(());
+    }
+    let (backup, facts) = hive_setup::clean(&computer, &project)?;
+    if facts.kept > 0 {
+        say!("Kept {} facts, {} of them as confidential.", facts.kept, facts.confidential);
+    }
+    say!("Done. Backup: {}", backup.display());
+    Ok(())
+}
+
+/// What Hive does once a day on its own. Nobody sees what it prints.
+pub fn daily() -> Result<(), String> {
+    let computer = computer()?;
+    hive_setup::sweep(&computer);
+    if hive_setup::backup_due(&computer)? {
+        hive_setup::backup(&computer)?;
+    }
+    if Settings::read(&computer.hive)?.update_check && hive_setup::check_due(&computer) {
+        hive_setup::check(&computer, VERSION, &npm)?;
+    }
+    Ok(())
+}
+
+/// Starts the daily work on its own, because it can take longer than a hook may.
+pub fn start_daily() -> Result<(), String> {
+    let computer = computer()?;
+    let check = Settings::read(&computer.hive).is_ok_and(|settings| settings.update_check);
+    if !hive_setup::backup_due(&computer)? && !(check && hive_setup::check_due(&computer)) {
         return Ok(());
     }
     let mut command = Command::new(&computer.program);
-    command.args(["backup", "--daily"]);
+    command.arg("daily");
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {

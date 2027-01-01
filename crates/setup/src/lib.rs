@@ -1,6 +1,7 @@
 //! Putting Hive on a computer and taking it off: install, doctor, backup and import.
 
 mod backup;
+mod clean;
 mod convert;
 mod doctor;
 mod files;
@@ -9,17 +10,20 @@ mod install;
 mod ran;
 mod restore;
 mod skills;
+mod update;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub use backup::{backup, backup_due};
+pub use clean::{Leftovers, clean, leftovers};
 pub use convert::{Converted, convert};
 pub use doctor::{Finding, doctor};
 pub use import::Import;
 pub use install::{install, uninstall};
 pub use ran::{hook_ran, told, unheard, unhooked};
 pub use restore::{Copy, backups, restore};
+pub use update::{Npm, check, check_due, news, sweep, update};
 
 /// The computer to work on. Nothing in this crate looks at the real one by itself.
 pub struct Computer<'a> {
@@ -27,7 +31,7 @@ pub struct Computer<'a> {
     pub home: PathBuf,
     /// Hive's own folder.
     pub hive: PathBuf,
-    /// The running program, which the hooks will call.
+    /// The running program.
     pub program: PathBuf,
     pub windows: bool,
     pub variable: &'a dyn Fn(&str) -> Option<OsString>,

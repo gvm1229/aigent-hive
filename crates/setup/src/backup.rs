@@ -269,6 +269,17 @@ fn place(home: &Path, backup: &Path, path: &Path) -> PathBuf {
     }
 }
 
+/// Every entry under a path, links too.
+fn count(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+    found.push(path.to_owned());
+    if fs::symlink_metadata(path).is_ok_and(|kind| kind.is_dir()) {
+        for entry in fs::read_dir(path).map_err(|e| files::at(path, e))? {
+            count(&entry.map_err(|e| files::at(path, e))?.path(), found)?;
+        }
+    }
+    Ok(())
+}
+
 /// A folder for things that `import` moves away. It holds the only copy, so Hive never removes it.
 pub(crate) struct Moved {
     pub folder: PathBuf,
@@ -298,6 +309,19 @@ impl Moved {
     pub fn take(&self, path: &Path) -> Result<(), String> {
         let place = place(&self.home, &self.folder, path);
         files::make(place.parent().unwrap_or(&self.folder))?;
-        fs::rename(path, &place).map_err(|e| files::at(path, e))
+        if fs::rename(path, &place).is_ok() {
+            return Ok(());
+        }
+        // A project may be on another drive, where nothing can simply be moved from.
+        files::copy(path, &place)?;
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        count(path, &mut before)?;
+        count(&place, &mut after)?;
+        if before.len() != after.len() {
+            return Err(files::at(path, "holds links, so move it yourself"));
+        }
+        let kind = fs::symlink_metadata(path).map_err(|e| files::at(path, e))?;
+        let gone = if kind.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        gone.map_err(|e| files::at(path, e))
     }
 }

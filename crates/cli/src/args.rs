@@ -66,12 +66,22 @@ pub enum Command {
     /// Copy Hive's data and the hosts' hook files now. Hive also does this once a day and
     /// before it installs, uninstalls or imports
     Backup {
-        /// Do nothing when the newest copy is less than a day old
-        #[arg(long, hide = true)]
-        daily: bool,
         #[command(subcommand)]
         command: Option<Backup>,
     },
+    /// Install the newest version of Hive, after a backup
+    Update,
+    /// Take what an old Hive left in a project out of it. Files you changed stay
+    Clean {
+        /// The folder of the project
+        project: PathBuf,
+        /// Do it. Without this the files are only listed
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Back up and look for a newer version, if it is time. Hive starts this itself
+    #[command(hide = true)]
+    Daily,
     /// Move from an old Hive with a file your agent wrote
     Import {
         file: PathBuf,
@@ -386,6 +396,11 @@ pub enum Settings {
     AiAttribution {
         #[arg(action = clap::ArgAction::Set)]
         allowed: bool,
+    },
+    /// Say whether Hive asks npm once a day for a newer version: true or false
+    UpdateCheck {
+        #[arg(action = clap::ArgAction::Set)]
+        on: bool,
     },
     /// Say whether you see a line when a part of Hive does something: true or false
     Notices {
