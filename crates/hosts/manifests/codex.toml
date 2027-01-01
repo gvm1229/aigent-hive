@@ -35,11 +35,13 @@ logs = "sessions"
 
 [[usage_windows]]
 name = "5 hours"
+minutes = "/payload/rate_limits/primary/window_minutes"
 used = "/payload/rate_limits/primary/used_percent"
 resets_at = "/payload/rate_limits/primary/resets_at"
 
 [[usage_windows]]
 name = "7 days"
+minutes = "/payload/rate_limits/secondary/window_minutes"
 used = "/payload/rate_limits/secondary/used_percent"
 resets_at = "/payload/rate_limits/secondary/resets_at"
 
