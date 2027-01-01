@@ -101,6 +101,8 @@ fn a_skill_of_the_same_name_that_is_not_hives_stays_and_the_others_come() {
         write(&file, "mine");
         install(computer).unwrap();
         assert!(skills.join("wrap-up/SKILL.md").is_file());
+        let hades = fs::read_to_string(skills.join("hades/SKILL.md")).unwrap();
+        assert!(hades.contains("`hive protect`") && hades.contains("hive notice hades"));
         assert!(!skills.join("design-curate/references").exists());
         let notes = doctor(computer).into_iter().filter_map(|finding| match finding {
             Finding::Note(text) => Some(text),

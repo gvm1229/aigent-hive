@@ -108,7 +108,7 @@ fn settings_that_cannot_be_read_do_not_silence_the_hooks() {
     assert!(context.contains("Keep it small"));
     assert!(told["systemMessage"].as_str().unwrap().contains("schema 99"));
     let told = computer.call("antigravity", "session-start", false);
-    assert!(told.contains("Keep it small") && told.contains("Tell the user"));
+    assert!(told.contains("Keep it small") && told.contains("Show the user this"));
 }
 
 #[test]
@@ -583,4 +583,88 @@ fn a_fact_that_ended_can_still_be_looked_at() {
     fs::write(folder.join("freeze.md"), "---\nuntil: 2020-01-01\n---\nNo deploys.\n").unwrap();
     assert!(computer.ok(&["knowledge", "check"], "").contains("ended: freeze"));
     assert!(computer.ok(&["knowledge", "show", "freeze"], "").contains("no longer holds"));
+}
+
+/// The same call in Korean, as a person sees it.
+fn korean(computer: &Computer, args: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(args)
+        .current_dir(computer.project.path())
+        .env("HOME", computer.home.path())
+        .env("USERPROFILE", computer.home.path())
+        .env("HIVE_LANGUAGE", "ko")
+        .env_remove("HIVE_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+}
+
+fn is_korean(text: &str) -> bool {
+    text.contains(|c: char| ('가'..='힣').contains(&c))
+}
+
+#[test]
+fn help_and_the_check_speak_korean_to_a_korean() {
+    let computer = Computer::new();
+    let help = korean(&computer, &["--help"]);
+    let commands = help.lines().skip_while(|line| !line.starts_with("명령:")).skip(1);
+    let names: Vec<&str> = commands
+        .take_while(|line| !line.is_empty())
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert!(names.len() > 15, "{help}");
+    let pages = names.iter().map(|name| korean(&computer, &[name, "--help"]));
+    for line in pages.chain([help.clone()]).collect::<String>().lines() {
+        // Names of values and choices stay as they are typed.
+        let text = line.trim();
+        let shown = text.is_empty() || !text.contains(' ') || text.starts_with(['<', '[', '-']);
+        assert!(shown || is_korean(text), "{text}");
+    }
+    fs::create_dir_all(computer.home.path().join(".claude")).unwrap();
+    for line in korean(&computer, &["doctor"]).lines() {
+        assert!(is_korean(line), "{line}");
+    }
+    assert!(is_korean(&korean(&computer, &["knowledge", "show", "nothing"])));
+    assert!(!is_korean(&computer.ok(&["--help"], "")), "an agent reads English");
+}
+
+#[test]
+fn the_user_sees_which_part_of_hive_did_something_and_why() {
+    let computer = Computer::new();
+    computer.ok(&["knowledge", "add", "deploy-day", "Deploy the shop on Friday."], "");
+    computer.ok(&["settings", "language", "ko"], "");
+    let ask = |host: &str, session: &str| {
+        let input = json!({
+            "session_id": session, "conversationId": session, "cwd": computer.project.path(),
+            "prompt": "deploy the shop", "lastUserInput": "deploy the shop",
+        });
+        computer.ok(&["hook", host, "prompt"], &input.to_string())
+    };
+    for host in ["claude", "codex"] {
+        let told: Value = serde_json::from_str(&ask(host, host)).unwrap();
+        let notice = told["systemMessage"].as_str().unwrap();
+        for part in ["Apollon", "지식을 찾음", "deploy-day"] {
+            assert!(notice.contains(part), "{notice}");
+        }
+    }
+    let told = ask("antigravity", "a1");
+    assert!(told.contains("Show the user this") && told.contains("Apollon"), "{told}");
+
+    let command = json!({
+        "session_id": "s1", "cwd": computer.project.path(), "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m 'x\n\nCo-Authored-By: Claude <a@b.c>'"},
+    });
+    let refused = computer.ok(&["hook", "claude", "pre-tool"], &command.to_string());
+    let refused: Value = serde_json::from_str(&refused).unwrap();
+    assert!(refused["systemMessage"].as_str().unwrap().contains("Hephaistos"));
+    assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
+
+    let block = ["notice", "hades", "cleanup", "--why", "요청", "--result", "두 개 삭제"];
+    assert!(computer.ok(&block, "").contains("결과: 두 개 삭제"));
+    computer.ok(&["settings", "notices", "false"], "");
+    assert!(!ask("claude", "s9").contains("systemMessage"));
+    assert!(computer.ok(&block, "").contains("turned notices off"));
 }

@@ -6,14 +6,14 @@ use std::{env, fs};
 
 use hive_setup::{Computer, Finding, Import};
 
-use crate::{hive_home, home, now};
+use crate::{hive_home, home, now, say};
 
 pub fn install() -> Result<(), String> {
     hive_setup::install(&computer()?)?;
     let first = !hive_core::Settings::path(&hive_home()?).exists();
     let done = doctor();
     if first {
-        println!(
+        say!(
             "\nNext: `hive setup` asks how you want to work. 다음으로 `hive setup`을 실행하면 \
              원하는 작업 방식을 고를 수 있습니다."
         );
@@ -23,7 +23,7 @@ pub fn install() -> Result<(), String> {
 
 pub fn uninstall() -> Result<(), String> {
     hive_setup::uninstall(&computer()?)?;
-    println!("Hive is out of every host. Your data is still in {}.", hive_home()?.display());
+    say!("Hive is out of every host. Your data is still in {}.", hive_home()?.display());
     Ok(())
 }
 
@@ -31,11 +31,11 @@ pub fn doctor() -> Result<(), String> {
     let mut problems = 0;
     for finding in hive_setup::doctor(&computer()?) {
         match finding {
-            Finding::Good(text) => println!("ok       {text}"),
-            Finding::Note(text) => println!("note     {text}"),
+            Finding::Good(text) => say!("ok       {text}"),
+            Finding::Note(text) => say!("note     {text}"),
             Finding::Problem(text) => {
                 problems += 1;
-                println!("PROBLEM  {text}");
+                say!("PROBLEM  {text}");
             }
         }
     }
@@ -48,8 +48,8 @@ pub fn backup(daily: bool) -> Result<(), String> {
         return Ok(());
     }
     match hive_setup::backup(&computer)? {
-        Some(folder) => println!("{}", folder.display()),
-        None => println!("There is nothing to copy yet."),
+        Some(folder) => say!("{}", folder.display()),
+        None => say!("There is nothing to copy yet."),
     }
     Ok(())
 }
@@ -66,14 +66,14 @@ pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
                 } else {
                     format!("{} days ago", hours / 24)
                 };
-                println!("{}  {ago}, {} files", copy.name, copy.files);
+                say!("{}  {ago}, {} files", copy.name, copy.files);
             }
         }
         Backup::Restore { copy, path } => {
             let (changed, before) = hive_setup::restore(&computer, &copy, path.as_deref())?;
-            println!("{changed} files changed.");
+            say!("{changed} files changed.");
             if let Some(before) = before {
-                println!("The state from just before is in {}.", before.display());
+                say!("The state from just before is in {}.", before.display());
             }
         }
     }
@@ -124,22 +124,22 @@ pub fn convert(projects: Option<&Path>) -> Result<(), String> {
     let read = |file| fs::read_to_string(file).map_err(|e| format!("{}: {e}", Path::display(file)));
     let projects = projects.map(read).transpose()?.unwrap_or_default();
     let Some(done) = hive_setup::convert(&computer()?, &projects)? else {
-        println!("There are no old facts.");
+        say!("There are no old facts.");
         return Ok(());
     };
-    println!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
-    println!("Left out {} that no longer held.", done.retired);
+    say!("Kept {} facts, {} of them as confidential.", done.kept, done.confidential);
+    say!("Left out {} that no longer held.", done.retired);
     if !done.secret.is_empty() {
-        println!(
+        say!(
             "Left out because they look like a password or key: {}. They are still in the backup, \
              so change those passwords or delete the files there.",
             done.secret.join(", ")
         );
     }
     for (project, count) in &done.homeless {
-        println!("{count} facts belong to a project that is not known here, kept as {project}.");
+        say!("{count} facts belong to a project that is not known here, kept as {project}.");
     }
-    println!("The old files are in {}.", done.backup.display());
+    say!("The old files are in {}.", done.backup.display());
     Ok(())
 }
 
@@ -149,12 +149,12 @@ pub fn import(file: &Path, yes: bool) -> Result<(), String> {
     let import = Import::parse(&text).map_err(at)?;
     let computer = computer()?;
     for step in import.plan(&computer)? {
-        println!("{step}");
+        say!("{step}");
     }
     if yes {
-        println!("Done. Backup: {}", import.apply(&computer)?.display());
+        say!("Done. Backup: {}", import.apply(&computer)?.display());
     } else {
-        println!("Nothing has changed yet. Add --yes to do this.");
+        say!("Nothing has changed yet. Add --yes to do this.");
     }
     Ok(())
 }

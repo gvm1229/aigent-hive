@@ -101,6 +101,9 @@ pub struct Settings {
     /// Whether an agent may credit an AI in commits and pull requests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_attribution: bool,
+    /// Whether the user sees a line when a part of Hive did something.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub notices: bool,
     /// The user's model for a kind of work, then for a host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
@@ -169,6 +172,7 @@ impl Default for Settings {
             backup_place: None,
             backup_confidential: true,
             ai_attribution: false,
+            notices: true,
             models: BTreeMap::new(),
         }
     }
