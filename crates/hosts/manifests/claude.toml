@@ -1,5 +1,6 @@
 name = "claude"
 title = "Claude Code"
+notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Cloud sessions do not read the hooks in your home folder.",
   "Usage is only known from terminal sessions, through the status line.",
@@ -17,6 +18,8 @@ off_switch = "disableAllHooks"
 session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
+prompt = "prompt"
+not_the_user = ["<task-notification", "<agent-message", "<cross-session-message", "[SYSTEM NOTIFICATION"]
 
 [usage_source.status_line]
 key = "statusLine"
@@ -36,6 +39,21 @@ resets_at = "/rate_limits/seven_day/resets_at"
 key = "SessionStart"
 entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
+
+[events.prompt]
+key = "UserPromptSubmit"
+entry = '{"hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"$TEXT"}}'
+
+[tool]
+name = "/tool_name"
+command = "/tool_input/command"
+shells = ["Bash", "PowerShell"]
+
+[events.pre-tool]
+key = "PreToolUse"
+entry = '{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"$PROGRAM","args":"$ARGUMENTS","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
 
 [events.stop]
 key = "Stop"

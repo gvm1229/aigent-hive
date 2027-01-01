@@ -22,6 +22,8 @@ pub enum Command {
     /// Your model for each kind of work
     #[command(subcommand)]
     Model(Model),
+    /// Show the user's last messages in this project, from any session
+    Recent,
     /// Show how much of each subscription is used
     Usage,
     /// Show or change your settings
@@ -195,6 +197,11 @@ pub enum Settings {
         #[arg(value_name = "MB")]
         mb: u64,
     },
+    /// Say whether agents may credit an AI in commits and pull requests: true or false
+    AiAttribution {
+        #[arg(action = clap::ArgAction::Set)]
+        allowed: bool,
+    },
     /// Say how agents should talk. Empty text clears it
     Persona { text: String },
 }
@@ -208,6 +215,8 @@ pub enum LanguageName {
 #[derive(Clone, Copy, ValueEnum)]
 pub enum EventName {
     SessionStart,
+    Prompt,
+    PreTool,
     Stop,
 }
 

@@ -32,6 +32,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Question(command) => question(&here()?, command),
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
+        Command::Recent => recent(&here()?),
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
@@ -105,6 +106,16 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
         state.commander = commander;
         Ok(())
     })
+}
+
+fn recent(store: &Store) -> Result<(), String> {
+    let now = now();
+    for message in hive_core::Recent::read(store.local())?.messages {
+        let minutes = now.saturating_sub(message.at) / 60;
+        let (host, session) = (message.host, message.session);
+        println!("{host}, session {session}, {minutes} minutes ago:\n{}\n", message.text);
+    }
+    Ok(())
 }
 
 fn model(command: Model) -> Result<(), String> {
@@ -199,6 +210,7 @@ fn settings(command: Settings) -> Result<(), String> {
             println!("language: {language}");
             println!("slots: {}", settings.slots);
             println!("backup limit: {} MB", settings.backup_limit_mb);
+            println!("AI attribution in commits: {}", settings.ai_attribution);
             println!("persona: {}", settings.persona.as_deref().unwrap_or("not set"));
             return Ok(());
         }
@@ -211,6 +223,7 @@ fn settings(command: Settings) -> Result<(), String> {
         Settings::Slots { slots: 0 } => return Err("at least one slot is needed".to_owned()),
         Settings::Slots { slots } => settings.slots = slots.into(),
         Settings::BackupLimit { mb } => settings.backup_limit_mb = mb,
+        Settings::AiAttribution { allowed } => settings.ai_attribution = allowed,
         Settings::Persona { text } => {
             settings.persona = Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         }

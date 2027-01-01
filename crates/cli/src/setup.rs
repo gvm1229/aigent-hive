@@ -65,6 +65,10 @@ pub fn start_daily_backup() -> Result<(), String> {
     command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+pub fn hook_ran(host: &hive_hosts::Host, event: hive_hosts::Event) -> Result<(), String> {
+    hive_setup::hook_ran(&computer()?, host, event)
+}
+
 pub fn import(file: &Path, yes: bool) -> Result<(), String> {
     let at = |error: String| format!("{}: {error}", file.display());
     let text = fs::read_to_string(file).map_err(|e| at(e.to_string()))?;

@@ -1,5 +1,6 @@
 name = "codex"
 title = "Codex"
+notice = '{"systemMessage":"$TEXT"}'
 gaps = [
   "Codex skips new or changed hooks until you approve them with /hooks.",
   "Cloud tasks do not run local hooks.",
@@ -18,6 +19,7 @@ windows_prefix = "& "
 session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
+prompt = "prompt"
 
 # Codex runs an agent's commands in a sandbox that cannot write to the home folder.
 [sandbox]
@@ -47,6 +49,21 @@ resets_at = "/payload/rate_limits/secondary/resets_at"
 key = "SessionStart"
 entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
+
+[events.prompt]
+key = "UserPromptSubmit"
+entry = '{"hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"$TEXT"}}'
+
+[tool]
+name = "/tool_name"
+command = "/tool_input/command"
+shells = ["Bash"]
+
+[events.pre-tool]
+key = "PreToolUse"
+entry = '{"matcher":"Bash","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"$TEXT"}}'
 
 [events.stop]
 key = "Stop"

@@ -15,11 +15,29 @@ skills = { in_home = ".agents/skills" }
 session = "conversationId"
 folder = "cwd"
 already_continued = "continuationActive"
+prompt = "lastUserInput"
 
 [events.session-start]
 key = "SessionStart"
 entry = '{"type":"command","command":"$SHELL","timeout":10}'
 reply = '{"injectSteps":[{"systemMessage":{"systemMessage":"$TEXT"}}]}'
+
+# There is no event for the user's message. This one comes before every call of the model and
+# carries the last message, so Hive acts only when the message is new.
+[events.prompt]
+key = "PreInvocation"
+entry = '{"type":"command","command":"$SHELL","timeout":10}'
+reply = '{"injectSteps":[{"systemMessage":{"systemMessage":"$TEXT"}}]}'
+
+[tool]
+name = "/toolCall/name"
+command = "/toolCall/args/CommandLine"
+shells = ["run_command"]
+
+[events.pre-tool]
+key = "PreToolUse"
+entry = '{"matcher":"run_command","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"decision":"deny","reason":"$TEXT"}'
 
 [events.stop]
 key = "Stop"

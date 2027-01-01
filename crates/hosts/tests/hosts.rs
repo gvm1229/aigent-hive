@@ -9,16 +9,22 @@ fn parse(text: &str) -> Value {
 }
 
 #[test]
-fn every_host_answers_both_events_in_its_own_format() {
+fn every_host_answers_every_event_in_its_own_format() {
     let reply = |host: &str, event| parse(&find(host).unwrap().reply(event, "a \"b\"\nc"));
     for host in ["claude", "codex"] {
         let context = &reply(host, Event::SessionStart)["hookSpecificOutput"];
         assert_eq!(context["additionalContext"], "a \"b\"\nc");
+        let context = &reply(host, Event::Prompt)["hookSpecificOutput"];
+        assert_eq!(context["additionalContext"], "a \"b\"\nc");
         assert_eq!(reply(host, Event::Stop), json!({"decision": "block", "reason": "a \"b\"\nc"}));
+        let refusal = &reply(host, Event::PreTool)["hookSpecificOutput"];
+        assert_eq!(refusal["permissionDecision"], "deny");
+        assert_eq!(refusal["permissionDecisionReason"], "a \"b\"\nc");
     }
     let context = reply("antigravity", Event::SessionStart);
     assert_eq!(context["injectSteps"][0]["systemMessage"]["systemMessage"], "a \"b\"\nc");
     assert_eq!(reply("antigravity", Event::Stop)["decision"], "continue");
+    assert_eq!(reply("antigravity", Event::PreTool)["decision"], "deny");
 }
 
 #[test]
@@ -40,6 +46,44 @@ fn an_agent_is_held_once_per_turn() {
 }
 
 #[test]
+fn a_shell_command_is_read_and_other_tools_are_not() {
+    for (host, shell, other) in [
+        ("claude", "PowerShell", "Write"),
+        ("codex", "Bash", "apply_patch"),
+        ("antigravity", "run_command", "edit_file"),
+    ] {
+        let host = find(host).unwrap();
+        let command = |tool: &str, command: Value| {
+            let input = json!({
+                "session_id": "s", "conversationId": "s", "cwd": "/p",
+                "tool_name": tool, "tool_input": {"command": command},
+                "toolCall": {"name": tool, "args": {"CommandLine": command}},
+            });
+            host.request(Event::PreTool, &input.to_string()).map(|request| request.command)
+        };
+        assert_eq!(command(shell, json!("git status")).unwrap().as_deref(), Some("git status"));
+        assert_eq!(command(other, json!("x")).unwrap(), None);
+        assert!(command(shell, json!(1)).unwrap_err().contains("did not send"));
+    }
+}
+
+#[test]
+fn only_what_the_user_wrote_is_a_prompt() {
+    for host in all() {
+        let prompt = |text: &str| {
+            let input = json!({
+                "session_id": "s", "conversationId": "s", "cwd": "/p",
+                "prompt": text, "lastUserInput": text,
+            });
+            host.request(Event::Prompt, &input.to_string()).unwrap().prompt
+        };
+        assert_eq!(prompt("fix it").as_deref(), Some("fix it"));
+        let report = prompt("<task-notification>\ndone");
+        assert_eq!(report.is_none(), host.name == "claude");
+    }
+}
+
+#[test]
 fn a_changed_host_format_is_an_error() {
     for host in all() {
         assert!(host.request(Event::SessionStart, "{}").unwrap_err().contains("did not send"));
@@ -56,7 +100,7 @@ fn installing_keeps_the_users_file_and_uninstalling_restores_it() {
     let user = json!({
         "zeta": 1,
         "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}], "Other": []},
-        "hive": {"PreToolUse": []},
+        "hive": {"PostToolUse": []},
         "alpha": {"b": 1, "a": 2}
     });
     let before = serde_json::to_string_pretty(&user).unwrap() + "\n";

@@ -54,6 +54,7 @@ impl Computer {
             "stop_hook_active": continued,
             "continuationActive": continued,
             "terminationReason": "NO_TOOL_CALL",
+            "prompt": "go on",
         });
         self.ok(&["hook", host, event], &input.to_string())
     }
@@ -85,12 +86,42 @@ fn a_commitment_is_shown_at_the_start_and_holds_a_stop_until_done() {
 }
 
 #[test]
-fn a_broken_hook_call_fails_loudly() {
+fn a_hook_that_goes_wrong_tells_the_user() {
     let computer = Computer::new();
-    let output = computer.hive(&["hook", "claude", "stop"], "{}");
-    assert_eq!(output.status.code(), Some(1));
+    let broken = computer.ok(&["hook", "claude", "stop"], "{}");
+    let broken: Value = serde_json::from_str(&broken).unwrap();
+    assert!(broken["systemMessage"].as_str().unwrap().contains("did not send"));
+    assert!(broken.get("decision").is_none(), "an error of Hive never holds the agent");
+    let output = computer.hive(&["hook", "antigravity", "stop"], "{}");
+    assert_eq!(output.status.code(), Some(1), "this host cannot show a notice at a stop");
     assert!(String::from_utf8(output.stderr).unwrap().contains("did not send"));
-    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn settings_that_cannot_be_read_do_not_silence_the_hooks() {
+    let computer = Computer::new();
+    computer.ok(&["commitment", "add", "Keep it small"], "");
+    fs::write(computer.home.path().join(".hive/settings.toml"), "schema = 99").unwrap();
+    let told: Value =
+        serde_json::from_str(&computer.call("claude", "session-start", false)).unwrap();
+    let context = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(context.contains("Keep it small"));
+    assert!(told["systemMessage"].as_str().unwrap().contains("schema 99"));
+    let told = computer.call("antigravity", "session-start", false);
+    assert!(told.contains("Keep it small") && told.contains("Tell the user"));
+}
+
+#[test]
+fn doctor_says_which_hooks_a_host_has_not_run() {
+    let computer = Computer::new();
+    fs::create_dir(computer.home.path().join(".claude")).unwrap();
+    let doctor = |command: &str| String::from_utf8(computer.hive(&[command], "").stdout).unwrap();
+    assert!(doctor("install").contains("last changed them: session-start, prompt, stop"));
+    computer.call("claude", "session-start", false);
+    assert!(doctor("doctor").contains("last changed them: prompt, stop"));
+    computer.call("claude", "prompt", false);
+    computer.call("claude", "stop", false);
+    assert!(doctor("install").contains("Claude Code: hooks have run"), "nothing changed");
 }
 
 #[test]
@@ -179,4 +210,45 @@ fn a_session_start_makes_the_daily_backup_without_waiting_for_it() {
         assert!(started.elapsed().as_secs() < 20, "no backup appeared");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_commit_that_credits_an_ai_is_refused_until_the_user_allows_it() {
+    let computer = Computer::new();
+    let call = |message: &str| {
+        let input = json!({
+            "session_id": "s1", "cwd": computer.project.path(), "tool_name": "Bash",
+            "tool_input": {"command": format!("git commit -m '{message}'")},
+        });
+        computer.ok(&["hook", "claude", "pre-tool"], &input.to_string())
+    };
+    let credit = "fix: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
+    let reply: Value = serde_json::from_str(&call(credit)).unwrap();
+    let refusal = &reply["hookSpecificOutput"];
+    assert_eq!(refusal["permissionDecision"], "deny");
+    assert!(refusal["permissionDecisionReason"].as_str().unwrap().contains("Co-Authored-By"));
+    assert_eq!(call("fix: x"), "", "silence lets the host decide as usual");
+    computer.ok(&["settings", "ai-attribution", "true"], "");
+    assert_eq!(call(credit), "");
+}
+
+#[test]
+fn another_host_takes_over_what_the_user_was_doing() {
+    let computer = Computer::new();
+    let say = |text: &str| {
+        let cwd = computer.project.path();
+        let input = json!({"session_id": "claude-1", "cwd": cwd, "prompt": text});
+        assert_eq!(computer.ok(&["hook", "claude", "prompt"], &input.to_string()), "");
+    };
+    say("move the login page");
+    say("and add a test");
+    let input = json!({"session_id": "codex-1", "cwd": computer.project.path()}).to_string();
+    let told = computer.ok(&["hook", "codex", "session-start"], &input);
+    for part in ["Claude Code", "move the login page", "and add a test", "Do not start over"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(computer.ok(&["recent"], "").contains("claude-1"));
+    computer.ok(&["settings", "slots", "2"], "");
+    let copy = computer.ok(&["backup"], "");
+    assert!(Path::new(copy.trim()).is_dir() && !Path::new(copy.trim()).join("local").exists());
 }
