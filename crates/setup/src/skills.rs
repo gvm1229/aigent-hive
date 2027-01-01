@@ -5,9 +5,10 @@ use std::path::Path;
 
 use crate::files;
 
-const SKILLS: [(&str, &str); 2] = [
+const SKILLS: [(&str, &str); 3] = [
     ("hive-migrate", include_str!("../skills/hive-migrate.md")),
     ("hive-orchestrate", include_str!("../skills/hive-orchestrate.md")),
+    ("interactive-checklist", include_str!("../skills/interactive-checklist.md")),
 ];
 
 /// Marks a file that Hive may replace or remove.

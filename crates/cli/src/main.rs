@@ -1,6 +1,7 @@
 //! The `hive` command. It parses and routes; the other crates do the work.
 
 mod args;
+mod checklist;
 mod hook;
 mod setup;
 
@@ -34,6 +35,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
+        Command::Checklist { file, no_open } => checklist::ask(&file, !no_open),
         Command::Install => setup::install(),
         Command::Uninstall => setup::uninstall(),
         Command::Doctor => setup::doctor(),

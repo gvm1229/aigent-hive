@@ -86,6 +86,7 @@ The default is out. A feature is built only if it is on this list. Anything else
 | Project sync | Kept |
 | Discord notices | Ported after core |
 | Korean language core | A message catalog |
+| Interactive checklist | Added by the maintainer on 2027-01-01. A skill and `hive checklist`: questions as a page with buttons, every click saved to JSON, no answer means postponed |
 
 Not built:
 

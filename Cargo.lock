@@ -166,10 +166,20 @@ name = "hive"
 version = "0.17.0-test.40"
 dependencies = [
  "clap",
+ "hive-checklist",
  "hive-core",
  "hive-hosts",
  "hive-setup",
  "hive-usage",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "hive-checklist"
+version = "0.17.0-test.40"
+dependencies = [
+ "serde",
  "serde_json",
  "tempfile",
 ]

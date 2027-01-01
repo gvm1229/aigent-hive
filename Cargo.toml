@@ -9,6 +9,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+hive-checklist = { path = "crates/checklist" }
 hive-core = { path = "crates/core" }
 hive-hosts = { path = "crates/hosts" }
 hive-setup = { path = "crates/setup" }
