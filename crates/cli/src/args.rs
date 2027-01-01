@@ -111,6 +111,9 @@ pub enum Command {
     /// Answer a host's hook. Hosts call this, not people
     #[command(hide = true)]
     Hook { host: String, event: EventName },
+    /// Ask hosts for their limits. Hive starts this itself
+    #[command(hide = true)]
+    RefreshUsage,
     /// Fill a host's status line. Hosts call this, not people
     #[command(hide = true)]
     StatusLine { host: String },

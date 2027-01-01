@@ -1,0 +1,60 @@
+name: Models
+
+# Looks once a day for new models in the providers' own lists. Hive reads the table from the branch
+# this writes to, so a new model needs no new version of Hive. models/families.toml says what is
+# looked for and what is held back. Schedules run only from the default branch.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: models
+
+jobs:
+  table:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+      - name: Start from the table in use
+        run: |
+          if git fetch --depth=1 origin chore/models; then
+            git show FETCH_HEAD:models/table.json > models/table.json
+          fi
+      - name: Read the lists
+        id: read
+        continue-on-error: true
+        run: cargo xtask models
+      - name: Publish the table if it changed
+        run: |
+          cp models/table.json "$RUNNER_TEMP/table.json"
+          git checkout -- models
+          if git fetch origin chore/models; then
+            git switch -c chore/models FETCH_HEAD
+          else
+            git switch --orphan chore/models
+          fi
+          mkdir -p models
+          cp "$RUNNER_TEMP/table.json" models/table.json
+          git add models/table.json
+          if git diff --cached --quiet; then
+            echo "Nothing is new."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: models of $(date -u +%F)"
+            git push origin chore/models
+          fi
+      - name: Fail if a family was not found
+        if: steps.read.outcome == 'failure'
+        run: |
+          echo "::error::A list no longer names one of the families. See the step above."
+          exit 1

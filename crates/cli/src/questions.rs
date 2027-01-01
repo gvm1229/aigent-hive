@@ -111,7 +111,7 @@ fn questions(settings: &Settings, language: Language, hosts: &[Host]) -> Value {
         "detail": now("Yes: you have them on every computer. Whoever gets into that account can read them. No: they cannot leak from there, and your other computers do not get them.", "예: 모든 컴퓨터에서 쓸 수 있습니다. 대신 그 계정에 들어온 사람은 읽을 수 있습니다. 아니요: 거기서 새지 않지만, 다른 컴퓨터에서는 쓸 수 없습니다.", &yes_no(settings.sync_confidential))}));
     safety.push(json!({"id": "update-check", "suggest": "yes",
         "title": say("Look for a new version of Hive once a day?", "하루에 한 번 새 버전이 있는지 확인할까요?"),
-        "detail": now("Hive asks npm for the newest version number and sends nothing about you. It never installs by itself.", "npm에 최신 버전 번호만 물어보고, 사용자에 관한 것은 보내지 않습니다. 저절로 설치하지도 않습니다.", &yes_no(settings.update_check))}));
+        "detail": now("Hive asks npm for the newest version number and GitHub for its list of suggested models. It sends nothing about you and never installs by itself.", "npm에서 최신 버전 번호를, GitHub에서 추천 모델 목록을 받아 옵니다. 사용자에 관한 것은 보내지 않고, 저절로 설치하지도 않습니다.", &yes_no(settings.update_check))}));
     for host in hosts.iter().filter(|host| host.has_preview()) {
         let title = &host.title;
         safety.push(json!({"id": "own-browser",

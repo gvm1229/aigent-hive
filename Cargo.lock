@@ -338,6 +338,7 @@ dependencies = [
 name = "hive-hosts"
 version = "0.17.0-test.40"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "toml",

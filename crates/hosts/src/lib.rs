@@ -3,9 +3,11 @@
 
 mod config;
 mod manifest;
+mod module;
 mod sandbox;
 mod usage;
 
 pub use config::{install, uninstall, verify};
 pub use manifest::{Event, Host, Memory, Request, Source, Text, Tool, all, find};
+pub use module::Module;
 pub use usage::Window;

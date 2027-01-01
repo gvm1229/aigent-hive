@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::usage::WindowPaths;
+use crate::Module;
+use crate::usage::{Buckets, WindowPaths};
 
 const MANIFESTS: [&str; 3] = [
     include_str!("../manifests/claude.toml"),
@@ -47,6 +48,8 @@ pub struct Host {
     pub(crate) config: Config,
     /// How this host is kept from crediting itself in commits, in words for the agent.
     pub credit_off: Option<String>,
+    /// Code of Hive's that this host can run inside itself.
+    pub module: Option<Module>,
     /// What this host remembers by itself, where that can be turned off.
     pub memory: Option<Memory>,
     /// The JSON that shows text to the user and not to the agent, where the host has one.
@@ -59,6 +62,8 @@ pub struct Host {
     pub usage_source: Option<Source>,
     #[serde(default)]
     pub(crate) usage_windows: Vec<WindowPaths>,
+    /// For a host that names its limits itself.
+    pub(crate) usage_buckets: Option<Buckets>,
     pub(crate) events: BTreeMap<Event, Hook>,
 }
 
@@ -109,6 +114,8 @@ pub enum Source {
     StatusLine { key: String, entry: String },
     /// The host writes them to `*.jsonl` files under this folder.
     SessionLogs { logs: String },
+    /// The host's own read-only command prints them.
+    Command { program: String, arguments: Vec<String> },
 }
 
 /// Where the host looks for the user's own skills.

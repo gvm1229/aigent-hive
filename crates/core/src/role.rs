@@ -53,10 +53,21 @@ impl Notice {
     /// One line, for a host that shows it beside the conversation.
     pub fn line(&self, language: Language) -> String {
         let role = Role::find(self.role).expect("built-in role");
-        let [does, ran, why, result] =
-            [&role.does, &self.ran, &self.why, &self.result].map(|text| say(language, text));
+        let does = say(language, &role.does);
+        format!("[Hive · {} · {does}] {}", role.title, self.text(language))
+    }
+
+    /// The name of the role, for a place that shows it apart from the text.
+    pub fn title(&self) -> String {
+        Role::find(self.role).expect("built-in role").title
+    }
+
+    /// What ran, why, and what came of it.
+    pub fn text(&self, language: Language) -> String {
+        let [ran, why, result] =
+            [&self.ran, &self.why, &self.result].map(|text| say(language, text));
         let (because, so) = (language.pick("Why", "이유"), language.pick("Result", "결과"));
-        format!("[Hive · {} · {does}] {ran}. {because}: {why}. {so}: {result}.", role.title)
+        format!("{ran}. {because}: {why}. {so}: {result}.")
     }
 }
 

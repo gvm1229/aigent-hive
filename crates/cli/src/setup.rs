@@ -81,6 +81,9 @@ pub fn old_backups(command: crate::args::Backup) -> Result<(), String> {
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The table that a daily job keeps current.
+const MODELS: &str =
+    "https://raw.githubusercontent.com/gvm1229/aigent-hive/chore/models/models/table.json";
 
 /// Installs the newest version. The new program then sets the hooks and skills up again.
 pub fn update() -> Result<(), String> {
@@ -150,9 +153,22 @@ pub fn daily() -> Result<(), String> {
         hive_setup::backup(&computer)?;
     }
     if Settings::read(&computer.hive)?.update_check && hive_setup::check_due(&computer) {
-        hive_setup::check(&computer, VERSION, &npm)?;
+        let checked = hive_setup::check(&computer, VERSION, &npm);
+        // Without a new table the last one stays.
+        let table = curl(MODELS).and_then(|text| hive_core::models::keep(&computer.hive, &text));
+        checked.and(table)?;
     }
     Ok(())
+}
+
+fn curl(address: &str) -> Result<String, String> {
+    let mut command = Command::new("curl");
+    command.args(["-fsS", "--proto", "=https", "--max-time", "20", address]).stdin(Stdio::null());
+    let output = command.output().map_err(|e| format!("curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("curl: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Starts the daily work on its own, because it can take longer than a hook may.

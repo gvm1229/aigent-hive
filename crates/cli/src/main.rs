@@ -55,6 +55,7 @@ fn main() -> ExitCode {
             | Command::Uninstall
             | Command::Doctor
             | Command::Daily
+            | Command::RefreshUsage
             | Command::Hook { .. }
     );
     let done = run(command);
@@ -126,6 +127,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Note { text } => note(&here()?, text),
         Command::Recent { forget } => recent(&here()?, forget),
         Command::Usage => usage::show(),
+        Command::RefreshUsage => usage::refresh(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
         Command::Checklist { file, no_open } => checklist::ask(&file, !no_open),
@@ -272,6 +274,14 @@ fn model(command: Model) -> Result<(), String> {
                     println!("{kind} {host} {model}");
                 }
             }
+            for (host, kinds) in hive_core::models::suggested(&home) {
+                for (kind, model) in kinds {
+                    let chosen = settings.models.get(&kind).is_some_and(|h| h.contains_key(&host));
+                    if !chosen {
+                        println!("{kind} {host} {model} (suggested)");
+                    }
+                }
+            }
             return Ok(());
         }
         Model::Set { kind, host, model } => {
@@ -400,7 +410,9 @@ fn settings(command: Settings) -> Result<(), String> {
             hive_hosts::find(&host)?;
             let known = |limit: &String| {
                 let (count, unit) = limit.split_once(' ').unwrap_or_default();
-                count.parse::<u32>().is_ok() && ["minutes", "hours", "days"].contains(&unit)
+                // A host may have names of its own, such as `gemini-weekly`.
+                limit.contains('-')
+                    || count.parse::<u32>().is_ok() && ["minutes", "hours", "days"].contains(&unit)
             };
             if limit.as_ref().is_some_and(|limit| !known(limit)) {
                 return Err("name the limit as `hive usage` shows it, such as \"7 days\"".into());

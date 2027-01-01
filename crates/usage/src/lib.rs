@@ -12,10 +12,15 @@ use serde_json::Value;
 
 /// Seconds for which limits read from logs are good enough. Hooks ask for them often.
 const FRESH: u64 = 60;
+/// Seconds after which a host's own command is asked again. It may go over the network.
+const LAG: u64 = 30 * 60;
 /// Session logs can be large. The newest limits are near the end.
 const TAIL: u64 = 2 * 1024 * 1024;
 /// How many of the newest logs to look into. A new session has no limits in it yet.
 const LOGS: usize = 5;
+
+/// Starts a program and returns what it prints.
+pub type Run<'a> = &'a dyn Fn(&str, &[String]) -> Result<String, String>;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Seen {
@@ -56,11 +61,44 @@ fn saved(hive: &Path, host: &Host) -> Result<Vec<Window>, String> {
     }
 }
 
+/// Whether the limits of a host that has a command for them were asked for too long ago.
+pub fn stale(hive: &Path, host: &Host, now: u64) -> bool {
+    let time = fs::metadata(asked(hive, host)).and_then(|data| data.modified()).ok();
+    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|t| t.as_secs());
+    matches!(host.usage_source, Some(Source::Command { .. }))
+        && time.is_none_or(|time| now.saturating_sub(time) >= LAG)
+}
+
+/// Asks a host's own command for its limits.
+pub fn ask(hive: &Path, host: &Host, run: Run) -> Result<(), String> {
+    let Some(Source::Command { program, arguments }) = &host.usage_source else { return Ok(()) };
+    let mark = asked(hive, host);
+    // Marked first, so a command that fails is not started again and again.
+    fs::create_dir_all(hive.join("usage"))
+        .and_then(|()| fs::write(&mark, "1"))
+        .map_err(|e| format!("{}: {e}", mark.display()))?;
+    let text = run(program, arguments)?;
+    let start = text.find(['{', '[']).unwrap_or(0);
+    let value: Value = serde_json::from_str(&text[start..]).map_err(|_| {
+        format!("`{program}` printed no JSON: {}", text.chars().take(200).collect::<String>())
+    })?;
+    let windows = host.usage(&value);
+    if windows.is_empty() {
+        let shown: String = value.to_string().chars().take(300).collect();
+        return Err(format!("`{program}` names no limits that Hive knows: {shown}"));
+    }
+    save(hive, host, windows)
+}
+
+fn asked(hive: &Path, host: &Host) -> PathBuf {
+    hive.join("usage").join(format!("{}.asked", host.name))
+}
+
 /// The limits last seen for a host whose window has not reset since. Empty means unknown.
 pub fn read(hive: &Path, host: &Host, folder: &Path, now: u64) -> Result<Vec<Window>, String> {
     let windows = match &host.usage_source {
         None => Vec::new(),
-        Some(Source::StatusLine { .. }) => saved(hive, host)?,
+        Some(Source::StatusLine { .. } | Source::Command { .. }) => saved(hive, host)?,
         Some(Source::SessionLogs { logs }) => {
             let time = fs::metadata(file(hive, host)).and_then(|m| m.modified()).ok();
             let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
