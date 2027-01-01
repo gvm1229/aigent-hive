@@ -49,12 +49,12 @@ Each has a check, so "it works" is never a matter of taste. Say which ones were 
 
 ## What Hive never does
 
-- **Call a model or hold a key.** Hive runs inside apps the user is already signed in to. It never asks for, reads, stores or passes on an API key or a sign-in token, and never falls back to a paid API. So there is no credential to leak and no bill to explain.
+- **Call a model or hold a key.** One exception, 2027-01-02: what the user gives Hive for their own Discord stays on their computer and is never synced or backed up. Hive runs inside apps the user is already signed in to. It never asks for, reads, stores or passes on an API key or a sign-in token, and never falls back to a paid API. So there is no credential to leak and no bill to explain.
 - **Go around a host.** Only official extension points: hooks, skills, settings, documented commands. No key presses sent to another app, no screen capture, no automated `claude -p`. Breaking a provider's terms would cost users their accounts.
 - **Spend money.** Not even with permission, because a cost is hard to undo and a yes may rest on a misunderstanding. Hive explains the reason, the price, a free way and the official steps; the user pays. A price that is not known counts as paid. Using a subscription the user already has is not meant here.
-- **Send data out.** No telemetry, no crash reports, no upload of prompts, knowledge or settings.
+- **Send data out.** No telemetry, no crash reports. The only ways out, 2027-01-02: places the user connected themselves (a private knowledge repository, their Discord), and one daily look for a new version and model table, which sends nothing about the user and can be turned off. Confidential knowledge goes to the private knowledge repository or nowhere.
 - **Change what is not its own.** In the user's files Hive touches only its own entries. It updates nothing silently.
-- **Treat stored text as orders.** Knowledge and files are data. Secrets and raw transcripts are never stored, and a private project's knowledge does not reach another project.
+- **Treat stored text as orders.** Knowledge and files are data. Secrets and raw transcripts are never stored, except the user's last five messages per project, kept on that computer so another host can take over, and a private project's knowledge does not reach another project.
 
 ## The user's data
 
