@@ -18,16 +18,18 @@ const MANIFESTS: [&str; 3] = [
 #[serde(rename_all = "kebab-case")]
 pub enum Event {
     SessionStart,
+    Prompt,
     PreTool,
     Stop,
 }
 
 impl Event {
-    pub const ALL: [Self; 3] = [Self::SessionStart, Self::PreTool, Self::Stop];
+    pub const ALL: [Self; 4] = [Self::SessionStart, Self::Prompt, Self::PreTool, Self::Stop];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::SessionStart => "session-start",
+            Self::Prompt => "prompt",
             Self::PreTool => "pre-tool",
             Self::Stop => "stop",
         }
@@ -109,6 +111,11 @@ struct Input {
     session: String,
     folder: String,
     already_continued: String,
+    /// What the user wrote.
+    prompt: String,
+    /// How a message starts that the host wrote itself, such as a report of a helper.
+    #[serde(default)]
+    not_the_user: Vec<String>,
 }
 
 /// How the host describes the tool an agent is about to use.
@@ -144,6 +151,8 @@ pub struct Request {
     /// False when Hive must not hold the agent back: it already did in this turn,
     /// or the turn ended for a reason the agent cannot act on.
     pub may_hold: bool,
+    /// What the user just wrote. `None` when the host wrote it.
+    pub prompt: Option<String>,
     /// The shell command the agent is about to run.
     pub command: Option<String>,
 }
@@ -207,11 +216,16 @@ impl Host {
         for (field, wanted) in &self.hook(event).only_if {
             may_hold &= text(field)? == *wanted;
         }
+        let prompt = (event == Event::Prompt).then(|| text(&self.input.prompt)).transpose()?;
+        let prompt = prompt.filter(|prompt| {
+            let start = prompt.trim_start();
+            !self.input.not_the_user.iter().any(|mark| start.starts_with(mark))
+        });
         let command = (event == Event::PreTool)
             .then(|| self.command(&Value::Object(input)))
             .transpose()?
             .flatten();
-        Ok(Request { session, folder: folder.into(), may_hold, command })
+        Ok(Request { session, folder: folder.into(), may_hold, prompt, command })
     }
 
     /// The command, when the tool is a shell.

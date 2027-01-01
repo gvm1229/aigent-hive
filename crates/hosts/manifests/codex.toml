@@ -18,6 +18,7 @@ windows_prefix = "& "
 session = "session_id"
 folder = "cwd"
 already_continued = "stop_hook_active"
+prompt = "prompt"
 
 # Codex runs an agent's commands in a sandbox that cannot write to the home folder.
 [sandbox]
@@ -45,6 +46,11 @@ resets_at = "/payload/rate_limits/secondary/resets_at"
 key = "SessionStart"
 entry = '{"matcher":"startup|resume|clear|compact|fork","hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
 reply = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"$TEXT"}}'
+
+[events.prompt]
+key = "UserPromptSubmit"
+entry = '{"hooks":[{"type":"command","command":"$SHELL","timeout":10}]}'
+reply = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"$TEXT"}}'
 
 [tool]
 name = "/tool_name"

@@ -32,6 +32,7 @@ fn run(command: Command) -> Result<(), String> {
         Command::Question(command) => question(&here()?, command),
         Command::Orchestrate(command) => orchestrate(&here()?, command),
         Command::Model(command) => model(command),
+        Command::Recent => recent(&here()?),
         Command::Usage => hook::usage(),
         Command::StatusLine { host } => hook::status_line(&host),
         Command::Settings(command) => settings(command),
@@ -105,6 +106,16 @@ fn orchestrate(store: &Store, command: Orchestrate) -> Result<(), String> {
         state.commander = commander;
         Ok(())
     })
+}
+
+fn recent(store: &Store) -> Result<(), String> {
+    let now = now();
+    for message in hive_core::Recent::read(store.local())?.messages {
+        let minutes = now.saturating_sub(message.at) / 60;
+        let (host, session) = (message.host, message.session);
+        println!("{host}, session {session}, {minutes} minutes ago:\n{}\n", message.text);
+    }
+    Ok(())
 }
 
 fn model(command: Model) -> Result<(), String> {

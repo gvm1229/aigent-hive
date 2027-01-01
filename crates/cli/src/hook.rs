@@ -3,7 +3,7 @@
 use std::env;
 use std::io::{self, Read};
 
-use hive_core::{Settings, ai_attribution};
+use hive_core::{Message, Recent, Settings, Store, ai_attribution};
 use hive_hosts::{Event, Host, Request, Window};
 
 use crate::args::EventName;
@@ -13,6 +13,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
     let host = hive_hosts::find(host)?;
     let event = match event {
         EventName::SessionStart => Event::SessionStart,
+        EventName::Prompt => Event::Prompt,
         EventName::PreTool => Event::PreTool,
         EventName::Stop => Event::Stop,
     };
@@ -24,11 +25,18 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         }
         return Ok(());
     }
-    let state = store(&request.folder)?.read()?;
+    let store = store(&request.folder)?;
+    if event == Event::Prompt {
+        return remember(&store, &host, request);
+    }
+    let state = store.read()?;
     let settings = Settings::read(&hive_home()?)?;
     let text = match event {
         Event::SessionStart => {
             let mut text = state.briefing(&request.session, &settings);
+            if let Some(handover) = Recent::read(store.local())?.handover(&request.session, now()) {
+                text = format!("{text}\n\n{handover}");
+            }
             // Usage is extra. When it cannot be read, the rest must still arrive.
             match windows(&host) {
                 Ok(windows) => {
@@ -40,7 +48,7 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
             }
             Some(text)
         }
-        Event::PreTool => None,
+        Event::Prompt | Event::PreTool => None,
         Event::Stop => state.stop_reason(&request.session, &settings).filter(|_| request.may_hold),
     };
     if let Some(text) = text {
@@ -53,6 +61,14 @@ pub fn hook(host: &str, event: EventName) -> Result<(), String> {
         eprintln!("hive: backup: {error}");
     }
     Ok(())
+}
+
+/// Keeps what the user wrote, for a session that has to take over.
+fn remember(store: &Store, host: &Host, request: Request) -> Result<(), String> {
+    let Some(text) = request.prompt else { return Ok(()) };
+    let message = Message { host: host.title.clone(), session: request.session, at: now(), text };
+    let mut recent = Recent::read(store.local())?;
+    if recent.add(message) { recent.write(store.local()) } else { Ok(()) }
 }
 
 /// Why this tool may not run, in words for the agent.

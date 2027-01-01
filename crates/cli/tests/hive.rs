@@ -200,3 +200,24 @@ fn a_commit_that_credits_an_ai_is_refused_until_the_user_allows_it() {
     computer.ok(&["settings", "ai-attribution", "true"], "");
     assert_eq!(call(credit), "");
 }
+
+#[test]
+fn another_host_takes_over_what_the_user_was_doing() {
+    let computer = Computer::new();
+    let say = |text: &str| {
+        let cwd = computer.project.path();
+        let input = json!({"session_id": "claude-1", "cwd": cwd, "prompt": text});
+        assert_eq!(computer.ok(&["hook", "claude", "prompt"], &input.to_string()), "");
+    };
+    say("move the login page");
+    say("and add a test");
+    let input = json!({"session_id": "codex-1", "cwd": computer.project.path()}).to_string();
+    let told = computer.ok(&["hook", "codex", "session-start"], &input);
+    for part in ["Claude Code", "move the login page", "and add a test", "Do not start over"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(computer.ok(&["recent"], "").contains("claude-1"));
+    computer.ok(&["settings", "slots", "2"], "");
+    let copy = computer.ok(&["backup"], "");
+    assert!(Path::new(copy.trim()).is_dir() && !Path::new(copy.trim()).join("local").exists());
+}
