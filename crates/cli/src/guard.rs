@@ -88,16 +88,19 @@ pub fn refusal(
             Ok(held.map(|text| (text, told("aither", "Stopped a new worker", why))))
         }
         Some(Tool::Preview) if settings.own_browser => {
-            let text = "Hive stopped this: the user wants web pages in their own browser and not \
-                        in the app's. Use tools that work in that browser if there are any. \
-                        Otherwise open the address with the computer's own command and tell the \
-                        user what to look at.";
+            let text = format!("Hive stopped this: {OWN_BROWSER}");
             let why = "you want web pages in your own browser";
-            Ok(Some((text.to_owned(), told("eileithyia", "Stopped the app's browser", why))))
+            Ok(Some((text, told("eileithyia", "Stopped the app's browser", why))))
         }
         _ => Ok(None),
     }
 }
+
+/// Said at the start, so that the agent does not learn it by being refused.
+pub const OWN_BROWSER: &str = "The user wants web pages in their own browser and not in the app's, \
+                               which Hive refuses. Use tools that work in their browser if there \
+                               are any. Otherwise open the address or file with the computer's \
+                               own command and tell the user what to look at.";
 
 /// What the agent should know while a tool runs, and the notice for the user if it is worth one.
 pub fn aside(request: &Request, state: &State) -> Result<Option<(String, Option<Notice>)>, String> {

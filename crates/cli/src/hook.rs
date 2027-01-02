@@ -159,6 +159,9 @@ fn session_start(
     sync::instructions(store, &request.folder).unwrap_or_else(|error| problems.push(error));
     let state = store.read()?;
     let mut parts = vec![state.briefing(&request.session, &settings, now())];
+    if settings.own_browser && host.has_preview() {
+        parts.push(guard::OWN_BROWSER.to_owned());
+    }
     let mut seen = Seen::read(store.local())?;
     // Whatever this session saw before is gone from its memory now.
     seen.forget(&request.session);
