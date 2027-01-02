@@ -45,6 +45,8 @@ Easy to read comes before everything else.
 6. With a dark mode there is a switch that can be seen.
 7. Made for a wide screen first, without large empty sides, and it still works on a tall one and on a phone.
 8. Real content. No invented numbers, quotes or customers.
+9. Things that stand side by side and look alike, such as badges, tags and small buttons, are one family: the same height, padding, text size, corners and vertical centre, whether one is a link or only a label. Only the color tells them apart.
+10. A column of a table keeps one alignment from its header to its last row: numbers to the right, words to the left. A column that holds both takes one of the two for every cell.
 
 ## How to work
 
