@@ -563,9 +563,11 @@ fn a_question_brings_up_what_the_user_already_said() {
 fn the_apps_browser_is_refused_only_when_the_user_wants_their_own() {
     let computer = Computer::new();
     let open = || refused(before(&computer, "mcp__Claude_Browser__navigate", &json!({})));
-    assert!(!open());
+    let told = |host| computer.call(host, "session-start", false).contains("in their own browser");
+    assert!(!open() && !told("claude"));
     computer.ok(&["settings", "own-browser", "true"], "");
-    assert!(open());
+    assert!(open() && told("claude"));
+    assert!(!told("codex"), "it has no browser that Hive can keep closed");
 }
 
 #[test]

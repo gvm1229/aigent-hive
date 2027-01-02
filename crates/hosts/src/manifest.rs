@@ -139,6 +139,8 @@ struct Input {
     /// How a message starts that the host wrote itself, such as a report of a helper.
     #[serde(default)]
     not_the_user: Vec<String>,
+    /// How a part starts and ends that the host puts into the user's message.
+    added: Option<(String, String)>,
     /// A field and its value when a session starts because the user cleared the last one.
     cleared: Option<(String, String)>,
 }
@@ -297,7 +299,7 @@ impl Host {
                 input.get(field).and_then(Value::as_str) == Some(value)
             });
         let prompt = (event == Event::Prompt).then(|| text(&self.input.prompt)).transpose()?;
-        let prompt = prompt.filter(|prompt| {
+        let prompt = prompt.map(|prompt| self.written(&prompt)).filter(|prompt| {
             let start = prompt.trim_start();
             !self.input.not_the_user.iter().any(|mark| start.starts_with(mark))
         });
@@ -306,6 +308,19 @@ impl Host {
             .transpose()?
             .flatten();
         Ok(Request { session, folder: folder.into(), may_hold, prompt, cleared, tool })
+    }
+
+    /// The message without the parts that the host added.
+    fn written(&self, prompt: &str) -> String {
+        let (mut rest, mut kept) = (prompt, String::new());
+        if let Some((start, end)) = &self.input.added {
+            while let Some((before, after)) = rest.split_once(start.as_str()) {
+                let Some((_, after)) = after.split_once(end.as_str()) else { break };
+                kept.push_str(before);
+                rest = after;
+            }
+        }
+        kept + rest
     }
 
     fn read_tool(&self, input: &Value) -> Result<Option<Tool>, String> {

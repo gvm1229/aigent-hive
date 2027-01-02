@@ -90,6 +90,14 @@ fn only_what_the_user_wrote_is_a_prompt() {
         assert_eq!(prompt("fix it").as_deref(), Some("fix it"));
         let report = prompt("<task-notification>\ndone");
         assert_eq!(report.is_none(), host.name == "claude");
+        if host.name == "claude" {
+            let note = "<system-reminder>\nnews\n</system-reminder>";
+            let both = prompt(&format!("{note}\nfix it {note}")).unwrap();
+            assert_eq!(both.trim(), "fix it");
+            assert_eq!(prompt(&format!("{note}\n<side-sessions-event>x")), None);
+            let open = "why is <system-reminder> here?";
+            assert_eq!(prompt(open).as_deref(), Some(open));
+        }
     }
 }
 
