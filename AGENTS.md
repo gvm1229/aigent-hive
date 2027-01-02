@@ -14,6 +14,9 @@ miss lives in Hive; a host feature is only a way to deliver it. Details: `docs/p
 - Purpose and limits: `docs/principles.md`. Releases: `docs/release.md`.
 - Work items and progress: GitHub issues and milestones. Keep no state, progress or
   decision-log files in the repository.
+- Documents made while working on this project stay inside this folder, never in the home
+  folder or anywhere else. Those only the maintainer should see, such as guides and reports
+  made for them, go to `docs/private/`, which Git ignores. Never commit them.
 - Old code: the `legacy` branch, for reference only. Never copy a file from it. Write a
   short behaviour spec, then write the feature from the spec.
 
